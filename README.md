@@ -2,9 +2,8 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Status: source version 0.1.1.** The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
-run on a Jetson and cannot verify one: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/limitations.md) and
-[what has been verified](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/verification.md). Its security review was done by an AI reviewer, not a person; a human
+**Status: source version 0.1.1 (unreleased).** The CLI works and is tested, including real linux/arm64 container runs in CI. No physical Jetson result has been recorded: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/limitations.md) and
+[what has been verified](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/verification.md). Its security review was done by an AI reviewer, not a person; a human
 review is welcome.
 
 Egrit-Preflight tells you, on an ordinary Linux or macOS computer, whether you can run `linux/arm64` containers,
@@ -15,8 +14,8 @@ install anything.
 ## What it cannot verify
 
 A pass here is **not** a Jetson pass. ARM64 user-space emulation (or a native ARM64 run) does not provide the Jetson GPU,
-the NVIDIA driver, the device nodes or the host-provided CUDA/TensorRT libraries. Those checks always come out as
-`REQUIRES_HARDWARE` and need a physical Jetson. See [docs/limitations.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/limitations.md).
+the NVIDIA driver, the device nodes or the host-provided CUDA/TensorRT libraries. Those checks come out as
+`REQUIRES_HARDWARE` in the CPU-only report. The opt-in driver probe below is separate from that report. See [docs/limitations.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/limitations.md).
 
 ## Install
 
@@ -37,8 +36,8 @@ pip install .
 egrit-preflight --version
 ```
 
-You also need Docker (Docker Engine on Linux, Docker Desktop on macOS). Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/linux.md),
-[macOS](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/macos.md), [troubleshooting](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/troubleshooting.md).
+You also need Docker (Docker Engine on Linux, Docker Desktop on macOS). Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/linux.md),
+[macOS](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/macos.md), [troubleshooting](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/troubleshooting.md).
 
 ## Quickstart
 
@@ -62,16 +61,16 @@ Expected: `[PASS] smoke.arch: linux/arm64 container ran the 'arch' test (prints 
 `[REQUIRES_HARDWARE] jetson.gpu` with the reminder that this is not GPU compatibility.
 
 Where this fits in a build-to-device process, what to do with each outcome, and how to use it in CI:
-[docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/where-it-fits.md).
-The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/report-contract.md).
+[docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/where-it-fits.md).
+The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/report-contract.md).
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
-[docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/l4t-example.md).
-The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/target-example.md).
+[docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/l4t-example.md).
+The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/target-example.md).
 A companion record for a vendor-customised device, one identified hardware and software configuration at a time, which
-no command reads yet: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/vendor-target-profile.md).
+no command reads yet: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/vendor-target-profile.md).
 Optional and separate, not publicly released yet: Egrit's developer client, which can help an AI assistant choose one
 of this repository's target records and keep your reports with a local plan; nothing here needs it. See
-[docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/where-it-fits.md#optional-egrit-alongside-preflight).
+[docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/where-it-fits.md#optional-egrit-alongside-preflight).
 
 ## Outcomes and exit codes
 
@@ -98,13 +97,60 @@ interrupted.
   data is `UNKNOWN`. A listed attestation is the publisher's declaration: its contents and any signature are **not**
   verified. Registry lookups read manifests only, never layers.
 - `smoke --image REF --yes [--test arch|os-release|python-import] [--module NAME] [--pull] [--timeout S]`: one
-  allowlisted command in a locked-down container ([security](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/security.md)). `python-import --module numpy` checks
+  allowlisted command in a locked-down container ([security](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/security.md)). `python-import --module numpy` checks
   that the image's `python3` imports a module on ARM64 CPU (no network, no GPU). Refuses an unpinned tag unless
   `--allow-mutable`.
 - `report [--image REF] [--smoke --yes] [--pull] [--json] [-o FILE]`: the above as one JSON document
-  ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
+  ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
   output. The report is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary; add
   `--json` to print the whole report to standard output as well.
+
+### What version is my Jetson running?
+
+The commands in this section require the unreleased source; they are not in PyPI 0.1.0.
+
+Run `egrit-preflight device` directly on the Jetson host, including over SSH. It reads Jetson Linux (L4T)
+from `/etc/nv_tegra_release` and JetPack from the installed `nvidia-jetpack` package. Each missing version
+prints as `UNKNOWN`. A minimal installation can have a known L4T version without the JetPack metapackage.
+A laptop or container reads its own filesystem. No Docker, network or sudo is needed.
+
+Save a target record with `egrit-preflight device --json > my-jetson.json`. Copy it to your build machine
+and pass it to `image --target my-jetson.json` alongside your usual `--image` argument. Missing versions
+are JSON null. Image comparisons treat the saved values as declared. Add `--strict` to the device command
+for exit code 3 when either version is unknown.
+
+For a fuller inventory use `egrit-preflight device --inventory`. It includes the device-tree model, OS,
+kernel, RAM, workspace free disk, current power mode and installed CUDA runtime/TensorRT library package versions.
+`--workspace PATH` selects the filesystem whose free space is reported. Each fact includes its source and an
+unknown reason where unavailable. Conflicting installed runtime versions stay unknown. Package versions describe
+the visible installation. GPU execution is a separate check.
+
+`device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
+The additional `inventory` object has a collection timestamp and collection context. A detected container is
+labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
+its installation. The command reads fixed local files and bounded package/power-mode queries. With
+`--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
+
+Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit CLI and the selected Docker
+daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
+This is configuration evidence. GPU execution remains `REQUIRES_HARDWARE`. A remote Docker endpoint can describe a
+different machine. A CDI-only configuration is reported as `UNKNOWN` pending a dedicated CDI check.
+For an explicit driver probe, run `egrit-preflight gpu-probe --image IMAGE@sha256:DIGEST --yes` on the
+intended device. Supply a trusted linux/arm64 image containing Python 3 and the matching NVIDIA user-space
+libraries. It must already be local unless `--pull` is given. Use `--access cdi` for a configured CDI route,
+or the default `--access nvidia` for NVIDIA runtime registration. Both select device 0.
+
+The fixed probe loads `libcuda.so.1`, calls `cuInit(0)` and `cuDeviceGetCount`, and requires a positive
+device count. Results describe those operations as reported by the trusted image at the selected Docker endpoint.
+Model inference, TensorRT, target identity and performance acceptance remain separate.
+`--timeout` bounds execution; owned containers are removed on timeout/interruption. The probe reuses smoke's
+read-only filesystem, dropped capabilities, isolated network, non-root user and volume bounds, with explicit GPU
+access. Device permissions can prevent a run. `--json` emits a separate `gpu-probe/1` diagnostic, outside report v1.
+Physical Jetson evidence remains pending under #49.
+
+API basis, read 28 November 2026
+- [NVIDIA driver initialisation](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-driver-api/group__CUDA__INITIALIZE.html)
+- [NVIDIA device enumeration](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)
 
 ### Target record
 
@@ -119,13 +165,16 @@ letters and digits joined by hyphens, at most 64 characters. It adds no check. T
 `target.record.module_id` so that a program comparing a later device result with this report can tell one module from
 another; a missing or malformed value is `null`, never read from the record's `name`.
 
-[examples/targets/](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/examples/targets/README.md) holds a declared record for each recent JetPack release (6.2.1, 6.2,
+[examples/targets/](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/examples/targets/README.md) holds declared records for JetPack releases (7.2, 6.2.3, 6.2.1, 6.2,
 6.1 and 5.1.8), each citing NVIDIA's release page and the date it was read. Pass the one your device runs, for example
 `--target examples/targets/jetpack-6.2.json`, and check it against what the device reports.
 
+The [Jetson AGX Thor example](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/examples/target-agx-thor-jetpack-7.2.json) names one module for JetPack 7.2. It is a
+declaration from NVIDIA's release page read on 2026-11-26, not evidence of an installed device or Azure Local image.
+
 ## Free and open source
 
-Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it
+Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it
 sends no telemetry: it makes no network connections of its own (Docker may, when you ask it to pull or inspect a
 registry). Functionality released in the free edition will not be withdrawn to create paid tiers.
 
@@ -141,7 +190,7 @@ used only to say which software and hardware a check is about.
 
 ## What has been verified
 
-See [docs/verification.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/docs/verification.md) for exactly what has run, where, and what has not.
+See [docs/verification.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/docs/verification.md) for exactly what has run, where, and what has not.
 
 ## Development
 
@@ -149,4 +198,4 @@ See [docs/verification.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a29
 PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 ```
 
-Contributing: [CONTRIBUTING.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/CONTRIBUTING.md). Security: [SECURITY.md](https://github.com/Egrit-AI/egrit-preflight/blob/5a299fb3a8714d0d491bfd6dad015c6725615f88/SECURITY.md).
+Contributing: [CONTRIBUTING.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/CONTRIBUTING.md). Security: [SECURITY.md](https://github.com/Egrit-AI/egrit-preflight/blob/4f5c9ddb5b51eb478e67398f2b9d78a8fda2e697/SECURITY.md).
