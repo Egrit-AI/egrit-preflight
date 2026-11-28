@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Add opt-in `device --container-readiness` for bounded NVIDIA Toolkit and Docker runtime inspection (#49).
+
 - Add opt-in `device --inventory` with sourced installation/resource facts and runtime target export (#48).
 
 - Added `device` to read installed JetPack and Jetson Linux versions and export an image target record with `--json`.

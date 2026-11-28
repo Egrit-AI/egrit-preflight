@@ -12,6 +12,7 @@ from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import outcomes as o
 from .device import inspect_device
 from .inventory import collect_inventory
+from .readiness import inspect_readiness
 from .doctor import run_doctor
 from .image import inspect_image
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
@@ -67,6 +68,7 @@ def build_parser():
     common(d)
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
+    device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
     device.add_argument("--inventory", action="store_true", help="include sourced local device and runtime facts")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
@@ -137,6 +139,8 @@ def _run(args, out, err, hooks):
 
     if args.command == "device":
         record = collect_inventory(workspace=args.workspace, **kw) if args.inventory else inspect_device(**kw)
+        if args.container_readiness:
+            record["container_readiness"] = inspect_readiness(**kw)
         software = record["software"]
         if args.json:
             print(json.dumps(record, indent=2), file=out)
@@ -151,6 +155,11 @@ def _run(args, out, err, hooks):
                 for name, fact in facts.items():
                     print(safe.clean(f"{name}: {fact['value'] if fact['value'] is not None else 'UNKNOWN'}"), file=out)
                 print(record["inventory"]["scope"], file=out)
+        if args.container_readiness:
+            readiness = record["container_readiness"]
+            unknown = unknown or any(c["outcome"] == o.UNKNOWN for c in readiness["checks"])
+            if not args.json:
+                _human(readiness["scope"], readiness["checks"], out)
         return 3 if args.strict and unknown else 0
 
     if args.command == "doctor":
