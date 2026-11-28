@@ -118,6 +118,18 @@ and pass it to `image --target my-jetson.json` alongside your usual `--image` ar
 are JSON null. Image comparisons treat the saved values as declared. Add `--strict` to the device command
 for exit code 3 when either version is unknown.
 
+For a fuller inventory use `egrit-preflight device --inventory`. It includes the device-tree model, OS,
+kernel, RAM, workspace free disk, current power mode and installed CUDA runtime/TensorRT library package versions.
+`--workspace PATH` selects the filesystem whose free space is reported. Each fact includes its source and an
+unknown reason where unavailable. Conflicting installed runtime versions stay unknown. Package versions describe
+the visible installation. GPU execution is a separate check.
+
+`device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
+The additional `inventory` object has a collection timestamp and collection context. A detected container is
+labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
+its installation. The command reads fixed local files and bounded package/power-mode queries. With
+`--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
+
 ### Target record
 
 `--target` reads a small JSON file. The fields used are `architecture`, `software.jetpack`, `software.jetson_linux`,

@@ -1,0 +1,69 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from egrit_preflight import cli
+from egrit_preflight.inventory import collect_inventory
+from tests.fakes import FakeRunner, ok, bad
+
+
+class InventoryTests(unittest.TestCase):
+    def collect(self, runtime="install ok installed\t12.6.10-1\n"):
+        runner = FakeRunner([
+            (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"),
+             ok("install ok installed\t6.2.3-b1")),
+            (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "cuda-cudart-*"), ok(runtime)),
+            (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "libnvinfer[0-9]*"),
+             ok("install ok installed\t10.3.0-1\n")),
+            (("nvpmodel", "-q"), ok("NV Power Mode: 15W\n0\n")),
+        ])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, data in {
+                "etc/nv_tegra_release": "# R36 (release), REVISION: 5.2,",
+                "etc/os-release": 'PRETTY_NAME="Ubuntu 22.04"\n',
+                "proc/device-tree/model": "NVIDIA Jetson Orin Nano\0",
+                "proc/meminfo": "MemTotal: 8192 kB\nMemAvailable: 4096 kB\n",
+                ".dockerenv": "",
+            }.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data)
+            return collect_inventory(runner, root, disk_usage=lambda p: SimpleNamespace(free=1234))
+
+    def test_sources_units_and_target_export(self):
+        record = self.collect()
+        self.assertEqual(record["runtimes"], {"cuda": "12.6.10", "tensorrt": "10.3.0"})
+        facts = record["inventory"]["facts"]
+        self.assertEqual(facts["ram_total_bytes"]["value"], 8192 * 1024)
+        self.assertEqual(facts["power_mode"]["value"]["id"], 0)
+        self.assertEqual(record["inventory"]["context"], "container")
+        self.assertEqual(record["status"], "declared")
+        self.assertTrue(all(f["source"] for f in facts.values()))
+
+    def test_conflicting_and_removed_packages_stay_unknown(self):
+        for output in ("install ok installed\t12.6.10-1\ninstall ok installed\t13.0.1-1\n",
+                       "deinstall ok config-files\t12.6.10-1\n"):
+            self.assertIsNone(self.collect(output)["runtimes"]["cuda"])
+
+    def test_missing_sources_and_failed_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            record = collect_inventory(FakeRunner([]), Path(directory),
+                                       disk_usage=lambda p: SimpleNamespace(free=0))
+        self.assertIsNone(record["runtimes"]["cuda"])
+        self.assertEqual(record["inventory"]["facts"]["workspace_free_bytes"]["value"], 0)
+        self.assertEqual(record["inventory"]["context"], "unestablished")
+        with patch.object(cli, "collect_inventory", return_value=record):
+            out = io.StringIO()
+            self.assertEqual(cli.main(["device", "--inventory", "--json", "--strict"], out=out), 3)
+            self.assertEqual(json.loads(out.getvalue()), record)
+
+    def test_normal_command_remains_compatible(self):
+        runner = FakeRunner([(("dpkg-query",), bad())])
+        out = io.StringIO()
+        self.assertEqual(cli.main(["device", "--json"], out=out, runner=runner), 0)
+        self.assertNotIn("inventory", json.loads(out.getvalue()))
