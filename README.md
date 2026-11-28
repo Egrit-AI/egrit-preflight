@@ -130,6 +130,12 @@ labelled `container`; otherwise the context is `unestablished`. Run directly on 
 its installation. The command reads fixed local files and bounded package/power-mode queries. With
 `--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
 
+Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit CLI and the selected Docker
+daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
+This is configuration evidence. GPU execution remains `REQUIRES_HARDWARE`. A remote Docker endpoint can describe a
+different machine. A CDI-only configuration is reported as `UNKNOWN` pending a dedicated CDI check.
+The optional GPU execution probe remains tracked in #49.
+
 ### Target record
 
 `--target` reads a small JSON file. The fields used are `architecture`, `software.jetpack`, `software.jetson_linux`,
