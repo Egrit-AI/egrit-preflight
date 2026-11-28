@@ -134,7 +134,22 @@ Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit
 daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
 This is configuration evidence. GPU execution remains `REQUIRES_HARDWARE`. A remote Docker endpoint can describe a
 different machine. A CDI-only configuration is reported as `UNKNOWN` pending a dedicated CDI check.
-The optional GPU execution probe remains tracked in #49.
+For an explicit driver probe, run `egrit-preflight gpu-probe --image IMAGE@sha256:DIGEST --yes` on the
+intended device. Supply a trusted linux/arm64 image containing Python 3 and the matching NVIDIA user-space
+libraries. It must already be local unless `--pull` is given. Use `--access cdi` for a configured CDI route,
+or the default `--access nvidia` for NVIDIA runtime registration. Both select device 0.
+
+The fixed probe loads `libcuda.so.1`, calls `cuInit(0)` and `cuDeviceGetCount`, and requires a positive
+device count. Results describe those operations as reported by the trusted image at the selected Docker endpoint.
+Model inference, TensorRT, target identity and performance acceptance remain separate.
+`--timeout` bounds execution; owned containers are removed on timeout/interruption. The probe reuses smoke's
+read-only filesystem, dropped capabilities, isolated network, non-root user and volume bounds, with explicit GPU
+access. Device permissions can prevent a run. `--json` emits a separate `gpu-probe/1` diagnostic, outside report v1.
+Physical Jetson evidence remains pending under #49.
+
+API basis, read 28 November 2026
+- [NVIDIA driver initialisation](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-driver-api/group__CUDA__INITIALIZE.html)
+- [NVIDIA device enumeration](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)
 
 ### Target record
 

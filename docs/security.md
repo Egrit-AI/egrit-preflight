@@ -58,3 +58,13 @@ outright (SIGKILL, power loss) a container can outlive it; every container is la
 - The result of a smoke test comes from the image's own binaries. A hostile image can print `aarch64` or `imported numpy`
   and claim a pass; `PASS` means "the image said so", which is why only trusted images should be tested.
 - No telemetry and no account. The tool opens no network connections itself; Docker does, when it reads a registry or pulls.
+
+
+## Optional GPU probe
+
+The explicit `gpu-probe --yes` command grants device 0 to a trusted pinned image through the selected NVIDIA
+runtime or CDI route. Its fixed Python command initialises the CUDA driver and enumerates devices. It reuses the
+CPU smoke sandbox and bounded volume handling while adding GPU access. GPU access exposes the host driver to the
+image. The image's own binaries supply the reported result, and the selected Docker endpoint may be remote.
+Timeout and interruption trigger removal of the named probe container. A failed removal is reported with its name.
+This diagnostic has its own `gpu-probe/1` format and does not authenticate a Jetson or establish model acceptance.
