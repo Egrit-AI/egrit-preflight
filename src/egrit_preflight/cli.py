@@ -13,6 +13,7 @@ from . import outcomes as o
 from .device import inspect_device
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
+from .gpu_probe import probe
 from .doctor import run_doctor
 from .image import inspect_image
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
@@ -58,7 +59,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,image,smoke,report}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -73,6 +74,14 @@ def build_parser():
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if either version is unknown")
+
+    gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned ARM64 image")
+    gpu.add_argument("--image", required=True)
+    gpu.add_argument("--access", choices=("nvidia", "cdi"), default="nvidia")
+    gpu.add_argument("--timeout", type=_seconds, default=30.0)
+    gpu.add_argument("--pull", action="store_true")
+    gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
+    gpu.add_argument("--json", action="store_true")
 
     i = sub.add_parser("image", help="inspect an image reference (nothing is pulled or run)")
     i.add_argument("--image", required=True, help="image reference, ideally name:tag@sha256:<digest>")
@@ -136,6 +145,23 @@ def main(argv=None, out=None, err=None, **hooks):
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
+
+    if args.command == "gpu-probe":
+        if not args.yes:
+            print("gpu-probe executes a trusted image with GPU access. Re-run with --yes to consent.", file=err)
+            return 2
+        result = probe(args.image, consent=True, access=args.access, timeout=args.timeout, pull=args.pull, **kw)
+        if args.json:
+            print(json.dumps(result, indent=2), file=out)
+        else:
+            print(safe.clean(result["outcome"] + ": " + result["reason"]), file=out)
+            if result.get("command"):
+                print(safe.clean(result["command"].get("stderr", "")), file=out)
+                print(safe.clean(result["command"].get("stdout", "")), file=out)
+            if result.get("cleanup_succeeded") is False:
+                print("Cleanup failed; inspect container " + result["container_name"], file=out)
+            print(result["scope"], file=out)
+        return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device":
         record = collect_inventory(workspace=args.workspace, **kw) if args.inventory else inspect_device(**kw)
