@@ -219,6 +219,16 @@ class ConsumerAllowlist(unittest.TestCase):
         self.assertEqual(set(view["uncertainties"][0]), {"id", "section", "outcome", "summary"})
         self.assertIs(view["hardware_verified"], False)
 
+    def test_the_view_preserves_a_legacy_producer_claim(self):
+        report = json.loads(valid()["pass-observed"])
+        report["tool"]["version"] = "0.1.0"
+        before = copy.deepcopy(report)
+        view = contract.allowlisted_view(report)
+        self.assertEqual(view["tool"], {"name": "egrit-preflight", "version": "0.1.0"})
+        self.assertEqual(view["schema_version"], "1")
+        self.assertIs(view["hardware_verified"], False)
+        self.assertEqual(report, before)
+
     def test_the_view_leaves_out_every_free_text_channel(self):
         for name, text in valid().items():
             keys = self.walk_keys(contract.allowlisted_view(json.loads(text)), set())

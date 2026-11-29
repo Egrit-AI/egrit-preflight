@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Use immutable public documentation links in the package description and retain a legacy producer-version intake regression (#54). No report or runtime behaviour change.
+
 ## 0.2.0 (2026-11-29)
 
 Adds commands that run on the Jetson itself. None of them has run on a physical Jetson yet (#3, #49).
@@ -18,7 +20,6 @@ Adds commands that run on the Jetson itself. None of them has run on a physical 
 - Added `device` to read installed JetPack and Jetson Linux versions and export an image target record with `--json`.
 
 - Declared JetPack 7.2 and Jetson AGX Thor developer-kit target examples, sourced from NVIDIA's release page on 2026-11-26. The existing reader and report schema are unchanged; no installed device, Azure Local image or GPU compatibility is established.
-- 0.1.0 is on PyPI (2026-11-22): the README installs it with `pipx install egrit-preflight` or `pip install egrit-preflight`, and the roadmap and verification record say so (#4). No code change.
 - Vendor target profile reader: reject omitted provenance keys, including an observed statement or equivalence without `source_url`, before assessment or export can raise `KeyError` (#33). Explicit `null` remains valid where the existing profile schema allows it. Report v1 is unchanged.
 - Vendor target profile, `profile_version` 1: a separate companion record for one identified hardware and software configuration, with a schema (`schema/vendor-target-profile.schema.json`), a reference reader (`egrit_preflight.profile`) and synthetic fixtures (#33). Additive: no CLI command reads it, and report schema v1, the consumer allowlist and the example target records are unchanged. A missing, contradicted or wrong-revision value gives UNKNOWN, an export to a `--target` record is always `declared`, and no hardware compatibility is established. See `docs/vendor-target-profile.md`.
 - Conflicting L4T declarations in an image tag and its `L4T_VERSION` environment now give `target.l4t` UNKNOWN instead of silently preferring the tag (#33). Report schema v1 is unchanged; matching declarations and single-source comparisons keep their existing results. No hardware compatibility is established.
@@ -26,6 +27,8 @@ Adds commands that run on the Jetson itself. None of them has run on a physical 
 ## 0.1.0 (2026-11-13)
 
 First release. Standard library only, Python 3.9 or later, Apache-2.0.
+
+- Published on PyPI on 2026-11-22 (#4). The preparation notes below describe the earlier pre-publication state.
 
 - Release workflow: a `pypi` job can upload the same wheel and sdist to PyPI by trusted publishing, in the `pypi`
   environment, running no build code and storing no token. No trusted publisher exists on PyPI yet, so 0.1.0 is not
