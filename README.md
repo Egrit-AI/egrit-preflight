@@ -2,7 +2,7 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Status: version 0.1.0.** The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
+**Status: version 0.2.0.** The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
 run on a Jetson and cannot verify one: see [what it cannot verify](docs/limitations.md) and
 [what has been verified](docs/verification.md). Its security review was done by an AI reviewer, not a person; a human
 review is welcome.

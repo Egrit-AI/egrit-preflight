@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.2.0 (2026-11-29)
+
+Adds commands that run on the Jetson itself. None of them has run on a physical Jetson yet (#3, #49).
+
 - Add consent-gated `gpu-probe` with pinned ARM64 image, NVIDIA-runtime/CDI access, bounded execution and cleanup (#49). Its separate diagnostic covers driver initialisation and enumeration. Physical validation remains pending.
 
 - Add opt-in `device --container-readiness` for bounded NVIDIA Toolkit and Docker runtime inspection (#49).
