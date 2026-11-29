@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from egrit_preflight import cli
 
@@ -82,3 +83,16 @@ class DocumentedCommands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageDescription(unittest.TestCase):
+    def test_readme_inline_links_are_absolute_for_package_indexes(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\(([^\s)]+)\)", readme)
+        self.assertIn("docs/limitations.md", readme)
+        self.assertGreater(len(links), 10, "the extractor did not find the README documentation links")
+        for link in links:
+            with self.subTest(link=link):
+                address = urlsplit(link)
+                self.assertEqual(address.scheme, "https")
+                self.assertTrue(address.netloc)
