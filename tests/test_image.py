@@ -190,7 +190,8 @@ class Image(unittest.TestCase):
         for cid in ("target.jetpack", "target.l4t", "runtime.cuda", "runtime.tensorrt"):
             c = by_id(r, cid)
             self.assertEqual(c["outcome"], "UNKNOWN", cid)
-            self.assertIn("--target examples/targets/jetpack-6.2.json", c["remediation"], cid)
+            self.assertIn("egrit-preflight target --jetpack 6.2 > jetson-target.json", c["remediation"], cid)
+            self.assertIn("--target jetson-target.json", c["remediation"], cid)
 
     def test_registry_only_inspection_says_versions_were_not_read_and_how_to_pull(self):
         # Prevents "Image declares no CUDA version" from the registry path, which never reads the image's environment.

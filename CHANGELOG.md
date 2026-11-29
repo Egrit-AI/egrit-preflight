@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Bundle the sourced JetPack release records and export one with `target --jetpack VERSION`. The missing-target advice works from an installed package without a source checkout. Report v1 and check verdicts are unchanged.
+
 - `docs/verification.md` records the 0.2.0 upload to PyPI and a clean pip and pipx install of it. No code change.
 
 ## 0.2.0 (2026-11-29)

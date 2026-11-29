@@ -62,7 +62,7 @@ class DocumentedCommands(unittest.TestCase):
 
     def test_every_subcommand_is_documented_at_least_once(self):
         shown = {argv[0] for _, _, argv in commands() if argv}
-        self.assertTrue({"doctor", "image", "smoke", "report"} <= shown, shown)
+        self.assertTrue({"doctor", "image", "smoke", "report", "target"} <= shown, shown)
 
     def test_no_command_is_invented(self):
         for path in DOCS:

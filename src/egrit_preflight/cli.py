@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sys
+from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import outcomes as o
@@ -17,6 +18,8 @@ from .gpu_probe import probe
 from .doctor import run_doctor
 from .image import inspect_image
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
+
+JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
 
 MARK = {o.PASS: "PASS", o.FAIL: "FAIL", o.UNKNOWN: "UNKNOWN", o.REQUIRES_HARDWARE: "REQUIRES_HARDWARE"}
 
@@ -59,7 +62,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,image,smoke,report}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -82,6 +85,9 @@ def build_parser():
     gpu.add_argument("--pull", action="store_true")
     gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
     gpu.add_argument("--json", action="store_true")
+
+    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON")
+    target.add_argument("--jetpack", required=True, choices=JETPACK_TEMPLATES, help="JetPack release to export")
 
     i = sub.add_parser("image", help="inspect an image reference (nothing is pulled or run)")
     i.add_argument("--image", required=True, help="image reference, ideally name:tag@sha256:<digest>")
@@ -187,6 +193,14 @@ def _run(args, out, err, hooks):
             if not args.json:
                 _human(readiness["scope"], readiness["checks"], out)
         return 3 if args.strict and unknown else 0
+
+    if args.command == "target":
+        record = files("egrit_preflight").joinpath("targets").joinpath(f"jetpack-{args.jetpack}.json").read_bytes()
+        if hasattr(out, "buffer"):
+            out.buffer.write(record)
+        else:
+            out.write(record.decode("utf-8"))
+        return 0
 
     if args.command == "doctor":
         doc = run_doctor(**kw)

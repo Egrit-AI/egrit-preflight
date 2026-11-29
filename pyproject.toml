@@ -32,6 +32,9 @@ version = {attr = "egrit_preflight.__version__"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+egrit_preflight = ["targets/jetpack-*.json"]
+
 [project.urls]
 Source = "https://github.com/Egrit-AI/egrit-preflight"
 Issues = "https://github.com/Egrit-AI/egrit-preflight/issues"
