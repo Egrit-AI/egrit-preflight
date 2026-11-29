@@ -1,6 +1,6 @@
 # What has been verified
 
-Last updated: 2026-11-12. Version 0.1.0. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
+Last updated: 2026-11-29. Version 0.2.0 is the current release; the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
 and a clean install again on the tagged commit.
@@ -17,6 +17,13 @@ registered by hand through `/proc/sys/fs/binfmt_misc` with the `F` flag):
 - Install from PyPI (2026-11-22): 0.1.0 was uploaded by the `Release` workflow's `pypi` job through trusted publishing.
   In a clean environment, `pipx install egrit-preflight` and `pip install egrit-preflight` each installed 0.1.0 and
   `egrit-preflight --version` printed `egrit-preflight 0.1.0`. `doctor` was not run from that install.
+- Install from PyPI (2026-11-29): 0.2.0 was uploaded by the `Release` workflow's `pypi` job through trusted publishing
+  (run 46312517904, tag `v0.2.0` on `6d4eeb5`, https://github.com/Egrit-AI/egrit-preflight/actions/runs/46312517904),
+  after the `pypi` environment was approved by the maintainer. PyPI lists the wheel and the sdist. In a clean
+  environment on x86_64 Linux (Python 3.13), `pip install egrit-preflight==0.2.0` in a new venv and
+  `pipx install egrit-preflight==0.2.0` each printed `egrit-preflight 0.2.0` for `--version`, and `device` from the
+  pipx install printed both versions as `UNKNOWN`, as expected off a Jetson. `doctor`, `image`, `smoke`, `gpu-probe` and
+  the other `device` options were not run from that install, and nothing was run on a Jetson.
 - `doctor` without QEMU reported `arm64.execution` FAIL with the manual recipe and changed nothing; with the handler
   registered it reported PASS.
 - `smoke` without QEMU against a pinned, pulled `ubuntu` image reported FAIL (`exec format error`), as intended.

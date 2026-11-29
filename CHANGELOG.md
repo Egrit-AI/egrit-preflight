@@ -7,11 +7,13 @@ repository; entries after it refer to this repository.
 
 - Bundle the sourced JetPack release records and export one with `target --jetpack VERSION`. The missing-target advice works from an installed package without a source checkout. Report v1 and check verdicts are unchanged.
 
-- Use absolute, revision-pinned project documentation links in the package description so they resolve on PyPI.
+- `docs/verification.md` records the 0.2.0 upload to PyPI and a clean pip and pipx install of it. No code change.
 
 ## 0.2.0 (2026-11-29)
 
-Adds commands that run on the Jetson itself. None of them has run on a physical Jetson yet (#3, #49).
+Adds commands that run on the Jetson itself. None of them has run on a physical Jetson yet (#3, #49). Published on PyPI on 2026-11-29.
+
+- Use absolute, revision-pinned project documentation links in the package description so they resolve on PyPI.
 
 - Add consent-gated `gpu-probe` with pinned ARM64 image, NVIDIA-runtime/CDI access, bounded execution and cleanup (#49). Its separate diagnostic covers driver initialisation and enumeration. Physical validation remains pending.
 
