@@ -48,7 +48,10 @@ jobs:
           python -m build
           python -m venv /tmp/clean
           /tmp/clean/bin/pip install dist/*.whl
-          cd /tmp
+          target_template="$PWD/examples/targets/jetpack-6.2.json"
+          cd "$(mktemp -d)"
+          /tmp/clean/bin/egrit-preflight target --jetpack 6.2 > jetson-target.json
+          cmp "$target_template" jetson-target.json
           /tmp/clean/bin/egrit-preflight --version
           /tmp/clean/bin/egrit-preflight doctor || test $? -le 1
           /tmp/clean/bin/egrit-preflight doctor --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['schema_version']=='1'"

@@ -91,6 +91,7 @@ interrupted.
 - `doctor`: host OS/architecture, Docker CLI, daemon, Buildx and the ARM64 route: Linux x86_64 with QEMU, native Linux
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
   is missing it prints the manual recipe and runs nothing.
+- `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
 - `image --image REF [--target FILE] [--require-digest]`: reads a local image, or the registry manifest and its image config, without
   pulling or running it. Reports digest, architecture and the CUDA/TensorRT/L4T versions the image declares, and
   compares them with an optional target record. It also lists the SBOM and build-provenance attestations the registry
@@ -165,8 +166,15 @@ letters and digits joined by hyphens, at most 64 characters. It adds no check. T
 another; a missing or malformed value is `null`, never read from the record's `name`.
 
 [examples/targets/](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/examples/targets/README.md) holds declared records for JetPack releases (7.2, 6.2.3, 6.2.1, 6.2,
-6.1 and 5.1.8), each citing NVIDIA's release page and the date it was read. Pass the one your device runs, for example
-`--target examples/targets/jetpack-6.2.json`, and check it against what the device reports.
+6.1 and 5.1.8), each citing NVIDIA's release page and the date it was read. These release records are also bundled
+with the installed package. For example:
+
+```sh
+egrit-preflight target --jetpack 6.2 > jetson-target.json
+```
+
+Use the version your device runs, and pass the saved file with `image --target jetson-target.json`.
+The export preserves the template bytes and its sources; it is not a reading from a device.
 
 The [Jetson AGX Thor example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/examples/target-agx-thor-jetpack-7.2.json) names one module for JetPack 7.2. It is a
 declaration from NVIDIA's release page read on 2026-11-26, not evidence of an installed device or Azure Local image.

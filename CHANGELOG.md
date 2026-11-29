@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Bundle the sourced JetPack release records and export one with `target --jetpack VERSION`. The missing-target advice works from an installed package without a source checkout. Report v1 and check verdicts are unchanged.
+
 - Use absolute, revision-pinned project documentation links in the package description so they resolve on PyPI.
 
 ## 0.2.0 (2026-11-29)
