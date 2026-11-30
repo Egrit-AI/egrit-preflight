@@ -11,6 +11,7 @@ from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import outcomes as o
+from . import pack as packmod
 from .device import inspect_device
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
@@ -62,7 +63,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,pack,image,smoke,report}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -89,10 +90,21 @@ def build_parser():
     target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON")
     target.add_argument("--jetpack", required=True, choices=JETPACK_TEMPLATES, help="JetPack release to export")
 
+    pk = sub.add_parser("pack", help="check a target-record pack offline: format, digest and validity dates")
+    pk.add_argument("pack", help="the pack file")
+    pk.add_argument("--sha256", help="refuse the pack unless the file's SHA-256 is this (a pin obtained separately)")
+    pk.add_argument("--record", help="print this record of the pack as JSON")
+    pk.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    def target_options(sp):
+        sp.add_argument("--target-id", help="with a target-record pack as --target: the id of the record to use")
+        sp.add_argument("--target-pack-sha256", help="with a pack as --target: refuse it unless the file's SHA-256 is this")
+
     i = sub.add_parser("image", help="inspect an image reference (nothing is pulled or run)")
     i.add_argument("--image", required=True, help="image reference, ideally name:tag@sha256:<digest>")
     i.add_argument("--target", help="target record JSON with JetPack / L4T / CUDA versions")
     i.add_argument("--require-digest", action="store_true", help="treat a mutable tag as FAIL, not UNKNOWN")
+    target_options(i)
     common(i)
 
     s = sub.add_parser("smoke", help="run one CPU-only linux/arm64 container test (needs --yes)")
@@ -108,6 +120,7 @@ def build_parser():
     r = sub.add_parser("report", help="doctor (+ image, + smoke) as one report")
     r.add_argument("--image")
     r.add_argument("--target")
+    target_options(r)
     r.add_argument("--require-digest", action="store_true")
     r.add_argument("--smoke", action="store_true", help="also run the smoke test (needs --image and --yes)")
     r.add_argument("--test", default=DEFAULT_TEST, choices=sorted(TESTS))
@@ -202,6 +215,29 @@ def _run(args, out, err, hooks):
             out.write(record.decode("utf-8"))
         return 0
 
+    if args.command == "pack":
+        try:
+            pack, _ = packmod.load_pack(args.pack, expected_sha256=args.sha256)
+            record, origin = packmod.select(pack, args.record) if args.record else (None, None)
+        except packmod.PackRefused as refused:
+            if args.json:
+                out.write(json.dumps({"usable": False, "reason": refused.reason, "message": str(refused)}) + "\n")
+            else:
+                print(f"Pack refused: {refused}", file=out)
+            return 1
+        if record is not None:
+            out.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+            return 0
+        summary = {"usable": True, "pack_id": pack["pack_id"], "issued_at": pack["issued_at"],
+                   "expires_at": pack["expires_at"], "content_sha256": pack["content_sha256"],
+                   "records": [e["id"] for e in pack["records"]]}
+        if args.json:
+            out.write(json.dumps(summary, indent=2) + "\n")
+        else:
+            print(safe.clean(f"Pack {summary['pack_id']}: usable until {summary['expires_at']} "
+                             f"(issued {summary['issued_at']}); records: {', '.join(summary['records'])}"), file=out)
+        return 0
+
     if args.command == "doctor":
         doc = run_doctor(**kw)
         if args.json:
@@ -212,7 +248,8 @@ def _run(args, out, err, hooks):
         return _exit(doc["checks"], args.strict)
 
     if args.command == "image":
-        img = inspect_image(args.image, args.target, args.require_digest, **kw)
+        img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
+                            pack_sha256=args.target_pack_sha256, **kw)
         checks = img["checks"]
         if args.json:
             out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), image=img, target_path=args.target)))
@@ -241,7 +278,8 @@ def _run(args, out, err, hooks):
             print(f"egrit-preflight: cannot write the report: {safe.clean(problem)}", file=err)
             return 2
     doc = run_doctor(**kw)
-    img = inspect_image(args.image, args.target, args.require_digest, **kw) if args.image else None
+    img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
+                        pack_sha256=args.target_pack_sha256, **kw) if args.image else None
     sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable, module=args.module, **kw) if args.smoke else None
     rep = reportmod.build_report(doc, img, sm, args.target)
     text = reportmod.dumps(rep)

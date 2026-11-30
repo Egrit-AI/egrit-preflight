@@ -96,6 +96,10 @@ interrupted.
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
   is missing it prints the manual recipe and runs nothing.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `pack FILE [--sha256 HEX] [--record ID] [--json]`: checks a target-record pack offline, its format, content digest
+  and validity dates, and lists or prints its records. With `image` or `report`, `--target PACK --target-id ID` uses one
+  record of a pack; an expired pack makes every target comparison `UNKNOWN`. See
+  [docs/target-pack.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/target-pack.md).
 - `image --image REF [--target FILE] [--require-digest]`: reads a local image, or the registry manifest and its image config, without
   pulling or running it. Reports digest, architecture and the CUDA/TensorRT/L4T versions the image declares, and
   compares them with an optional target record. It also lists the SBOM and build-provenance attestations the registry

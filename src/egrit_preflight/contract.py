@@ -26,6 +26,9 @@ TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 CHECK_ID_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}")
 MODULE_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # the same rule as image.MODULE_ID_RE
+PACK_ID_RE = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*")  # the same rule as pack.ID_RE
+HEX64_RE = re.compile(r"[0-9a-f]{64}")
+PACK_KEYS = {"pack_id", "record_id", "issued_at", "expires_at", "content_sha256", "archive_sha256"}
 
 # What a consumer may import. Everything else in a report is text that came from the machine, the image or a registry
 # (check `detail` and `command`, the top-level `commands`, image labels and environment values, `limitations`). It is
@@ -111,6 +114,22 @@ def check_report(doc):
             need(record["module_id"] is None or (isinstance(record["module_id"], str) and len(record["module_id"]) <= 64
                                                  and bool(MODULE_ID_RE.fullmatch(record["module_id"]))),
                  "target.record.module_id must be null or a module id such as jetson-orin-nano-8gb-devkit")
+        # Rule 14: a pack entry names what was checked; its archive digest is the read the provenance digest describes.
+        if isinstance(record, dict) and "pack" in record:
+            origin = record["pack"]
+            need(isinstance(origin, dict) and set(origin) == PACK_KEYS,
+                 "target.record.pack must hold exactly " + ", ".join(sorted(PACK_KEYS)))
+            if isinstance(origin, dict) and set(origin) == PACK_KEYS:
+                need(all(isinstance(origin[k], str) and PACK_ID_RE.fullmatch(origin[k]) for k in ("pack_id", "record_id")),
+                     "target.record.pack ids must be lowercase words joined by hyphens or dots")
+                need(all(isinstance(origin[k], str) and TIMESTAMP_RE.fullmatch(origin[k])
+                         for k in ("issued_at", "expires_at")), "target.record.pack dates must be UTC times")
+                need(isinstance(origin["content_sha256"], str) and HEX64_RE.fullmatch(origin["content_sha256"]),
+                     "target.record.pack.content_sha256 must be 64 lower-case hexadecimal characters")
+                inputs = (doc.get("provenance") or {}).get("inputs") if isinstance(doc.get("provenance"), dict) else None
+                need(isinstance(origin["archive_sha256"], str) and DIGEST_RE.fullmatch(origin["archive_sha256"])
+                     and isinstance(inputs, dict) and inputs.get("target_record_sha256") == origin["archive_sha256"],
+                     "target.record.pack.archive_sha256 must equal provenance.inputs.target_record_sha256")
     need(doc.get("image") is None or isinstance(doc.get("image"), dict), "image must be an object or null")
     for key in ("limitations", "uncertainties", "commands", "requires_hardware"):
         need(isinstance(doc.get(key), list), f"{key} must be an array")
