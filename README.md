@@ -2,7 +2,12 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Status: version 0.2.0.** The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
+**Source version: 0.2.1, unreleased qualification candidate.** The latest published release remains 0.2.0.
+The candidate includes the local-image runtime package reader and bundled target command added after that release;
+install its exact reviewed wheel for qualification. The PyPI command below installs the published release.
+The candidate notes in `docs/releases/v0.2.1.md` describe its scope.
+
+The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
 run on a Jetson and cannot verify one: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md) and
 [what has been verified](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/verification.md). Its security review was done by an AI reviewer, not a person; a human
 review is welcome.
