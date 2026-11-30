@@ -5,8 +5,16 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+Source version 0.2.1 is an unpublished qualification candidate, so its wheel and report producer version are distinct
+from published 0.2.0. This version preparation changes no runtime, schema or dependency. No tag or upload has been made.
+See [candidate notes](docs/releases/v0.2.1.md).
+
+- Report contract: synthetic report fixtures are regenerated for producer version 0.2.1, as the contract policy
+  requires for a version bump. Only `tool.version` and `provenance.generated_by` change; schema v1, its reader,
+  check meanings and evidence grades are unchanged (compatible producer metadata, no breaking contract change).
+
 - `image` and `report`: for a local image, the CUDA and TensorRT runtime versions are also read from the image's Debian package database (`/var/lib/dpkg/status` and `status.d`), by streaming `docker image save` and applying the layers in order with their whiteouts, without pulling, extracting or running anything. Recognised packages are `cuda-cudart-<major>-<minor>` and `libnvinfer<major>`. NVIDIA's JetPack base image installs both but sets no `CUDA_VERSION` or `TENSORRT_VERSION`, so `runtime.cuda` and `runtime.tensorrt` were UNKNOWN for images built on it. Each check's `detail` now names the image's source (`declared`, `observed_in_image`, `both` with `agree`, or `unknown` with the reason); a disagreement between the environment and the package is UNKNOWN, never resolved. Report contract: additive (new `detail` content only). The schema file, the reference reader, schema version 1 and check evidence grades are unchanged; `runtime.*` stays `declared`. The report fixtures are regenerated. Registry-only inspection still reads no layers.
-  The reader honours root and parent opaque whiteouts and POSIX paths, matches package architecture to the inspected image, and refuses malformed or ambiguous indexes. File-count limits stop before reading excess database files, and one 64 MiB/8,192-entry budget bounds retained metadata across the entire export; exceeded limits remain UNKNOWN. No image is executed and no version or release tag changes.
+  The reader honours root and parent opaque whiteouts and POSIX paths, matches package architecture to the inspected image, and refuses malformed or ambiguous indexes. File-count limits stop before reading excess database files, and one 64 MiB/8,192-entry budget bounds retained metadata across the entire export; exceeded limits remain UNKNOWN. No image is executed. The reader change did not change the version or create a release tag.
 
 - Bundle the sourced JetPack release records and export one with `target --jetpack VERSION`. The missing-target advice works from an installed package without a source checkout. Report v1 and check verdicts are unchanged.
 
