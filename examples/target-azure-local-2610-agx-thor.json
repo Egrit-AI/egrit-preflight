@@ -29,17 +29,17 @@
     {
       "what": "Small form factor overview, 2610: the Jetson AGX Thor developer kit is a validated device with minimum UEFI v39.2.x; preview",
       "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/small-form-factor-overview?view=azloc-2610",
-      "retrieved": "2026-11-24"
+      "retrieved": "2026-11-30"
     },
     {
       "what": "Small form factor release notes, 2610: the image's JetPack 7.2 and operating system; updates, security baselines, just-in-time SSH groups and upgrade",
       "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/small-form-factor-release-notes?view=azloc-2610",
-      "retrieved": "2026-11-24"
+      "retrieved": "2026-11-30"
     },
     {
       "what": "Small form factor connectivity modes, 2610: up to 45 days of temporary loss of connection; air-gapped operation not supported",
       "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/connectivity-modes?view=azloc-2610",
-      "retrieved": "2026-11-24"
+      "retrieved": "2026-11-30"
     }
   ]
 }

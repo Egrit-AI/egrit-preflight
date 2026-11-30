@@ -106,15 +106,12 @@ class ThorExample(unittest.TestCase):
         self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AzureLocalRecord(unittest.TestCase):
     PATH = EXAMPLES / "target-azure-local-2610-agx-thor.json"
 
     def test_unstated_versions_stay_unknown_and_are_named(self):
-        # Prevents a version Microsoft does not state being filled from NVIDIA's own image and compared as PASS.
+        # Prevents a version Microsoft does not state being filled from NVIDIA's own image and compared as anything but UNKNOWN.
         rec, err = load_target(str(self.PATH))
         self.assertIsNone(err)
         self.assertIsNone(rec["software"]["jetson_linux"])
@@ -126,4 +123,8 @@ class AzureLocalRecord(unittest.TestCase):
         runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64")))])
         r = inspect_image(f"nvcr.io/nvidia/l4t-base:r39.2.0@{DIGEST}", str(self.PATH), runner=runner)
         for cid in ("target.l4t", "runtime.cuda", "runtime.tensorrt"):
-            self.assertNotEqual(by_id(r, cid)["outcome"], "PASS", cid)
+            self.assertEqual(by_id(r, cid)["outcome"], "UNKNOWN", cid)
+
+
+if __name__ == "__main__":
+    unittest.main()
