@@ -66,26 +66,52 @@ def load_target_input(path, record_id=None, pack_sha256=None, now=None):
 
     `outcome` says how an error is reported: FAIL for an unreadable record or a refused pack, UNKNOWN for a pack that is
     past its expiry or not yet valid, whose facts are not current rather than wrong."""
+    detail = load_target_detail(path, record_id, pack_sha256, now)
+    return detail["record"], detail["error"], detail["outcome"]
+
+
+def load_target_detail(path, record_id=None, pack_sha256=None, now=None):
+    """As load_target_input, from one read of the file, also returning what that read was.
+
+    `file_sha256` is "sha256:<hex>" of the bytes that were checked (None if the file could not be read); `pack` is None
+    for a single record, else the selected entry's identity: pack_id, record_id, issued_at, expires_at, the pack's own
+    declared content_sha256, and archive_sha256, the same raw-file digest as `file_sha256`. The two digests are kept
+    apart: one is what the pack says of itself, the other is the file that was read."""
+    out = {"record": None, "error": None, "outcome": None, "file_sha256": None, "pack": None}
     try:
         data = safe.read_small_file(path)
+    except OSError as e:
+        out.update(error=f"cannot read target record {safe.clean(path)}: {safe.clean(e)}", outcome=o.FAIL)
+        return out
+    out["file_sha256"] = "sha256:" + hashlib.sha256(data).hexdigest()
+    try:
         rec = safe.loads(data.decode("utf-8"))
-    except (OSError, ValueError) as e:
-        return None, f"cannot read target record {safe.clean(path)}: {safe.clean(e)}", o.FAIL
+    except ValueError as e:
+        out.update(error=f"cannot read target record {safe.clean(path)}: {safe.clean(e)}", outcome=o.FAIL)
+        return out
     if rec is None:
-        return None, "target record is not valid JSON", o.FAIL
+        out.update(error="target record is not valid JSON", outcome=o.FAIL)
+        return out
     if not isinstance(rec, dict):
-        return None, "target record must be a JSON object", o.FAIL
+        out.update(error="target record must be a JSON object", outcome=o.FAIL)
+        return out
     if not packmod.is_pack(rec):
         if record_id is not None or pack_sha256 is not None:
-            return None, "--target-id and --target-pack-sha256 apply to a target-record pack; this is one record", o.FAIL
-        return rec, None, None
+            out.update(error="--target-id and --target-pack-sha256 apply to a target-record pack; this is one record",
+                       outcome=o.FAIL)
+            return out
+        out["record"] = rec
+        return out
     try:
         packmod.check_pack(rec, data, now=now, expected_sha256=pack_sha256)
         record, origin = packmod.select(rec, record_id)
     except packmod.PackRefused as refused:
         stale = refused.reason in ("expired", "not_yet_valid")
-        return None, f"target-record pack refused: {refused}", o.UNKNOWN if stale else o.FAIL
-    return record, None, None
+        out.update(error=f"target-record pack refused: {refused}", outcome=o.UNKNOWN if stale else o.FAIL)
+        return out
+    out["record"] = record
+    out["pack"] = dict(origin, archive_sha256=out["file_sha256"])
+    return out
 
 
 def _get(rec, *keys):
@@ -128,7 +154,9 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
 
     target, terr = (None, None)
     if target_path:
-        target, terr, toutcome = load_target_input(target_path, target_id, pack_sha256, now)
+        detail = load_target_detail(target_path, target_id, pack_sha256, now)
+        target, terr, toutcome = detail["record"], detail["error"], detail["outcome"]
+        result["target_input_sha256"] = detail["file_sha256"]
         if terr:
             summary = ("Target record not current: its pack is outside its validity dates." if toutcome == o.UNKNOWN
                        else "Target record unusable.")
@@ -138,6 +166,8 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
         "jetpack": safe.as_str(_get(target, "software", "jetpack"), 40),
         "jetson_linux": safe.as_str(_get(target, "software", "jetson_linux"), 40),
         "module_id": module_id(target.get("module_id"))}
+    if target and detail["pack"]:
+        result["target"]["pack"] = detail["pack"]
 
     index = _inspect_manifest(ref, result, checks, runner)
     if index is None and result.get("source") == "local image":

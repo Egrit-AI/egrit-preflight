@@ -166,6 +166,71 @@ class ImageWithAPack(Files):
         self.assertNotIn(o.PASS, {checks[c]["outcome"] for c in checks if c.startswith(("target.", "runtime."))})
 
 
+class ReportIdentity(Files):
+    def test_two_entries_of_one_pack_share_the_archive_digest_and_keep_their_own_ids_from_one_read(self):
+        # Prevents a report naming the archive but not the entry checked, or hashing a second read of the file.
+        from egrit_preflight import report as reportmod, safe
+        sealed = make()
+        path, data = self.write(sealed)
+        archive = "sha256:" + hashlib.sha256(data).hexdigest()
+        doctor = {"checks": [], "host": {"os": "linux", "architecture": "x86_64"}, "arm64_execution_mode": "qemu",
+                  "binfmt_qemu_aarch64": True, "docker": {}}
+        seen = {}
+        for rid in ("jetpack-6.2", "jetpack-7.2"):
+            runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64")))])
+            reads = []
+            real = safe.read_small_file
+
+            def counting(p, *a, **k):
+                if os.path.abspath(p) == os.path.abspath(path):
+                    reads.append(p)
+                return real(p, *a, **k)
+
+            with mock.patch.object(safe, "read_small_file", side_effect=counting):
+                img = inspect_image("nvcr.io/x/y:r36.4.3", path, runner=runner, target_id=rid, now=NOW)
+                rep = reportmod.build_report(doctor, image=img, target_path=path)
+            self.assertEqual(len(reads), 1, rid)
+            origin = rep["target"]["record"]["pack"]
+            self.assertEqual(origin["record_id"], rid)
+            self.assertEqual(origin["archive_sha256"], archive)
+            self.assertEqual(rep["provenance"]["inputs"]["target_record_sha256"], archive)
+            self.assertEqual(origin["content_sha256"], sealed["content_sha256"])
+            self.assertNotEqual(origin["content_sha256"], archive.split(":", 1)[1])
+            seen[rid] = origin
+        self.assertEqual(seen["jetpack-6.2"]["pack_id"], seen["jetpack-7.2"]["pack_id"])
+        self.assertEqual(seen["jetpack-6.2"]["expires_at"], "2027-03-01T00:00:00Z")
+
+    def test_the_contract_reader_holds_rule_14(self):
+        # Prevents a report whose pack entry names a different file from the one its provenance digest describes.
+        import copy
+        from egrit_preflight import contract, report as reportmod
+        path, _ = self.write(make())
+        runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64")))])
+        img = inspect_image("nvcr.io/x/y:r36.4.3", path, runner=runner, target_id="jetpack-6.2", now=NOW)
+        doctor = {"checks": [], "host": {"os": "linux", "architecture": "x86_64"}, "arm64_execution_mode": "qemu",
+                  "binfmt_qemu_aarch64": True, "docker": {}}
+        good = json.loads(reportmod.dumps(reportmod.build_report(doctor, image=img, target_path=path)))
+        self.assertFalse([p for p in contract.check_report(good) if "pack" in p])
+        for change in (lambda d: d["provenance"]["inputs"].update(target_record_sha256="sha256:" + "0" * 64),
+                       lambda d: d["target"]["record"]["pack"].pop("expires_at"),
+                       lambda d: d["target"]["record"]["pack"].update(record_id="Bad Id")):
+            bad = copy.deepcopy(good)
+            change(bad)
+            self.assertTrue([p for p in contract.check_report(bad) if "pack" in p])
+
+    def test_a_single_record_report_carries_no_pack_identity(self):
+        # Prevents a pack field appearing, empty or guessed, on a report made from one record file.
+        from egrit_preflight import report as reportmod
+        path, data = self.write(RECORD, "record.json")
+        runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64")))])
+        img = inspect_image("nvcr.io/x/y:r36.4.3", path, runner=runner)
+        self.assertNotIn("pack", img["target"])
+        doctor = {"checks": [], "host": {"os": "linux", "architecture": "x86_64"}, "arm64_execution_mode": "qemu",
+                  "binfmt_qemu_aarch64": True, "docker": {}}
+        rep = reportmod.build_report(doctor, image=img, target_path=path)
+        self.assertEqual(rep["provenance"]["inputs"]["target_record_sha256"], "sha256:" + hashlib.sha256(data).hexdigest())
+
+
 class PackCommand(Files):
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()

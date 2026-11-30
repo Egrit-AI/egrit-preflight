@@ -11,6 +11,9 @@ repository; entries after it refer to this repository.
   `target.record` and every target comparison `UNKNOWN`; an altered, malformed or wrongly pinned pack makes
   `target.record` `FAIL`. Each refusal has a fixed reason ([docs/target-pack.md](docs/target-pack.md)). A single
   record loads as before. No signature is read yet. Report schema version 1 is unchanged.
+- Report: `target.record.pack` names the pack entry checked (`pack_id`, `record_id`, dates, the declared
+  `content_sha256` and the read file's `archive_sha256`), and `provenance.inputs.target_record_sha256` now comes from
+  the same read of the `--target` file as the checks, not a second read. Additive (report contract rule 14).
 - An unusable `--target` file no longer reads as "No target record supplied" in the target comparisons.
 
 ## 0.2.1 (2026-11-30)

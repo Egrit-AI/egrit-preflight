@@ -84,8 +84,13 @@ egrit-preflight report --image nvcr.io/nvidia/l4t-jetpack:r36.4.0 --target my-pa
 A single record file passed to `--target` loads as it always has; `--target-id` and `--target-pack-sha256` are refused
 with it, so that a check you asked for is never silently skipped.
 
-`pack` exits 0 for a usable pack and 1 for a refused one. In the report, `inputs.target_record_sha256` is the SHA-256
-of the file passed to `--target`, which for a pack is the pack's.
+`pack` exits 0 for a usable pack and 1 for a refused one.
+
+In the report, `target.record.pack` names the entry that was checked: `pack_id`, `record_id`, `issued_at`,
+`expires_at`, the pack's declared `content_sha256`, and `archive_sha256`, the SHA-256 of the pack file as it was read.
+`provenance.inputs.target_record_sha256` comes from that same read, so it equals `archive_sha256`: the file is read
+once, and the digest describes the bytes the checks used. Two entries of one pack share the archive digest and differ
+in `record_id`. The field is additive (report contract rule 14) and is not in the consumer allowlist.
 
 ## Writing a pack
 
