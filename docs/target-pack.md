@@ -64,8 +64,11 @@ Check a pack and list its records:
 
 ```sh
 egrit-preflight pack my-pack.json
-egrit-preflight pack my-pack.json --sha256 0000000000000000000000000000000000000000000000000000000000000000 --json
+egrit-preflight pack my-pack.json --sha256 "$PACK_SHA256" --json
 ```
+
+Set `PACK_SHA256` to the hash obtained from a trusted source separately from the pack. Do not compute a new
+pin on the receiving machine from the file you are trying to verify.
 
 Print one record, for example to read it:
 
@@ -94,15 +97,46 @@ in `record_id`. The field is additive (report contract rule 14) and is not in th
 
 ## Writing a pack
 
-There is no command to write one yet. In Python:
+There is no pack-writing command yet. From the root of a source checkout that includes pack support, make a
+30-day example from the two included **declared** target records. This uses Python's standard library and
+does not need Docker or network access.
 
-```python
+```sh
+PACK_SHA256=$(PYTHONPATH=src python3 - <<'PYCODE'
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
 from egrit_preflight import pack
-sealed = pack.seal({"format": pack.FORMAT, "pack_id": "my-pack", "issued_at": "2026-12-01T00:00:00Z",
-                    "expires_at": "2027-03-01T00:00:00Z", "records": [{"id": "jetpack-6.2", "record": record}]})
+
+now = datetime.now(timezone.utc).replace(microsecond=0)
+sources = [
+    ("jetpack-6.2", "examples/target-orin-nano-jetpack-6.2.json"),
+    ("jetpack-7.2", "examples/target-agx-thor-jetpack-7.2.json"),
+]
+data = pack.seal({
+    "format": pack.FORMAT,
+    "pack_id": "my-pack",
+    "issued_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "expires_at": (now + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "records": [{"id": rid, "record": json.loads(Path(path).read_text(encoding="utf-8"))}
+                for rid, path in sources],
+})
+raw = (json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode("utf-8")
+with Path("my-pack.json").open("xb") as out:
+    out.write(raw)
+print(hashlib.sha256(raw).hexdigest())
+PYCODE
+)
+printf 'Archive SHA-256: %s\n' "$PACK_SHA256" >&2
+PYTHONPATH=src python3 -m egrit_preflight pack my-pack.json --sha256 "$PACK_SHA256" --json
+PYTHONPATH=src python3 -m egrit_preflight pack my-pack.json --sha256 "$PACK_SHA256" --record jetpack-6.2 --json
 ```
 
-`seal` sets `content_sha256`. It signs nothing.
+The example refuses to overwrite an existing `my-pack.json`. For use on another machine, transfer the pack and
+send the printed archive hash separately, using a trusted channel. This example obtains the pin from the bytes it
+just assembled, not from a later copy. `seal` writes the internal `content_sha256`; it signs nothing.
 
 ## Not yet
 
