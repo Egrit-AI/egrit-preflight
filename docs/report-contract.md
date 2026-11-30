@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -115,6 +115,12 @@ Use `section` and `id` together when you need to tell them apart.
     at most 64 characters, such as `jetson-orin-nano-8gb-devkit`. It is what the `--target` file's own `module_id`
     says, or `null` when the file has none or a malformed one; it is never derived from the record's `name`. A report
     written before this field existed has no `module_id` key and stays valid; a consumer reads that as not stated.
+14. When `--target` was a target-record pack, `target.record.pack` names the entry that was checked: `pack_id`,
+    `record_id`, `issued_at`, `expires_at`, `content_sha256` (what the pack declares of its own content) and
+    `archive_sha256` (`sha256:` plus the digest of the pack file as read). The two digests are different things and are
+    never interchanged. `provenance.inputs.target_record_sha256` is the digest of the same read the checks used, so for
+    a pack it equals `archive_sha256`. For a single record there is no `pack` key. The field is additive, is not in the
+    allowlist below, and changes no check.
 
 ## What a consumer may import
 
