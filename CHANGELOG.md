@@ -3,11 +3,13 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
-## Unreleased
+## 0.2.1 (2026-11-30)
 
-Source version 0.2.1 is an unpublished qualification candidate, so its wheel and report producer version are distinct
-from published 0.2.0. This version preparation changes no runtime, schema or dependency. No tag or upload has been made.
-See [candidate notes](docs/releases/v0.2.1.md).
+CUDA and TensorRT read from the image's own package database. The published wheel is the qualified one: the Release
+workflow builds at the epoch the [release notes](docs/releases/v0.2.1.md) record and refuses any other wheel hash.
+
+- Release: the Release workflow reads the build epoch and the qualified wheel SHA-256 from `docs/releases/<tag>.md`,
+  builds at that epoch and publishes nothing if the wheel differs. `CONTRIBUTING.md` describes the two lines.
 
 - Report contract: synthetic report fixtures are regenerated for producer version 0.2.1, as the contract policy
   requires for a version bump. Only `tool.version` and `provenance.generated_by` change; schema v1, its reader,
