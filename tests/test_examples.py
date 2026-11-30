@@ -35,14 +35,17 @@ class TargetLibrary(unittest.TestCase):
                 self.assertIsInstance(rec[section][key], str, f"{path.name}: {section}.{key}")
             self.assertEqual(path.name, f"jetpack-{rec['software']['jetpack']}.json")
 
-    def test_each_record_cites_an_nvidia_page_read_on_a_stated_date(self):
-        # Prevents an unsourced or undated record, the "not re-checked" state this library replaced.
+    def test_each_record_cites_a_vendor_page_read_on_a_stated_date(self):
+        # Prevents an unsourced or undated record, the "not re-checked" state this library replaced. A record cites
+        # the vendor that publishes the platform: NVIDIA for JetPack, Microsoft Learn for an Azure Local image.
         for path in sorted(EXAMPLES.rglob("*.json")):
             rec = json.loads(path.read_text(encoding="utf-8"))
             sources = rec.get("sources")
             self.assertTrue(sources, path.name)
+            vendor = ("https://learn.microsoft.com/" if path.name.startswith("target-azure-local-")
+                      else "https://developer.nvidia.com/")
             for s in sources:
-                self.assertTrue(s["url"].startswith("https://developer.nvidia.com/"), f"{path.name}: {s['url']}")
+                self.assertTrue(s["url"].startswith(vendor), f"{path.name}: {s['url']}")
                 self.assertRegex(s["retrieved"], DATE, path.name)
             self.assertNotIn("not re-checked", path.read_text(encoding="utf-8"), path.name)
 
@@ -105,3 +108,22 @@ class ThorExample(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AzureLocalRecord(unittest.TestCase):
+    PATH = EXAMPLES / "target-azure-local-2610-agx-thor.json"
+
+    def test_unstated_versions_stay_unknown_and_are_named(self):
+        # Prevents a version Microsoft does not state being filled from NVIDIA's own image and compared as PASS.
+        rec, err = load_target(str(self.PATH))
+        self.assertIsNone(err)
+        self.assertIsNone(rec["software"]["jetson_linux"])
+        self.assertIsNone(rec["runtimes"]["cuda"])
+        self.assertIsNone(rec["runtimes"]["tensorrt"])
+        named = " ".join(rec["not_established"])
+        for key in ("software.jetson_linux", "runtimes.cuda", "runtimes.tensorrt"):
+            self.assertIn(key, named)
+        runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64")))])
+        r = inspect_image(f"nvcr.io/nvidia/l4t-base:r39.2.0@{DIGEST}", str(self.PATH), runner=runner)
+        for cid in ("target.l4t", "runtime.cuda", "runtime.tensorrt"):
+            self.assertNotEqual(by_id(r, cid)["outcome"], "PASS", cid)
