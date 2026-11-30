@@ -72,7 +72,9 @@ container had no Docker daemon (`docker.daemon` FAIL, so `arm64.execution` UNKNO
   The tool reports agreement at the level it compares and says so in the summary.
 - **No CUDA or TensorRT comparison happened.** To get one, the image must declare its versions (for example
   `CUDA_VERSION` and `NV_TENSORRT_VERSION` in its environment). This run did not find a public Jetson image that does,
-  so it shows neither a CUDA PASS nor a mismatch.
+  so it shows neither a CUDA PASS nor a mismatch. Since this run, `image` also reads the installed CUDA and TensorRT
+  runtime packages from a local image's package database and labels them `observed_in_image` (see the README); this
+  page records the run as it was made, against the registry, where no layer is read.
 - **It is not a Jetson result.** `hardware_verified` is `false` in the report and stays so off-device.
 
 ## Repeating it

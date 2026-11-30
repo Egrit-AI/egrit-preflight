@@ -142,18 +142,58 @@
       "summary": "Declared L4T release agrees at major.minor (image r36.4.0, target 36.4.3). Declared, not observed on a device."
     },
     {
+      "detail": {
+        "agree": true,
+        "declared": {
+          "value": "12.6.1",
+          "variable": "CUDA_VERSION"
+        },
+        "image_source": "both",
+        "observed_in_image": {
+          "database": [
+            "/var/lib/dpkg/status"
+          ],
+          "packages": [
+            {
+              "name": "cuda-cudart-12-6",
+              "version": "12.6.68-1"
+            }
+          ],
+          "value": "12.6.68"
+        }
+      },
       "evidence": "declared",
       "id": "runtime.cuda",
       "outcome": "REQUIRES_HARDWARE",
       "section": "image",
-      "summary": "Declared CUDA versions agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
+      "summary": "CUDA 12.6.68 observed in the image's package database (cuda-cudart-12-6 12.6.68-1), matching its declared CUDA_VERSION=12.6.1, and the target's declared CUDA 12.6 agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
     },
     {
+      "detail": {
+        "agree": true,
+        "declared": {
+          "value": "10.3.0",
+          "variable": "TENSORRT_VERSION"
+        },
+        "image_source": "both",
+        "observed_in_image": {
+          "database": [
+            "/var/lib/dpkg/status"
+          ],
+          "packages": [
+            {
+              "name": "libnvinfer10",
+              "version": "10.3.0.30-1+cuda12.5"
+            }
+          ],
+          "value": "10.3.0.30"
+        }
+      },
       "evidence": "declared",
       "id": "runtime.tensorrt",
       "outcome": "REQUIRES_HARDWARE",
       "section": "image",
-      "summary": "Declared TensorRT versions agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
+      "summary": "TensorRT 10.3.0.30 observed in the image's package database (libnvinfer10 10.3.0.30-1+cuda12.5), matching its declared TENSORRT_VERSION=10.3.0, and the target's declared TensorRT 10.3 agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
     },
     {
       "detail": "An inspected manifest or an ARM64 smoke test is not Jetson, CUDA or TensorRT compatibility.",
@@ -306,13 +346,13 @@
       "id": "runtime.cuda",
       "outcome": "REQUIRES_HARDWARE",
       "section": "image",
-      "summary": "Declared CUDA versions agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
+      "summary": "CUDA 12.6.68 observed in the image's package database (cuda-cudart-12-6 12.6.68-1), matching its declared CUDA_VERSION=12.6.1, and the target's declared CUDA 12.6 agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
     },
     {
       "id": "runtime.tensorrt",
       "outcome": "REQUIRES_HARDWARE",
       "section": "image",
-      "summary": "Declared TensorRT versions agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
+      "summary": "TensorRT 10.3.0.30 observed in the image's package database (libnvinfer10 10.3.0.30-1+cuda12.5), matching its declared TENSORRT_VERSION=10.3.0, and the target's declared TensorRT 10.3 agree at major version; whether the device libraries satisfy the image needs a physical Jetson."
     }
   ]
 }

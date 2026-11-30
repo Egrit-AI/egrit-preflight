@@ -1,0 +1,353 @@
+"""Installed CUDA and TensorRT packages, read from a local image's Debian package database without running it.
+
+`docker image save` streams the image as a tar archive (Docker's archive format or an OCI image layout). Each layer is
+read as a stream and only `/var/lib/dpkg/status` and `/var/lib/dpkg/status.d/*` are kept, in memory. The layers are
+then applied in the order the image's manifest gives, with OCI whiteouts (`.wh.NAME` deletes NAME from the layers
+below, `.wh..wh..opq` empties a directory of them), so the database is the one a container of this image would see.
+Nothing is extracted to disk, nothing is pulled and nothing in the image is executed.
+
+What is read is an observation of the image's files, not of a device: a package database records what was installed
+when the image was built, and says nothing about whether the libraries work on a Jetson.
+
+Package names, from NVIDIA's public documentation (retrieved 2026-11-29):
+- CUDA runtime: `cuda-cudart-<major>-<minor>`, NVIDIA's versioned package naming (`cuda-<component>-X-Y`) in the CUDA
+  installation guide, https://docs.nvidia.com/cuda/archive/12.6.3/cuda-installation-guide-linux/index.html, and the
+  JetPack 6 repository's `cuda-cudart-dev-12-6 (= 12.6.68-1)` in
+  https://forums.developer.nvidia.com/t/dependencies-conflict-trying-to-update-jetpack/317298
+- TensorRT runtime: `libnvinfer<major>` such as `libnvinfer10`, versions shaped `10.x.x.x-1+cudax.x`, in
+  https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/installing-tensorrt/install-debian.html
+Metapackages (`cuda-runtime-X-Y`, `tensorrt`) are not used: their version numbers follow a different scheme from the
+library they pull in, so mixing them would report a disagreement that is not there.
+"""
+
+import json
+import posixpath
+import re
+import tarfile
+import time
+import zlib
+
+from . import safe
+
+STATUS = "var/lib/dpkg/status"
+STATUS_D = "var/lib/dpkg/status.d"
+# Directories on the way to the database. A whiteout or an opaque marker for any of them hides it.
+DB_DIRS = ("var", "var/lib", "var/lib/dpkg", STATUS_D)
+MAX_DB_FILE = 32 * 1024 * 1024
+MAX_STATUS_D_FILES = 2048
+MAX_JSON = 4 * 1024 * 1024
+PEEK = 4096
+SAVE_TIMEOUT = 600.0
+
+PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,99}")
+VERSION_RE = re.compile(r"[A-Za-z0-9.+:~-]{1,64}")
+INSTALLED_RE = re.compile(r"\S+ ok installed")
+RECOGNISED = {
+    "cuda": (re.compile(r"cuda-cudart-(\d{1,4})-(\d{1,4})"), "cuda-cudart-<major>-<minor>"),
+    "tensorrt": (re.compile(r"libnvinfer(\d{1,4})"), "libnvinfer<major>"),
+}
+
+GZIP_MAGIC = b"\x1f\x8b"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+class _Unreadable:
+    def __init__(self, reason):
+        self.reason = reason
+
+
+class _Layer:
+    def __init__(self):
+        self.files, self.deleted, self.opaque, self.problem = {}, set(), set(), None
+
+
+class _Prefixed:
+    """A read-only stream that first returns bytes already read from `rest`, then the rest of it."""
+
+    def __init__(self, head, rest):
+        self.head, self.rest = head, rest
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            data, self.head = self.head + self.rest.read(), b""
+            return data
+        if self.head:
+            data, self.head = self.head[:size], self.head[size:]
+            return data
+        return self.rest.read(size)
+
+
+class _Timeout(Exception):
+    pass
+
+
+def _norm(name):
+    """A tar member name as a relative path, or None when it climbs out of the archive."""
+    name = name.replace("\\", "/")
+    if ".." in name.split("/"):
+        return None
+    return posixpath.normpath("/" + name).lstrip("/")
+
+
+def _is_db_file(path):
+    if path == STATUS:
+        return True
+    head, _, base = path.rpartition("/")
+    return head == STATUS_D and bool(base) and not base.startswith(".wh.")
+
+
+def _hides_db(target):
+    """True when deleting `target` deletes the database or one of the directories that hold it."""
+    return target in DB_DIRS or _is_db_file(target)
+
+
+def _read_member(tf, member, path):
+    f = tf.extractfile(member)
+    data = f.read(MAX_DB_FILE + 1) if f else None
+    if data is None or len(data) > MAX_DB_FILE:
+        return _Unreadable(f"/{path} is larger than {MAX_DB_FILE} bytes or unreadable")
+    return data
+
+
+def _scan_layer(stream, mode, deadline):
+    layer = _Layer()
+    with tarfile.open(fileobj=stream, mode=mode) as tf:
+        for member in tf:
+            if time.monotonic() > deadline:
+                raise _Timeout()
+            path = _norm(member.name)
+            if not path:
+                continue
+            parent, base = posixpath.split(path)
+            if base == ".wh..wh..opq":
+                if parent in DB_DIRS:
+                    layer.opaque.add(parent)
+            elif base.startswith(".wh."):
+                target = posixpath.join(parent, base[4:])
+                if _hides_db(target):
+                    layer.deleted.add(target)
+            elif path in DB_DIRS:
+                if not member.isdir():
+                    layer.problem = f"/{path} is not a directory in one of the image's layers"
+            elif _is_db_file(path):
+                if member.isfile():
+                    layer.files[path] = _read_member(tf, member, path)
+                else:
+                    layer.files[path] = _Unreadable(f"/{path} is not a regular file in one of the image's layers")
+                if sum(1 for p in layer.files if p != STATUS) > MAX_STATUS_D_FILES:
+                    layer.problem = f"more than {MAX_STATUS_D_FILES} files in /{STATUS_D}"
+    return layer
+
+
+def _blob(outer, member, deadline):
+    """One file of the outer archive: a layer, a small JSON document, or None (anything else)."""
+    f = outer.extractfile(member)
+    if f is None:
+        return None
+    head = f.read(PEEK)
+    try:
+        if head[:2] == GZIP_MAGIC:
+            return _scan_layer(_Prefixed(head, f), "r|gz", deadline)
+        if head[:4] == ZSTD_MAGIC:
+            return _Unreadable("a layer is zstd-compressed, which this tool cannot read with the Python standard library")
+        if head[257:262] == b"ustar" or (len(head) >= 1024 and not head[:1024].strip(b"\0")):
+            return _scan_layer(_Prefixed(head, f), "r|", deadline)
+    except (tarfile.TarError, EOFError, OSError, zlib.error):
+        return _Unreadable("a layer could not be read as a tar archive")
+    if member.size <= MAX_JSON and head.lstrip()[:1] in (b"{", b"["):
+        data = head + f.read(MAX_JSON)
+        try:
+            return {"json": json.loads(data.decode("utf-8"))}
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return None
+    return None
+
+
+def _digest_path(digest):
+    if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        return "blobs/sha256/" + digest.split(":", 1)[1]
+    return None
+
+
+INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+
+
+def _from_index(doc, jsons, depth=0):
+    """Layer paths of the linux/arm64 image in an OCI index, or None."""
+    if depth > 4 or not isinstance(doc, dict):
+        return None
+    if isinstance(doc.get("layers"), list):
+        paths = [_digest_path(l.get("digest")) if isinstance(l, dict) else None for l in doc["layers"]]
+        return paths if all(paths) else None
+    manifests = [m for m in doc.get("manifests") or [] if isinstance(m, dict) and _digest_path(m.get("digest"))]
+    plat = [m for m in manifests if isinstance(m.get("platform"), dict)
+            and m["platform"].get("os") == "linux" and m["platform"].get("architecture") == "arm64"]
+    images = [m for m in manifests if not (isinstance(m.get("annotations"), dict)
+                                           and m["annotations"].get("vnd.docker.reference.type") == "attestation-manifest")]
+    chosen = plat or ([images[0]] if len(images) == 1 else [])
+    for m in chosen:
+        sub = jsons.get(_digest_path(m["digest"]))
+        found = _from_index(sub, jsons, depth + 1)
+        if found:
+            return found
+    return None
+
+
+def _layer_order(jsons):
+    """The image's layers, bottom first, as archive paths: from an OCI index, else from Docker's manifest.json."""
+    found = _from_index(jsons.get("index.json"), jsons)
+    if found:
+        return found
+    manifest = jsons.get("manifest.json")
+    if isinstance(manifest, list) and len(manifest) == 1 and isinstance(manifest[0], dict):
+        layers = manifest[0].get("Layers")
+        if isinstance(layers, list) and all(isinstance(x, str) for x in layers):
+            return [_norm(x) for x in layers]
+    return None
+
+
+def read_archive(stream, deadline=None):
+    """The package database of the image in a `docker image save` stream: (text, paths, reason).
+
+    `text` is the merged database (status first, then status.d files by name), `paths` the files it came from, and
+    `reason` says why there is none. Never raises on a malformed archive.
+    """
+    deadline = deadline or time.monotonic() + SAVE_TIMEOUT
+    blobs, jsons, links = {}, {}, {}
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as outer:
+            for member in outer:
+                if time.monotonic() > deadline:
+                    raise _Timeout()
+                name = _norm(member.name)
+                if not name:
+                    continue
+                if member.issym():
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname))
+                    links[name] = None if target.startswith(("..", "/")) else target
+                elif member.islnk():
+                    links[name] = _norm(member.linkname)
+                elif member.isfile():
+                    found = _blob(outer, member, deadline)
+                    if isinstance(found, dict):
+                        jsons[name] = found["json"]
+                    elif found is not None:
+                        blobs[name] = found
+    except _Timeout:
+        return None, [], f"reading the image archive took longer than {int(SAVE_TIMEOUT)} seconds"
+    except (tarfile.TarError, EOFError, OSError, zlib.error):
+        return None, [], "the exported image is not a readable tar archive"
+
+    order = _layer_order(jsons)
+    if not order:
+        return None, [], "the exported archive names no single image and its layers (no usable index.json or manifest.json)"
+    state = {}
+    for path in order:
+        for _ in range(8):
+            if path in links:
+                path = links[path]
+        layer = blobs.get(path)
+        if isinstance(layer, _Unreadable):
+            return None, [], layer.reason
+        if not isinstance(layer, _Layer):
+            return None, [], "a layer the manifest names is missing from the archive or is not a tar archive"
+        for d in layer.opaque:
+            state = {p: v for p, v in state.items() if not p.startswith(d + "/")}
+        for t in layer.deleted:
+            state = {p: v for p, v in state.items() if p != t and not p.startswith(t + "/")}
+        state.update(layer.files)
+        if layer.problem:
+            return None, [], layer.problem
+    bad = [v.reason for v in state.values() if isinstance(v, _Unreadable)]
+    if bad:
+        return None, [], bad[0]
+    paths = ([STATUS] if STATUS in state else []) + sorted(p for p in state if p != STATUS)
+    if not paths:
+        return None, [], "the image has no Debian package database (/var/lib/dpkg/status or status.d)"
+    text = "\n\n".join(state[p].decode("utf-8", errors="replace") for p in paths)
+    return text, ["/" + p for p in paths], None
+
+
+def parse_status(text):
+    """Installed packages in a dpkg status database: [(name, version)], names and versions in a safe shape only."""
+    installed = []
+    for stanza in re.split(r"\n\s*\n", text or ""):
+        fields = {}
+        for line in stanza.splitlines():
+            if line[:1] in (" ", "\t") or ":" not in line:
+                continue
+            key, _, value = line.partition(":")
+            fields.setdefault(key.strip(), value.strip())
+        name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
+        if (name and version and INSTALLED_RE.fullmatch(status) and PACKAGE_RE.fullmatch(name)
+                and VERSION_RE.fullmatch(version)):
+            installed.append((name, version))
+    return installed
+
+
+def upstream(version):
+    """A Debian version without its epoch and revision: 1:12.6.68-1 gives 12.6.68."""
+    version = re.sub(r"^\d+:", "", version)
+    return version.rsplit("-", 1)[0] if "-" in version else version
+
+
+def _numbers(text):
+    m = re.match(r"(\d{1,9}(?:\.\d{1,9}){0,5})", text)
+    return tuple(int(p) for p in m.group(1).split(".")) if m else ()
+
+
+def runtime_versions(text, paths):
+    """{"cuda": entry, "tensorrt": entry}: each the version observed from recognised packages, or why there is none."""
+    installed = parse_status(text)
+    out = {}
+    for key, (pattern, shape) in RECOGNISED.items():
+        packages, inconsistent = [], []
+        for name, version in installed:
+            m = pattern.fullmatch(name)
+            if not m:
+                continue
+            want = tuple(int(g) for g in m.groups())
+            (packages if _numbers(upstream(version))[:len(want)] == want else inconsistent).append(
+                {"name": name, "version": version})
+        entry = {"database": paths, "packages": sorted(packages + inconsistent, key=lambda p: p["name"])}
+        values = sorted({upstream(p["version"]) for p in packages})
+        if inconsistent:
+            entry.update(value=None, reason="a recognised package's version does not match the version in its name")
+        elif len(values) > 1:
+            entry.update(value=None, reason="several installed packages give different versions: " + ", ".join(values))
+        elif values:
+            entry.update(value=values[0], reason=None)
+        else:
+            entry.update(value=None, reason=f"no installed {shape} package in the image's package database")
+        out[key] = entry
+    return out
+
+
+def read_image_packages(ref, runner):
+    """Export the local image with `docker image save` and read its runtime packages.
+
+    Returns {"cuda": entry, "tensorrt": entry}. Each entry has `value` (a version or None) and `reason`. The runner must
+    offer `stream(argv, consume, timeout)`; one that does not reads as not established, never as absent.
+    """
+    stream = getattr(runner, "stream", None)
+
+    def unknown(reason):
+        return {k: {"value": None, "reason": reason, "packages": [], "database": []} for k in RECOGNISED}
+
+    if stream is None:
+        return unknown("the image's package database was not read: this runner cannot stream an image export")
+    last = None
+    for argv in (["docker", "image", "save", ref], ["docker", "image", "save", "--platform", "linux/arm64", ref]):
+        start = time.monotonic()
+        r, got = stream(argv, lambda f: read_archive(f, start + SAVE_TIMEOUT), SAVE_TIMEOUT)
+        last = r
+        if r.timed_out:
+            return unknown(f"the image's package database was not read: 'docker image save' took longer than "
+                           f"{int(SAVE_TIMEOUT)} seconds")
+        if r.returncode == 0 and got is not None:
+            text, paths, reason = got
+            if reason:
+                return unknown(reason)
+            return runtime_versions(text, paths)
+    why = safe.clean((last.stderr or "").strip()[-200:]) or "no output"
+    return unknown(f"the image's package database was not read: 'docker image save' failed ({why})")

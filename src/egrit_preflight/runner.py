@@ -94,3 +94,50 @@ def run(argv, timeout=30.0, limit=MAX_CAPTURE):
             d.join(5)
     return CmdResult(argv, 124 if timed_out else p.returncode, drains[0].text(), drains[1].text(),
                      timed_out=timed_out, duration_s=time.monotonic() - start, truncated=any(d.truncated for d in drains))
+
+
+def stream(argv, consume, timeout=600.0, limit=MAX_CAPTURE):
+    """Run argv and hand its stdout, as a binary stream, to consume(stream). Returns (CmdResult, what consume returned).
+
+    For output too large to capture, such as `docker image save`. The process is killed at `timeout` or as soon as
+    consume returns, so a consumer that has read enough never waits for the rest. Only stderr is captured (bounded).
+    """
+    start = time.monotonic()
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except FileNotFoundError:
+        return CmdResult(argv, 127, stderr=f"{argv[0]}: command not found", not_found=True), None
+    except OSError as exc:
+        return CmdResult(argv, 126, stderr=f"{argv[0]}: cannot execute ({exc.strerror or type(exc).__name__})"), None
+    drain = _Drain(p.stderr, limit)
+    drain.start()
+    fired = threading.Event()
+
+    def kill():
+        fired.set()
+        p.kill()
+
+    timer = threading.Timer(timeout, kill)
+    timer.daemon = True
+    timer.start()
+    value = None
+    try:
+        value = consume(p.stdout)
+    finally:
+        timer.cancel()
+        if p.poll() is None:
+            # The consumer is done (or failed): give the producer a moment to exit on its own, then stop it.
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        p.stdout.close()
+        drain.join(5)
+        p.stderr.close()
+    timed_out = fired.is_set()
+    return CmdResult(argv, 124 if timed_out else p.returncode, "", drain.text(), timed_out=timed_out,
+                     duration_s=time.monotonic() - start, truncated=drain.truncated), value
+
+
+run.stream = stream

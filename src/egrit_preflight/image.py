@@ -5,6 +5,7 @@ import re
 
 from . import outcomes as o
 from . import safe
+from .packages import read_image_packages
 from .runner import run as default_run
 
 REF_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._\-/:]{0,254}(@sha256:[0-9a-f]{64})?")
@@ -118,7 +119,14 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
     if index is None and result.get("source") == "local image":
         index = _fetch_index(ref, runner)
     _provenance(ref, index, result, checks, runner)
-    _compare_target(ref, target, bool(target_path) and not terr, result, checks)
+    if result.get("source") == "local image":
+        packages = read_image_packages(ref, runner)
+    else:
+        why = ("the image is not present locally, and this tool never downloads layers; 'docker pull --platform "
+               f"linux/arm64 {ref}' and run again to read it")
+        packages = {k: {"value": None, "reason": "the image's package database was not read: " + why}
+                    for k in ("cuda", "tensorrt")}
+    _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages)
     checks.append(o.check(
         "jetson.gpu", o.REQUIRES_HARDWARE,
         "Whether this image's CUDA/TensorRT user space works on a Jetson GPU needs a physical device.",
@@ -398,6 +406,9 @@ def _arch_check(result, checks):
 
 
 ARM64_NAMES = ("aarch64", "arm64")
+# check id -> (label, image environment variables that declare it, target record key)
+RUNTIMES = {"runtime.cuda": ("CUDA", ("CUDA_VERSION", "NV_CUDA_LIB_VERSION"), "cuda"),
+            "runtime.tensorrt": ("TensorRT", ("TENSORRT_VERSION", "NV_TENSORRT_VERSION"), "tensorrt")}
 
 
 def _target_architecture(target, checks):
@@ -418,7 +429,53 @@ def _target_architecture(target, checks):
             remediation="Use this tool only for linux/arm64 (aarch64) targets; its results do not carry over."))
 
 
-def _compare_target(ref, target, target_ok, result, checks):
+def _runtime_sources(deps_env, keys, observed, read):
+    """Where the image's version of one runtime comes from: (version tuple or (), detail, conflict).
+
+    `declared` is an environment variable the image sets; `observed_in_image` is the installed package in the image's
+    package database. When both exist they must agree at major.minor; a disagreement is shown, never resolved.
+    """
+    key = next((k for k in keys if k in deps_env and version_tuple(deps_env[k])), None)
+    declared = {"variable": key, "value": deps_env[key]} if key else None
+    seen = None
+    if observed.get("value"):
+        seen = {"value": observed["value"], "packages": observed.get("packages", []),
+                "database": observed.get("database", [])}
+    detail = {"image_source": "both" if declared and seen else "declared" if declared
+              else "observed_in_image" if seen else "unknown",
+              "declared": declared, "observed_in_image": seen}
+    missing = {}
+    if not declared and read:
+        missing["declared"] = "the image environment sets none of " + ", ".join(keys)
+    if not seen:
+        missing["observed_in_image"] = observed.get("reason") or "not established"
+        if observed.get("packages"):
+            detail["packages_found"] = observed["packages"]
+    if missing:
+        detail["not_established"] = missing
+    conflict = False
+    if declared and seen:
+        detail["agree"] = version_tuple(declared["value"])[:2] == version_tuple(seen["value"])[:2]
+        conflict = not detail["agree"]
+    have = version_tuple(seen["value"]) if seen else version_tuple(declared["value"]) if declared else ()
+    return have, detail, conflict
+
+
+def _source_words(label, have, detail):
+    """How the image's version reads in a summary, naming its source."""
+    v = ".".join(map(str, have))
+    seen = detail["observed_in_image"]
+    if not seen:
+        return f"image declares {label} {v}"
+    pkg = ", ".join(f"{p['name']} {p['version']}" for p in seen["packages"]) or "a recognised package"
+    if detail["declared"]:
+        return (f"image declares {label} {detail['declared']['value']} ({detail['declared']['variable']}) and its "
+                f"package database has {label} {v} ({pkg})")
+    return f"image has {label} {v} in its package database ({pkg})"
+
+
+def _compare_target(ref, target, target_ok, result, checks, packages=None):
+    packages = packages or {}
     deps_env = result["declared_dependencies"].get("env", {}) if result["declared_dependencies"] else {}
     grade = o.DECLARED  # target records and image tags are declarations until read from a device
     if not target_ok:
@@ -431,7 +488,11 @@ def _compare_target(ref, target, target_ok, result, checks):
             why, fix = "Target record unusable.", "Fix the target record (see target.record) and run again."
         for cid, what in (("target.jetpack", "JetPack version"), ("target.l4t", "L4T agreement"),
                           ("runtime.cuda", "CUDA version"), ("runtime.tensorrt", "TensorRT version")):
-            checks.append(o.check(cid, o.UNKNOWN, f"{what} not compared. {why}", remediation=fix))
+            detail = None
+            if cid in RUNTIMES and result["declared_dependencies"]:
+                keys, tkey = RUNTIMES[cid][1], RUNTIMES[cid][2]
+                _, detail, conflict = _runtime_sources(deps_env, keys, packages.get(tkey, {}), True)
+            checks.append(o.check(cid, o.UNKNOWN, f"{what} not compared. {why}", detail=detail, remediation=fix))
         return
 
     _target_architecture(target, checks)
@@ -477,28 +538,43 @@ def _compare_target(ref, target, target_ok, result, checks):
                               f"Declared L4T release agrees at major.minor (image r{'.'.join(map(str, img_l4t))}, "
                               f"target {jl}). Declared, not observed on a device.", evidence=grade))
 
-    for cid, label, keys, tkey in (("runtime.cuda", "CUDA", ("CUDA_VERSION", "NV_CUDA_LIB_VERSION"), "cuda"),
-                                   ("runtime.tensorrt", "TensorRT", ("TENSORRT_VERSION", "NV_TENSORRT_VERSION"),
-                                    "tensorrt")):
+    for cid, (label, keys, tkey) in RUNTIMES.items():
         want = version_tuple(_get(target, "runtimes", tkey))
-        have = next((version_tuple(deps_env[k]) for k in keys if k in deps_env and version_tuple(deps_env[k])), ())
-        if not have:
+        read = bool(result["declared_dependencies"])
+        have, detail, conflict = _runtime_sources(deps_env, keys, packages.get(tkey, {}), read)
+        if conflict:
+            checks.append(o.check(
+                cid, o.UNKNOWN, f"The image declares {label} {detail['declared']['value']} "
+                f"({detail['declared']['variable']}) but its package database has {label} "
+                f"{detail['observed_in_image']['value']}; the disagreement is not resolved.", evidence=grade,
+                detail=detail, remediation="Make the image's environment variable match the installed package, "
+                                           "or remove it, and run again."))
+        elif not have:
             nr = _not_read(result, ref, f"{label} version")
             if nr:
                 checks.append(o.check(cid, o.UNKNOWN, nr[0], remediation=nr[1]))
             else:
-                checks.append(o.check(cid, o.UNKNOWN, f"Image declares no {label} version."))
+                checks.append(o.check(cid, o.UNKNOWN, f"Image declares no {label} version.", detail=detail))
         elif not want:
-            checks.append(o.check(cid, o.UNKNOWN, f"Target record states no {label} version.",
+            checks.append(o.check(cid, o.UNKNOWN, f"Target record states no {label} version.", detail=detail,
                                   remediation=f"Add runtimes.{tkey} to the target record."))
         elif have[0] != want[0]:
             checks.append(o.check(cid, o.FAIL,
-                                  f"Unsupported dependency: image declares {label} {'.'.join(map(str, have))}, "
-                                  f"target offers {'.'.join(map(str, want))}.", evidence=grade))
-        else:
+                                  f"Unsupported dependency: {_source_words(label, have, detail)}, "
+                                  f"target offers {'.'.join(map(str, want))}.", evidence=grade, detail=detail))
+        elif not detail["observed_in_image"]:
             checks.append(o.check(cid, o.REQUIRES_HARDWARE,
                                   f"Declared {label} versions agree at major version; whether the device libraries "
-                                  "satisfy the image needs a physical Jetson.", evidence=grade))
+                                  "satisfy the image needs a physical Jetson.", evidence=grade, detail=detail))
+        else:
+            seen, dec = detail["observed_in_image"], detail["declared"]
+            pkg = ", ".join(f"{p['name']} {p['version']}" for p in seen["packages"]) or "a recognised package"
+            also = f", matching its declared {dec['variable']}={dec['value']}," if dec else ""
+            checks.append(o.check(cid, o.REQUIRES_HARDWARE,
+                                  f"{label} {seen['value']} observed in the image's package database ({pkg}){also} "
+                                  f"and the target's declared {label} {'.'.join(map(str, want))} agree at major "
+                                  "version; whether the device libraries satisfy the image needs a physical Jetson.",
+                                  evidence=grade, detail=detail))
 
 
 def _not_read(result, ref, what):

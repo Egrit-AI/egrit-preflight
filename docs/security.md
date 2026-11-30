@@ -55,6 +55,11 @@ outright (SIGKILL, power loss) a container can outlive it; every container is la
   manifests, the image config a single-platform manifest points to (a small JSON document, not a layer), and, when no
   attestation manifest is listed and the image was found, the manifests of up to four digest-named tags (`.sbom`,
   `.att`, `.sig`, `.vex`). It never pulls layers or runs anything. `smoke` pulls only with `--pull`.
+- For an image that is already local, `image` runs `docker image save` and reads the archive as a stream, in memory:
+  only `/var/lib/dpkg/status` and `/var/lib/dpkg/status.d/*` are kept (at most 32 MiB each), member names that climb
+  out with `..` are ignored, a symbolic link at the database is not followed, and the whole read stops after 600
+  seconds. Nothing is extracted to disk and nothing in the image runs. From the database, only the names and versions
+  of the recognised CUDA and TensorRT runtime packages reach the report, and only when they are short tokens.
 - The result of a smoke test comes from the image's own binaries. A hostile image can print `aarch64` or `imported numpy`
   and claim a pass; `PASS` means "the image said so", which is why only trusted images should be tested.
 - No telemetry and no account. The tool opens no network connections itself; Docker does, when it reads a registry or pulls.

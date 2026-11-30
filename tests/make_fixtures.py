@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from egrit_preflight import cli  # noqa: E402
-from tests.fakes import INFO_ARM, INFO_X86, FakeRunner, bad, docker_ok, image_inspect, inspect_rule, ok  # noqa: E402
+from tests.fakes import (INFO_ARM, INFO_X86, FakeRunner, bad, docker_ok, dpkg_status, image_archive, image_inspect,  # noqa: E402
+                         inspect_rule, layer, ok, save_rule)
 
 A, B, C, D = ("sha256:" + ch * 64 for ch in "abcd")
 ARM_MANIFEST, ATT_MANIFEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
@@ -51,8 +52,16 @@ def _registry(index, predicates=("https://spdx.dev/Document",)):
     return (("docker", "buildx", "imagetools"), answer)
 
 
-def _runner(info, local=None, index=None, predicates=("https://spdx.dev/Document",), smoke_out=None):
-    rules = [inspect_rule(default=ok(local) if local else bad("No such image")), _registry(index, predicates)]
+# A synthetic package database (made up here, no vendor file is copied) with the CUDA and TensorRT runtime packages.
+PACKAGES = layer({"var/lib/dpkg/status": dpkg_status(("base-files", "13ubuntu10"), ("cuda-cudart-12-6", "12.6.68-1"),
+                                                     ("libnvinfer10", "10.3.0.30-1+cuda12.5"))})
+NO_PACKAGES = layer({})
+
+
+def _runner(info, local=None, index=None, predicates=("https://spdx.dev/Document",), smoke_out=None,
+            archive=image_archive([NO_PACKAGES])):
+    rules = [inspect_rule(default=ok(local) if local else bad("No such image")), _registry(index, predicates),
+             save_rule(archive)]
     if smoke_out is not None:
         rules += [(("docker", "run"), ok(smoke_out)), (("docker", "rm"), ok())]
     return FakeRunner(rules + docker_ok(info))
@@ -69,7 +78,7 @@ SCENARIOS = {
         ["report", "--json", "--image", f"registry.example/l4t/app:r36.4.0@{B}", "--target", TARGET],
         "Linux", "aarch64", "absent",
         lambda: _runner(INFO_ARM, local=image_inspect("arm64", ["CUDA_VERSION=12.6.1", "TENSORRT_VERSION=10.3.0"]),
-                        index=None)),
+                        index=None, archive=image_archive([NO_PACKAGES, PACKAGES], fmt="oci"))),
     "unknown-registry-down": (
         ["report", "--json", "--image", f"example.com/app@{C}"], "Linux", "x86_64", "enabled",
         lambda: _runner(INFO_X86, local=None, index=None)),

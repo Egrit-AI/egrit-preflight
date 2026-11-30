@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `image` and `report`: for a local image, the CUDA and TensorRT runtime versions are also read from the image's Debian package database (`/var/lib/dpkg/status` and `status.d`), by streaming `docker image save` and applying the layers in order with their whiteouts, without pulling, extracting or running anything. Recognised packages are `cuda-cudart-<major>-<minor>` and `libnvinfer<major>`. NVIDIA's JetPack base image installs both but sets no `CUDA_VERSION` or `TENSORRT_VERSION`, so `runtime.cuda` and `runtime.tensorrt` were UNKNOWN for images built on it. Each check's `detail` now names the image's source (`declared`, `observed_in_image`, `both` with `agree`, or `unknown` with the reason); a disagreement between the environment and the package is UNKNOWN, never resolved. Report contract: additive (new `detail` content only). The schema file, the reference reader, schema version 1 and check evidence grades are unchanged; `runtime.*` stays `declared`. The report fixtures are regenerated. Registry-only inspection still reads no layers.
+
 - Bundle the sourced JetPack release records and export one with `target --jetpack VERSION`. The missing-target advice works from an installed package without a source checkout. Report v1 and check verdicts are unchanged.
 
 - `docs/verification.md` records the 0.2.0 upload to PyPI and a clean pip and pipx install of it. No code change.
