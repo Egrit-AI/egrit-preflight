@@ -1,11 +1,13 @@
 """Container isolation and process handling: volumes, runtime, output flooding, cleanup, what image output may decide."""
 
 import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from egrit_preflight.runner import MAX_CAPTURE, CmdResult, run
 from egrit_preflight.smoke import MAX_VOLUMES, build_run_argv, declared_volumes, run_smoke
@@ -23,6 +25,31 @@ def smoke_runner(run_result, volumes="null", extra=()):
 
 
 class Runner(unittest.TestCase):
+    def test_run_and_stream_release_owned_pipes(self):
+        processes = []
+        real_popen = subprocess.Popen
+
+        def record_process(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            processes.append(proc)
+            self.addCleanup(proc.stdout.close)
+            self.addCleanup(proc.stderr.close)
+            return proc
+
+        with mock.patch("egrit_preflight.runner.subprocess.Popen", side_effect=record_process):
+            ok = run([sys.executable, "-c", "print('ok')"], 10)
+            timeout = run([sys.executable, "-c", "import time; time.sleep(10)"], 0.1)
+            result, value = run.stream(
+                [sys.executable, "-c", "import sys; print('data'); print('diagnostic', file=sys.stderr)"],
+                lambda stdout: stdout.read(), timeout=10)
+        self.assertEqual((ok.stdout, ok.returncode), ("ok\n", 0))
+        self.assertEqual((timeout.timed_out, timeout.returncode), (True, 124))
+        self.assertEqual((result.stderr, result.returncode, value), ("diagnostic\n", 0, b"data\n"))
+        self.assertEqual(len(processes), 3)
+        for proc in processes:
+            self.assertTrue(proc.stdout.closed)
+            self.assertTrue(proc.stderr.closed)
+
     def test_a_flooding_process_is_cut_off_and_memory_stays_small(self):
         flood = "import sys\nwhile True: sys.stdout.write('x'*100000); sys.stderr.write('y'*100000)"
         t = time.monotonic()
