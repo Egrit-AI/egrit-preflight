@@ -98,6 +98,14 @@ interrupted.
   publishes for the `linux/arm64` image (`image.sbom`, `image.provenance`, and `image.provenance` in the report). Missing
   data is `UNKNOWN`. A listed attestation is the publisher's declaration: its contents and any signature are **not**
   verified. Registry lookups read manifests only, never layers.
+  For an image that is present locally, `image` also reads the CUDA and TensorRT runtime versions installed in it, from
+  its Debian package database (`/var/lib/dpkg/status` and `status.d`), by streaming `docker image save` and applying the
+  layers in order with their whiteouts. Nothing is pulled, written to disk or run. In `runtime.cuda` and
+  `runtime.tensorrt`, `detail.image_source` says where the image's version came from: `declared` (an environment
+  variable such as `CUDA_VERSION`), `observed_in_image` (an installed `cuda-cudart-<major>-<minor>` or
+  `libnvinfer<major>` package, named with its version), `both` (with `agree`; a disagreement is `UNKNOWN`, never
+  resolved), or `unknown`, with the reason in `detail.not_established`. A version is never guessed from an image tag or
+  name. Package versions describe what was installed in the image, not whether it works on a Jetson.
 - `smoke --image REF --yes [--test arch|os-release|python-import] [--module NAME] [--pull] [--timeout S]`: one
   allowlisted command in a locked-down container ([security](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/security.md)). `python-import --module numpy` checks
   that the image's `python3` imports a module on ARM64 CPU (no network, no GPU). Refuses an unpinned tag unless

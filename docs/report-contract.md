@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -74,6 +74,14 @@ A reader should do these in order and reject the whole report at the first failu
 | `summary` | One sentence for a person. |
 | `detail`, `remediation`, `command` | Optional. Free text or data from the machine, the image or a registry. See the allowlist. |
 
+`runtime.cuda` and `runtime.tensorrt` carry, in `detail`, where the image's version came from. `image_source` is
+`declared` (an environment variable: `declared.variable` and `declared.value`), `observed_in_image` (installed packages
+in the image's Debian package database: `observed_in_image.value`, `.packages` with each `name` and `version`, and
+`.database`, the files read), `both` (with `agree`, true when they agree at major.minor; when false the check is
+`UNKNOWN` and says the disagreement is not resolved), or `unknown`. `not_established` gives the reason for each
+source that is missing. Like all `detail`, this is for a person and is not in the allowlist; the schema and the rules
+are unchanged.
+
 The same check id can appear in more than one section: `jetson.gpu` appears once in each section that ran, by design.
 Use `section` and `id` together when you need to tell them apart.
 
@@ -86,7 +94,9 @@ Use `section` and `id` together when you need to tell them apart.
    declared by this tool.
 3. `requires_hardware` lists exactly the ids of the `REQUIRES_HARDWARE` checks.
 4. `overall` is what the checks give (`FAIL` over `UNKNOWN` over `PASS`).
-5. A check whose id starts `target.` or `runtime.` is never `observed`: it compares declared values.
+5. A check whose id starts `target.` or `runtime.` is never `observed`: it compares with a target record, which is
+   declared. A `runtime.` check's image side can be observed in the image's package database; that is said in its
+   `detail` (below), and the check stays graded `declared`, the weaker of the two sides.
 6. `image.sbom` and `image.provenance` are never `PASS` unless `declared`.
 7. `image.provenance.signature_verified` is `false`.
 8. `image.digest` is `null` or a full `sha256:` digest. `timestamp` has the shape above.
