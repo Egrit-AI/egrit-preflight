@@ -1,7 +1,8 @@
 name: Release
 # Runs when a v* tag is pushed, in two jobs. `build` has read-only access: it checks that the tag names the version the
 # package carries, that the tagged commit is on main and that the release notes exist, runs the unit tests, and builds
-# the wheel and sdist with a pinned build backend. `publish` is the only job that can write, and it runs no build code:
+# the wheel and sdist with a pinned build backend at the build epoch the release notes record, and refuses a wheel
+# whose SHA-256 is not the qualified one the notes record. `publish` is the only job that can write, and it runs no build code:
 # it downloads the files `build` uploaded and creates the GitHub release with docs/releases/<tag>.md as its notes.
 # `pypi` uploads the same wheel and sdist to PyPI by trusted publishing (#4): GitHub's OIDC token, issued only to this
 # job in the `pypi` environment, is exchanged for a short-lived upload token. No PyPI token is stored anywhere.
@@ -32,12 +33,33 @@ jobs:
           test -f "docs/releases/$GITHUB_REF_NAME.md" || { echo "docs/releases/$GITHUB_REF_NAME.md is missing: write the release notes first"; exit 1; }
       - name: Unit tests (mocked Docker; not hardware verification)
         run: PYTHONPATH=src python -m unittest discover -s tests -t . -q
-      - name: Build the wheel and sdist, install the wheel in an isolated venv, run the CLI
+      - name: Read the qualified build from the release notes
+        id: pinned
+        run: |
+          python - "docs/releases/$GITHUB_REF_NAME.md" >> "$GITHUB_OUTPUT" <<'PY'
+          import re, sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          epoch = re.findall(r"^- Build epoch: `([1-9][0-9]*)`$", text, re.M)
+          wheel = re.findall(r"^- Wheel SHA-256: `([0-9a-f]{64})`$", text, re.M)
+          if len(epoch) != 1 or len(wheel) != 1:
+              sys.exit("the release notes need exactly one '- Build epoch: `N`' and one '- Wheel SHA-256: `hex`' line")
+          print(f"epoch={epoch[0]}")
+          print(f"wheel={wheel[0]}")
+          PY
+      - name: Build the wheel and sdist at the qualified epoch, refuse any other wheel, install it and run the CLI
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/.github/release-constraints.txt
+          SOURCE_DATE_EPOCH: ${{ steps.pinned.outputs.epoch }}
+          TZ: UTC
+          WHEEL_SHA256: ${{ steps.pinned.outputs.wheel }}
         run: |
           python -m pip install build==1.2.2
           python -m build
+          set -- dist/*.whl
+          test "$#" = 1 || { echo "expected one wheel, found $#"; exit 1; }
+          echo "$WHEEL_SHA256  $1" | sha256sum --check --strict || {
+            echo "the built wheel is not the qualified wheel named in the release notes; nothing is published"; exit 1; }
+          sha256sum dist/*
           python -m venv /tmp/clean
           /tmp/clean/bin/pip install dist/*.whl
           (cd /tmp && /tmp/clean/bin/egrit-preflight --version)

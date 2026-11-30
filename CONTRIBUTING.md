@@ -23,6 +23,16 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
 
 1. In `CHANGELOG.md`, move the `Unreleased` entries under a `## X.Y.Z (YYYY-MM-DD)` heading.
 2. Write `docs/releases/vX.Y.Z.md`: what changed, and what the release cannot verify. The workflow fails without it.
+   It also names the qualified wheel, one line each, exactly in this form:
+
+   ```text
+   - Build epoch: `1796001683`
+   - Wheel SHA-256: `<64 lower-case hex characters>`
+   ```
+
+   Get both from a rebuild of the commit you will tag, with `scripts/verify_candidate_wheel.py` or `python -m build`
+   with `SOURCE_DATE_EPOCH` set and the pinned backend. The workflow builds at that epoch and publishes nothing if
+   the wheel's SHA-256 differs. The release notes are not in the wheel, so writing the two lines does not change it.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the
    tag and the version differ.
 4. Merge that pull request, then from an up-to-date `main`:
@@ -33,7 +43,7 @@ git push origin vX.Y.Z
 ```
 
 The workflow refuses a tag that is not on `main`, runs the unit tests, builds the wheel and sdist with the build backend
-pinned in `.github/release-constraints.txt`, installs the wheel in a clean venv, and then, in a separate job that runs
+pinned in `.github/release-constraints.txt` at the recorded epoch, refuses a wheel that is not the qualified one, installs the wheel in a clean venv, and then, in a separate job that runs
 no build code, publishes the GitHub release with the notes and both files attached. Create the `v*` tag ruleset before
 the first tag, so a tag cannot be moved or deleted afterwards. A third job, in the `pypi` environment, uploads the same
 files to PyPI by trusted publishing; it needs the PyPI trusted publisher and the `pypi` environment to exist first.
