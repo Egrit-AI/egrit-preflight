@@ -35,6 +35,13 @@ def file_sha256(path):
         return None
 
 
+def _target_sha256(image, target_path):
+    """The digest of the target file as the checks read it; read again only when no image inspection read it."""
+    if image and "target_input_sha256" in image:
+        return image["target_input_sha256"]
+    return file_sha256(target_path) if target_path else None
+
+
 def build_report(doctor, image=None, smoke=None, target_path=None, env=os.environ, now=None):
     sections = {"doctor": doctor["checks"]}
     if image:
@@ -75,7 +82,7 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
         "limitations": STANDING_LIMITS,
         "provenance": {
             "generated_by": f"egrit-preflight {__version__}", "python": platform.python_version(),
-            "inputs": {"image_reference": ref, "target_record_sha256": file_sha256(target_path) if target_path else None},
+            "inputs": {"image_reference": ref, "target_record_sha256": _target_sha256(image, target_path)},
             "smoke_executed": bool(smoke and smoke.get("executed")),
             "telemetry": "none; this tool sends nothing anywhere",
         },
