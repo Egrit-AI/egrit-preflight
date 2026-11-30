@@ -4,6 +4,7 @@ import hashlib
 import re
 
 from . import outcomes as o
+from . import pack as packmod
 from . import safe
 from .packages import read_image_packages
 from .runner import run as default_run
@@ -56,15 +57,35 @@ def module_id(value):
 
 def load_target(path):
     """Read a target record. Returns (record, error)."""
+    rec, err, _ = load_target_input(path)
+    return rec, err
+
+
+def load_target_input(path, record_id=None, pack_sha256=None, now=None):
+    """Read a target record, or one record of a target-record pack. Returns (record, error, outcome).
+
+    `outcome` says how an error is reported: FAIL for an unreadable record or a refused pack, UNKNOWN for a pack that is
+    past its expiry or not yet valid, whose facts are not current rather than wrong."""
     try:
-        rec = safe.loads(safe.read_small_file(path).decode("utf-8"))
+        data = safe.read_small_file(path)
+        rec = safe.loads(data.decode("utf-8"))
     except (OSError, ValueError) as e:
-        return None, f"cannot read target record {safe.clean(path)}: {safe.clean(e)}"
+        return None, f"cannot read target record {safe.clean(path)}: {safe.clean(e)}", o.FAIL
     if rec is None:
-        return None, "target record is not valid JSON"
+        return None, "target record is not valid JSON", o.FAIL
     if not isinstance(rec, dict):
-        return None, "target record must be a JSON object"
-    return rec, None
+        return None, "target record must be a JSON object", o.FAIL
+    if not packmod.is_pack(rec):
+        if record_id is not None or pack_sha256 is not None:
+            return None, "--target-id and --target-pack-sha256 apply to a target-record pack; this is one record", o.FAIL
+        return rec, None, None
+    try:
+        packmod.check_pack(rec, data, now=now, expected_sha256=pack_sha256)
+        record, origin = packmod.select(rec, record_id)
+    except packmod.PackRefused as refused:
+        stale = refused.reason in ("expired", "not_yet_valid")
+        return None, f"target-record pack refused: {refused}", o.UNKNOWN if stale else o.FAIL
+    return record, None, None
 
 
 def _get(rec, *keys):
@@ -82,7 +103,8 @@ def l4t_from_reference(ref):
     return tuple(int(g) for g in m.groups() if g is not None) if m else ()
 
 
-def inspect_image(ref, target_path=None, require_digest=False, runner=default_run):
+def inspect_image(ref, target_path=None, require_digest=False, runner=default_run, target_id=None, pack_sha256=None,
+                  now=None):
     checks = []
     result = {"reference": ref, "digest": None, "architecture": None, "platforms": None,
               "declared_dependencies": {}, "target": None}
@@ -106,9 +128,11 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
 
     target, terr = (None, None)
     if target_path:
-        target, terr = load_target(target_path)
+        target, terr, toutcome = load_target_input(target_path, target_id, pack_sha256, now)
         if terr:
-            checks.append(o.check("target.record", o.FAIL, "Target record unusable.", detail=terr))
+            summary = ("Target record not current: its pack is outside its validity dates." if toutcome == o.UNKNOWN
+                       else "Target record unusable.")
+            checks.append(o.check("target.record", toutcome, summary, detail=terr))
     result["target"] = None if not target else {
         "name": safe.as_str(target.get("name")), "status": safe.as_str(target.get("status"), 40),
         "jetpack": safe.as_str(_get(target, "software", "jetpack"), 40),
@@ -126,7 +150,7 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
                f"linux/arm64 {ref}' and run again to read it")
         packages = {k: {"value": None, "reason": "the image's package database was not read: " + why}
                     for k in ("cuda", "tensorrt")}
-    _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages)
+    _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages, supplied=bool(target_path))
     checks.append(o.check(
         "jetson.gpu", o.REQUIRES_HARDWARE,
         "Whether this image's CUDA/TensorRT user space works on a Jetson GPU needs a physical device.",
@@ -474,12 +498,12 @@ def _source_words(label, have, detail):
     return f"image has {label} {v} in its package database ({pkg})"
 
 
-def _compare_target(ref, target, target_ok, result, checks, packages=None):
+def _compare_target(ref, target, target_ok, result, checks, packages=None, supplied=None):
     packages = packages or {}
     deps_env = result["declared_dependencies"].get("env", {}) if result["declared_dependencies"] else {}
     grade = o.DECLARED  # target records and image tags are declarations until read from a device
     if not target_ok:
-        if target is None and not result["target"]:
+        if target is None and not result["target"] and not supplied:
             why = "No target record supplied (--target)."
             fix = ("Export the record for your JetPack release, for example: "
                    "egrit-preflight target --jetpack 6.2 > jetson-target.json\n"

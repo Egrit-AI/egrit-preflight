@@ -3,6 +3,16 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- Target-record packs (`egrit-preflight.target-pack/1`): several target records in one dated file with a content
+  digest. `egrit-preflight pack FILE` checks a pack offline and lists or prints its records; `image` and `report`
+  take `--target PACK --target-id ID` and `--target-pack-sha256`. An expired or not-yet-valid pack makes
+  `target.record` and every target comparison `UNKNOWN`; an altered, malformed or wrongly pinned pack makes
+  `target.record` `FAIL`. Each refusal has a fixed reason ([docs/target-pack.md](docs/target-pack.md)). A single
+  record loads as before. No signature is read yet. Report schema version 1 is unchanged.
+- An unusable `--target` file no longer reads as "No target record supplied" in the target comparisons.
+
 ## 0.2.1 (2026-11-30)
 
 CUDA and TensorRT read from the image's own package database. The published wheel is the qualified one: the Release
