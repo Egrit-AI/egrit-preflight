@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-11-18. Four milestones, small issues, each with a measurable acceptance criterion. Status is the
+Last updated: 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Four milestones, small issues, each with a measurable acceptance criterion. Status is the
 state of the development version, not a promise of dates.
 
 ## M1: Packaging and Developer Experience
@@ -29,8 +29,9 @@ state of the development version, not a promise of dates.
 - [x] CI green on Linux and macOS across Python 3.9 to 3.13. *AC: matrix passes on `main`.*
 - [x] At least one real ARM64 container execution in CI. *AC: `arm64-smoke` jobs pass and upload `report.json`.*
 - [ ] Security review of command construction and report contents. *AC: second reviewer signs off; findings fixed or recorded.*
-- [ ] Release artifacts: wheel and sdist built in CI, tag `v0.1.0`, release notes stating the limitations. *AC: artifacts attached; verification.md updated from CI.*
+- [x] Release artifacts: wheel and sdist built in CI, tag `v0.1.0`, release notes stating the limitations. *AC: artifacts attached; verification.md updated from CI (done: `v0.1.0` tagged 2026-11-13 with its wheel and sdist attached, notes in [releases/v0.1.0.md](releases/v0.1.0.md); later `v0.2.0` and `v0.2.1`).*
 - [x] Branch protection on `main`: required CI checks, reviews. *AC: ruleset enabled.*
 
-A stable `v0.1.0` is not tagged until the three gates in M4 (CI green, real ARM64 execution in CI, clean install in CI) pass.
-Until then, versions are `0.1.0.devN` and say so.
+The three gates in M4 (CI green, real ARM64 execution in CI, clean install in CI) passed before `v0.1.0` was tagged on
+2026-11-13. Releases since: `v0.2.0` (2026-11-29) and `v0.2.1` (2026-11-30), each with notes in [releases/](releases/)
+and on PyPI. The security review item above is still open: neither review so far was a human's.

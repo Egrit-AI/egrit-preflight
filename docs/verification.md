@@ -1,6 +1,6 @@
 # What has been verified
 
-Last updated: 2026-11-29. Version 0.2.0 is the current release; the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
+Last updated: 2026-11-30. Version 0.2.1 is the current release; the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
 and a clean install again on the tagged commit.
@@ -11,7 +11,9 @@ On one x86_64 Linux machine (a cloud sandbox, Python 3.13, Docker Engine 29.9.2 
 registered by hand through `/proc/sys/fs/binfmt_misc` with the `F` flag):
 
 - 156 unit tests pass (`PYTHONPATH=src python3 -m unittest discover -s tests -t . -v`). They use scripted Docker output
-  for the deterministic negative cases; they are not hardware or container verification.
+  for the deterministic negative cases; they are not hardware or container verification. That count is 0.1.0's: on
+  2026-11-30, at `8b7e0a9` (0.2.1 plus its release workflow change), the same command ran 300 tests, all passing, in a
+  cloud sandbox on Python 3.13.18. That run was the unit tests only.
 - Clean installation: `pip install .` into a new virtual environment, then `egrit-preflight --version`, `doctor` and
   `image` run from outside the source tree. A wheel builds with `pip wheel`.
 - Install from PyPI (2026-11-22): 0.1.0 was uploaded by the `Release` workflow's `pypi` job through trusted publishing.
