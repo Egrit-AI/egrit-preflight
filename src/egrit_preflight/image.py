@@ -120,7 +120,7 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
         index = _fetch_index(ref, runner)
     _provenance(ref, index, result, checks, runner)
     if result.get("source") == "local image":
-        packages = read_image_packages(ref, runner)
+        packages = read_image_packages(ref, runner, result.get("architecture"))
     else:
         why = ("the image is not present locally, and this tool never downloads layers; 'docker pull --platform "
                f"linux/arm64 {ref}' and run again to read it")

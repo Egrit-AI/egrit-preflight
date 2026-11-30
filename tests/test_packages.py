@@ -11,11 +11,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from egrit_preflight import contract
 from egrit_preflight.image import inspect_image
 from egrit_preflight.packages import parse_status, read_archive, runtime_versions, upstream
 from egrit_preflight.runner import stream
+from egrit_preflight import packages as packages_module
 from tests.fakes import (DIGEST, FakeRunner, bad, dpkg_status, image_archive, image_inspect, layer, ok, save_rule,
                          _tar)
 
@@ -236,6 +238,120 @@ class Parsing(unittest.TestCase):
         self.assertEqual(parse_status(db.decode()), [("ok-pkg", "1.2-3"), ("held", "2.0")])
         self.assertEqual(upstream("1:12.6.68-1"), "12.6.68")
         self.assertEqual(upstream("10.3.0.30-1+cuda12.5"), "10.3.0.30")
+
+
+class ArchiveEvidenceBoundaries(unittest.TestCase):
+    def assert_unknown(self, archive, reason=None):
+        c = by_id(run(archive), "runtime.cuda")
+        self.assertEqual((c["outcome"], c["detail"]["image_source"]), ("UNKNOWN", "unknown"))
+        self.assertIsNone(c["detail"]["observed_in_image"])
+        if reason:
+            self.assertIn(reason, c["detail"]["not_established"]["observed_in_image"])
+
+    def test_root_and_parent_opaque_markers_remove_lower_databases(self):
+        # A root opaque marker hides every lower root child, including var. The upper layer's own files survive.
+        for fmt in ("docker", "oci"):
+            for directory in ("", "var/", "var/lib/", "var/lib/dpkg/"):
+                with self.subTest(fmt=fmt, directory=directory):
+                    self.assert_unknown(image_archive([
+                        layer({STATUS: JETPACK_LIKE}), _tar([(directory + ".wh..wh..opq", b"")])], fmt=fmt),
+                        "no Debian package database")
+        upper = {"var/lib/dpkg/status.d/runtime": dpkg_status(("cuda-cudart-11-4", "11.4.298-1"))}
+        archive = image_archive([layer({STATUS: JETPACK_LIKE}),
+                                 _tar([(".wh..wh..opq", b""), *upper.items()])])
+        c = by_id(run(archive, tgt=target(cuda="11.4")), "runtime.cuda")
+        self.assertEqual(c["detail"]["observed_in_image"]["value"], "11.4.298")
+
+    def test_literal_backslashes_and_absolute_paths_are_not_database_paths(self):
+        # POSIX image paths do not turn a literal backslash into a directory separator.
+        for path in (r"var\lib\dpkg\status", "/var/lib/dpkg/status"):
+            with self.subTest(path=path):
+                self.assert_unknown(image_archive([_tar([(path, JETPACK_LIKE)])]), "no Debian package database")
+        # Nor may a misleading whiteout name hide a real database.
+        archive = image_archive([layer({STATUS: JETPACK_LIKE}), _tar([(r"var\lib\dpkg\.wh.status", b"")])])
+        self.assertEqual(by_id(run(archive), "runtime.cuda")["detail"]["image_source"], "observed_in_image")
+
+    def test_package_architecture_must_match_the_inspected_image(self):
+        for arch in ("amd64", "all", None):
+            with self.subTest(arch=arch):
+                field = b"" if arch is None else ("Architecture: " + arch + "\n").encode()
+                db = JETPACK_LIKE.replace(b"Architecture: arm64\n", field)
+                self.assert_unknown(image_archive([layer({STATUS: db})]), "no installed")
+        # A foreign-architecture package does not contradict a separately installed arm64 package.
+        foreign = dpkg_status(("cuda-cudart-11-4", "11.4.298-1")).replace(b"Architecture: arm64", b"Architecture: amd64")
+        c = by_id(run(image_archive([layer({STATUS: JETPACK_LIKE + b"\n" + foreign})])), "runtime.cuda")
+        self.assertEqual(c["detail"]["observed_in_image"]["value"], "12.6.68")
+
+    def test_archive_platform_selection_uses_the_inspected_image(self):
+        # Image architecture failure remains separate, but an amd64 image must not borrow an arm64 child's files.
+        db = JETPACK_LIKE.replace(b"Architecture: arm64", b"Architecture: amd64")
+        archive = image_archive([layer({STATUS: db})], fmt="oci", arch="amd64")
+        runner = local(archive)
+        runner.rules[0] = (("docker", "image", "inspect"), ok(image_inspect("amd64")))
+        r = inspect_image(REF, target(), runner=runner)
+        self.assertEqual(by_id(r, "image.architecture")["outcome"], "FAIL")
+        self.assertEqual(by_id(r, "runtime.cuda")["detail"]["observed_in_image"]["value"], "12.6.68")
+
+    def test_unknown_image_architecture_does_not_adopt_package_architecture(self):
+        runner = local(image_archive([layer({STATUS: JETPACK_LIKE})]))
+        runner.rules[0] = (("docker", "image", "inspect"), ok(image_inspect("unrecognised")))
+        c = by_id(inspect_image(REF, target(), runner=runner), "runtime.cuda")
+        self.assertEqual((c["outcome"], c["detail"]["image_source"]), ("UNKNOWN", "unknown"))
+        self.assertFalse(any(call[:3] == ["docker", "image", "save"] for call in runner.calls))
+
+    def test_malformed_oci_index_types_are_unknown_without_an_exception(self):
+        for value in (1, True, "not a descriptor list", {"digest": "x"}, [None], [1]):
+            with self.subTest(value=value):
+                self.assert_unknown(_tar([("index.json", json.dumps({"manifests": value}).encode())]),
+                                    "no single image")
+
+    def test_ambiguous_oci_platforms_are_not_selected_by_archive_order(self):
+        import hashlib
+        db = layer({STATUS: JETPACK_LIKE})
+        digest = lambda b: "sha256:" + hashlib.sha256(b).hexdigest()
+        manifest = json.dumps({"layers": [{"digest": digest(db)}]}).encode()
+        descriptor = {"digest": digest(manifest), "platform": {"os": "linux", "architecture": "arm64"}}
+        archive = _tar([("blobs/sha256/" + digest(db)[7:], db),
+                        ("blobs/sha256/" + digest(manifest)[7:], manifest),
+                        ("index.json", json.dumps({"manifests": [descriptor, descriptor]}).encode())])
+        self.assert_unknown(archive, "no single image")
+
+    def test_status_file_quota_stops_before_reading_the_excess_file(self):
+        # A small quota exercises the same branch without allocating a large hostile archive.
+        files = {"var/lib/dpkg/status.d/" + str(n): JETPACK_LIKE for n in range(4)}
+        with patch.object(packages_module, "MAX_STATUS_D_FILES", 1), \
+                patch.object(packages_module, "_read_member", wraps=packages_module._read_member) as read:
+            self.assert_unknown(image_archive([layer(files)]), "more than 1 files")
+            self.assertEqual(read.call_count, 1)
+
+    def test_total_database_bytes_are_bounded_across_layers(self):
+        # A per-file cap alone allows arbitrarily many retained databases in earlier or unselected layers.
+        archive = image_archive([layer({STATUS: JETPACK_LIKE})] * 3)
+        with patch.object(packages_module, "MAX_STORED_BYTES", len(JETPACK_LIKE) * 2):
+            self.assert_unknown(archive, "retained image metadata")
+
+    def test_bounded_refusal_does_not_restart_a_stopped_export(self):
+        # The real stream runner stops a producer that is still writing after its consumer returns a quota refusal.
+        files = {"var/lib/dpkg/status.d/" + str(n): JETPACK_LIKE for n in range(4)}
+        archive = image_archive([layer(files)])
+        runner = local(archive)
+        runner.rules[1] = (("docker", "image", "save"), bad("export stopped", code=-9, stdout=archive))
+        with patch.object(packages_module, "MAX_STATUS_D_FILES", 1):
+            c = by_id(inspect_image(REF, target(), runner=runner), "runtime.cuda")
+        self.assertIn("more than 1 files", c["detail"]["not_established"]["observed_in_image"])
+        self.assertEqual(sum(call[:3] == ["docker", "image", "save"] for call in runner.calls), 1)
+
+    def test_only_real_installed_status_states_supply_versions(self):
+        for status in ("install reinstreq installed", "install ok unpacked", "deinstall ok config-files",
+                       "nonsense ok installed"):
+            with self.subTest(status=status):
+                self.assert_unknown(image_archive([layer({STATUS: dpkg_status(
+                    ("cuda-cudart-12-6", "12.6.68-1", status))})]), "no installed")
+        for status in ("install ok installed", "hold ok installed", "deinstall ok installed"):
+            with self.subTest(status=status):
+                c = by_id(run(image_archive([layer({STATUS: dpkg_status(
+                    ("cuda-cudart-12-6", "12.6.68-1", status))})])), "runtime.cuda")
+                self.assertEqual(c["detail"]["image_source"], "observed_in_image")
 
 
 class Stream(unittest.TestCase):
