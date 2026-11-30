@@ -31,10 +31,14 @@ pipx install egrit-preflight          # or: pip install egrit-preflight
 egrit-preflight --version
 ```
 
-Or from a checkout of this repository:
+The published PyPI wheel for **0.2.1** does not include target-record packs. To use the `pack` command,
+install from a checkout that includes pack support and check `egrit-preflight pack --help`. The version
+string alone cannot distinguish the published wheel from a development build with the same version.
+
+To install from the current source:
 
 ```sh
-git clone <this repository>
+git clone https://github.com/Egrit-AI/egrit-preflight.git
 cd egrit-preflight
 python3 -m venv .venv && . .venv/bin/activate
 pip install .
@@ -96,9 +100,9 @@ interrupted.
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
   is missing it prints the manual recipe and runs nothing.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
-- `pack FILE [--sha256 HEX] [--record ID] [--json]`: checks a target-record pack offline, its format, content digest
-  and validity dates, and lists or prints its records. With `image` or `report`, `--target PACK --target-id ID` uses one
-  record of a pack; an expired pack makes every target comparison `UNKNOWN`. See
+- `pack FILE [--sha256 HEX] [--record ID] [--json]` (not in the PyPI 0.2.1 wheel): checks the format,
+  content digest and validity dates offline and lists or prints its records. With `image` or `report`,
+  `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See
   [docs/target-pack.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/target-pack.md).
 - `image --image REF [--target FILE] [--require-digest]`: reads a local image, or the registry manifest and its image config, without
   pulling or running it. Reports digest, architecture and the CUDA/TensorRT/L4T versions the image declares, and
