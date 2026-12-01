@@ -1,0 +1,17 @@
+{
+  "manifests": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:19483698f51d54bad51f1bdceaa23dbdef25152731acdaa963e4c7daac8145d8"
+    },
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:ed8862cafbf0debe29988a2cd83e4de554aca7718b839e05e7a26b6d0bbdf6f5"
+    }
+  ],
+  "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+  "cpu_path": "unknown",
+  "binary": "unknown",
+  "runtime": "nvidia-required",
+  "resident_bytes": null
+}

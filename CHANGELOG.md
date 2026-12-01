@@ -3,6 +3,10 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- Add a separate offline assessment for Serval Nano payload candidates.
+
 ## 0.3.0 (2026-12-01)
 
 Target-record packs, an open offline verifier for signed packs and receipts, and a report that names the pack entry
