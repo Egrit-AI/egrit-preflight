@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- An open, offline verifier: `egrit-preflight verify pack|receipt FILE --trust-roots FILE`. A pack is ES256
+  (DER, unpadded base64url) over its canonical body; a receipt is Ed25519 (standard base64) over its body without
+  `signature`. Keys are bound to one role each; a revoked key fails everything it signed. The signature library is
+  the optional extra `egrit-preflight[verify]`; without it the answer is `UNVERIFIABLE`, never a pass
+  ([docs/verifier.md](docs/verifier.md)). A new CI job runs the verifier tests with test keys.
 - Target-record packs (`egrit-preflight.target-pack/1`): several target records in one dated file with a content
   digest. `egrit-preflight pack FILE` checks a pack offline and lists or prints its records; `image` and `report`
   take `--target PACK --target-id ID` and `--target-pack-sha256`. An expired or not-yet-valid pack makes

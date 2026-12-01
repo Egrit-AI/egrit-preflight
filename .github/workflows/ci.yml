@@ -28,6 +28,25 @@ jobs:
       - name: Unit tests (mocked Docker; not hardware verification)
         run: PYTHONPATH=src python -m unittest discover -s tests -t . -v
 
+  verifier:
+    # The signature checks need `cryptography`; without it they answer "unverifiable" (tests/test_verify.py NoLibrary).
+    name: verifier (ubuntu-24.04, python 3.12, cryptography)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the signature library, pinned
+        run: python -m pip install cryptography==50.0.2
+      - name: Verifier tests with test keys (fails if any is skipped)
+        run: |
+          set -o pipefail
+          PYTHONPATH=src python -m unittest tests.test_verify -v 2>&1 | tee verify.log
+          ! grep -q "skipped" verify.log
+
   clean-install:
     name: clean install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
