@@ -1,5 +1,5 @@
 """Command line. Exit codes: 0 no FAIL; 1 at least one FAIL; 2 usage error or consent not given;
-3 (only with --strict) no FAIL but UNKNOWN present; 4 internal error (the tool failed, there is no result);
+3 (only with --strict) no FAIL but UNKNOWN present, or device --observe refused; 4 internal error (the tool failed, there is no result);
 130 interrupted."""
 
 import argparse
@@ -15,6 +15,7 @@ from . import outcomes as o
 from . import pack as packmod
 from . import verify as verifymod
 from .device import inspect_device
+from .observe import Refused, observe_device
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
 from .gpu_probe import probe
@@ -81,6 +82,9 @@ def build_parser():
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
     device.add_argument("--inventory", action="store_true", help="include sourced local device and runtime facts")
+    device.add_argument("--observe", action="store_true",
+                        help="write a target record graded observed, read from this device's own files; refused, "
+                             "with every reason, unless each fact is read on an aarch64 host outside a container")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if either version is unknown")
@@ -203,6 +207,28 @@ def _run(args, out, err, hooks):
                 print("Cleanup failed; inspect container " + result["container_name"], file=out)
             print(result["scope"], file=out)
         return 0 if result["outcome"] == o.PASS else 1
+
+    if args.command == "device" and args.observe:
+        if args.inventory or args.container_readiness or args.strict:
+            print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
+            return 2
+        try:
+            record = observe_device(**kw)
+        except Refused as refused:
+            if args.json:
+                print(json.dumps({"observed": False, "reasons": refused.reasons}, indent=2), file=out)
+            else:
+                print("No observed record was written:", file=out)
+                for reason in refused.reasons:
+                    print(safe.clean("  - " + reason), file=out)
+            return 3
+        if args.json:
+            print(json.dumps(record, indent=2), file=out)
+        else:
+            print(safe.clean(f"Observed on {record['observation']['model']}: Jetson Linux "
+                             f"{record['software']['jetson_linux']}, JetPack {record['software']['jetpack']}"), file=out)
+            print(record["observation"]["scope"], file=out)
+        return 0
 
     if args.command == "device":
         record = collect_inventory(workspace=args.workspace, **kw) if args.inventory else inspect_device(**kw)
