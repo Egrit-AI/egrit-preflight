@@ -23,6 +23,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# Only `egrit-preflight verify` uses it; every other command stays standard library only.
+verify = ["cryptography>=42"]
+
 [project.scripts]
 egrit-preflight = "egrit_preflight.__main__:run"
 

@@ -12,6 +12,7 @@ from importlib.resources import files
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import outcomes as o
 from . import pack as packmod
+from . import verify as verifymod
 from .device import inspect_device
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
@@ -63,7 +64,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,pack,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,pack,verify,image,smoke,report}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -95,6 +96,12 @@ def build_parser():
     pk.add_argument("--sha256", help="refuse the pack unless the file's SHA-256 is this (a pin obtained separately)")
     pk.add_argument("--record", help="print this record of the pack as JSON")
     pk.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    vf = sub.add_parser("verify", help="check the signature on a pack or a receipt against your own trust roots, offline")
+    vf.add_argument("kind", choices=("pack", "receipt"), help="what the file is")
+    vf.add_argument("file", help="the signed pack or receipt")
+    vf.add_argument("--trust-roots", required=True, help="JSON file of key ids to public keys and their roles")
+    vf.add_argument("--json", action="store_true", help="print the answer as JSON")
 
     def target_options(sp):
         sp.add_argument("--target-id", help="with a target-record pack as --target: the id of the record to use")
@@ -237,6 +244,35 @@ def _run(args, out, err, hooks):
             print(safe.clean(f"Pack {summary['pack_id']}: usable until {summary['expires_at']} "
                              f"(issued {summary['issued_at']}); records: {', '.join(summary['records'])}"), file=out)
         return 0
+
+    if args.command == "verify":
+        try:
+            roots = verifymod.load_json(args.trust_roots)
+            record = verifymod.load_json(args.file)
+        except ValueError as e:
+            print(f"egrit-preflight: {safe.clean(e)}", file=err)
+            return 2
+        result = None
+        if args.kind == "pack":
+            try:
+                packmod.check_pack(record, safe.read_small_file(args.file))
+            except packmod.PackRefused as refused:
+                result = {"state": "untrusted", "reason": "pack_" + refused.reason, "message": str(refused),
+                          "key_id": None}
+            if result is None:
+                result = verifymod.check_pack_signature(record, roots)
+        else:
+            result = verifymod.check_receipt(record, roots)
+        if args.json:
+            out.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        else:
+            line = f"{args.kind}: {result['state'].upper()}"
+            if result["key_id"]:
+                line += f" (key {result['key_id']})"
+            if result["reason"]:
+                line += f": {result['reason']}: {result['message']}"
+            print(safe.clean(line), file=out)
+        return 0 if result["state"] == "trusted" else 1
 
     if args.command == "doctor":
         doc = run_doctor(**kw)

@@ -104,6 +104,10 @@ interrupted.
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
   `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See
   [docs/target-pack.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/target-pack.md).
+- `verify pack|receipt FILE --trust-roots FILE [--json]`: checks offline that a pack or a receipt was signed by a
+  key your own trust roots list for it, over exactly these bytes. Needs `pip install "egrit-preflight[verify]"`;
+  without it the answer is `UNVERIFIABLE`, never a pass. See
+  [docs/verifier.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/verifier.md).
 - `image --image REF [--target FILE] [--require-digest]`: reads a local image, or the registry manifest and its image config, without
   pulling or running it. Reports digest, architecture and the CUDA/TensorRT/L4T versions the image declares, and
   compares them with an optional target record. It also lists the SBOM and build-provenance attestations the registry

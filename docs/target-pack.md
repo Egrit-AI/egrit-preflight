@@ -140,7 +140,9 @@ just assembled, not from a later copy. `seal` writes the internal `content_sha25
 
 ## Not yet
 
-- Signatures. A signed pack, and a verifier for it, are later work; until then, pin the file.
+- Signature checks inside `image` and `report`. A signed pack is checked by `egrit-preflight verify pack`
+  ([verifier.md](verifier.md)); `image --target` reads the pack's digest and dates but not its signature, so pin the
+  file or run `verify pack` first.
 - Vendor target profiles inside a pack. A pack holds target records only.
 - A clock margin on the command line. `load_pack` and `check_pack` take `clock_margin_seconds`, which can only make a
   pack expire sooner.
