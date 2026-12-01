@@ -2,9 +2,9 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Version 0.2.1.** For a local image it reads the CUDA and TensorRT versions from the image's own package
-database, and `target --jetpack VERSION` exports a sourced JetPack target record. The
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.2.1.md) name the qualified wheel.
+**Version 0.3.0.** Target records travel as dated packs that stop being used once they expire, `verify` checks a
+signed pack or receipt offline against your own trust roots, and a report names the pack entry it checked. The
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.3.0.md) name the qualified wheel.
 
 The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
 run on a Jetson and cannot verify one: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md) and
@@ -31,9 +31,8 @@ pipx install egrit-preflight          # or: pip install egrit-preflight
 egrit-preflight --version
 ```
 
-The published PyPI wheel for **0.2.1** does not include target-record packs. To use the `pack` command,
-install from a checkout that includes pack support and check `egrit-preflight pack --help`. The version
-string alone cannot distinguish the published wheel from a development build with the same version.
+The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have neither. `verify` checks
+signatures only with the optional extra installed: `pip install "egrit-preflight[verify]"`.
 
 To install from the current source:
 
@@ -100,11 +99,11 @@ interrupted.
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
   is missing it prints the manual recipe and runs nothing.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
-- `pack FILE [--sha256 HEX] [--record ID] [--json]` (not in the PyPI 0.2.1 wheel): checks the format,
+- `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
   `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See
   [docs/target-pack.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/target-pack.md).
-- `verify pack|receipt FILE --trust-roots FILE [--json]`: checks offline that a pack or a receipt was signed by a
+- `verify pack|receipt FILE --trust-roots FILE [--json]` (0.3.0 and later): checks offline that a pack or a receipt was signed by a
   key your own trust roots list for it, over exactly these bytes. Needs `pip install "egrit-preflight[verify]"`;
   without it the answer is `UNVERIFIABLE`, never a pass. See
   [docs/verifier.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/verifier.md).
