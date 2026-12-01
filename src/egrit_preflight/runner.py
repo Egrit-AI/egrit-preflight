@@ -41,7 +41,7 @@ class CmdResult:
 
 
 class _Drain(threading.Thread):
-    """Reads a pipe to EOF, keeping only the first `limit` bytes."""
+    """Owns and closes a capture pipe, keeping only the first `limit` bytes."""
 
     def __init__(self, stream, limit):
         super().__init__(daemon=True)
@@ -62,6 +62,8 @@ class _Drain(threading.Thread):
                     self.truncated = True
         except (OSError, ValueError):
             return
+        finally:
+            self.stream.close()
 
     def text(self):
         return b"".join(self.chunks).decode(errors="replace")
@@ -134,7 +136,6 @@ def stream(argv, consume, timeout=600.0, limit=MAX_CAPTURE):
                 p.wait()
         p.stdout.close()
         drain.join(5)
-        p.stderr.close()
     timed_out = fired.is_set()
     return CmdResult(argv, 124 if timed_out else p.returncode, "", drain.text(), timed_out=timed_out,
                      duration_s=time.monotonic() - start, truncated=drain.truncated), value
