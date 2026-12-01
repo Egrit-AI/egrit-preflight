@@ -154,6 +154,15 @@ labelled `container`; otherwise the context is `unestablished`. Run directly on 
 its installation. The command reads fixed local files and bounded package/power-mode queries. With
 `--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
 
+On the Jetson itself, `egrit-preflight device --observe --json > observed.json` writes a target record with
+`status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in
+`/etc/nv_tegra_release`, an installed `nvidia-jetpack` version and a board name in `/proc/device-tree/model`. Each
+source is recorded with its SHA-256 and the collection time. A container marker, another architecture or any missing
+fact refuses the record with every reason and exit 3; nothing partial is written. Observed means read by this tool
+from this filesystem: the host is not authenticated, nothing about the GPU, CUDA or TensorRT is established, and
+`image --target` still grades its `target.*` checks `declared`, because they compare stated values. It has been tested
+only with planted files, not yet on a physical Jetson (#3).
+
 Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit CLI and the selected Docker
 daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
 This is configuration evidence. GPU execution remains `REQUIRES_HARDWARE`. A remote Docker endpoint can describe a
