@@ -3,6 +3,13 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- `egrit-preflight device --observe [--json]` writes a target record graded `observed`, read from the device's own
+  files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
+  fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks
+  `declared`; report schema version 1 is unchanged. Tested with planted files only, not on a physical Jetson (#3).
+
 ## 0.3.0 (2026-12-01)
 
 Target-record packs, an open offline verifier for signed packs and receipts, and a report that names the pack entry
