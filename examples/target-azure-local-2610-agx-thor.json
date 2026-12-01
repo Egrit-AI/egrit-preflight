@@ -1,0 +1,45 @@
+{
+  "name": "Azure Local 2610 small form factor image on the Jetson AGX Thor developer kit (preview; declared by Microsoft, not read from a device)",
+  "module_id": "jetson-agx-thor-devkit",
+  "architecture": "aarch64",
+  "software": {
+    "jetpack": "7.2",
+    "jetson_linux": null,
+    "operating_system": "Ubuntu \"24.05\", as the release notes write it; 24.05 is not an Ubuntu release number, so it is recorded as written and not corrected",
+    "uefi_minimum": "39.2.x"
+  },
+  "runtimes": {
+    "cuda": null,
+    "tensorrt": null
+  },
+  "status": "declared",
+  "not_established": [
+    "software.jetson_linux: the Azure Local pages read do not state the Jetson Linux release; JetPack 7.2 ships Jetson Linux 39.2 on NVIDIA's own image, which does not establish what Microsoft's image carries",
+    "runtimes.cuda and runtimes.tensorrt: not stated by the Azure Local pages read"
+  ],
+  "limitations": [
+    "Preview; no general availability date stated",
+    "Updates: update functionality is not currently available for this device platform",
+    "Security baselines are not available on this platform in this release",
+    "Just-in-time SSH does not set the render, video and docker groups",
+    "Upgrade from earlier releases needs a reinstall",
+    "Connectivity: a temporary loss of connection with Azure is supported for up to 45 days; fully disconnected (air-gapped) small form factor operation is not supported"
+  ],
+  "sources": [
+    {
+      "what": "Small form factor overview, 2610: the Jetson AGX Thor developer kit is a validated device with minimum UEFI v39.2.x; preview",
+      "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/small-form-factor-overview?view=azloc-2610",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "what": "Small form factor release notes, 2610: the image's JetPack 7.2 and operating system; updates, security baselines, just-in-time SSH groups and upgrade",
+      "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/small-form-factor-release-notes?view=azloc-2610",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "what": "Small form factor connectivity modes, 2610: up to 45 days of temporary loss of connection; air-gapped operation not supported",
+      "url": "https://learn.microsoft.com/en-us/azure/azure-local/small-form-factor/connectivity-modes?view=azloc-2610",
+      "retrieved": "2026-11-30"
+    }
+  ]
+}
