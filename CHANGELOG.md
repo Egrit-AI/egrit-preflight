@@ -3,7 +3,10 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
-## Unreleased
+## 0.3.0 (2026-12-01)
+
+Target-record packs, an open offline verifier for signed packs and receipts, and a report that names the pack entry
+it checked. See [the release notes](docs/releases/v0.3.0.md).
 
 - An open, offline verifier: `egrit-preflight verify pack|receipt FILE --trust-roots FILE`. A pack is ES256
   (DER, unpadded base64url) over its canonical body; a receipt is Ed25519 (standard base64) over its body without
@@ -15,7 +18,8 @@ repository; entries after it refer to this repository.
   take `--target PACK --target-id ID` and `--target-pack-sha256`. An expired or not-yet-valid pack makes
   `target.record` and every target comparison `UNKNOWN`; an altered, malformed or wrongly pinned pack makes
   `target.record` `FAIL`. Each refusal has a fixed reason ([docs/target-pack.md](docs/target-pack.md)). A single
-  record loads as before. No signature is read yet. Report schema version 1 is unchanged.
+  record loads as before. `image` and `report` read a pack's digest and dates, not its signature; `verify pack`
+  checks the signature. Report schema version 1 is unchanged.
 - Report: `target.record.pack` names the pack entry checked (`pack_id`, `record_id`, dates, the declared
   `content_sha256` and the read file's `archive_sha256`), and `provenance.inputs.target_record_sha256` now comes from
   the same read of the `--target` file as the checks, not a second read. Additive (report contract rule 14).
