@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "egrit-preflight.target-assessment/2",
+  "title": "Offline target assessment, version 2",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "digest_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "declared"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "executed"
+            },
+            "location": {
+              "enum": [
+                "host",
+                "emulated"
+              ]
+            },
+            "host_arch": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,32}$"
+            }
+          },
+          "required": [
+            "kind",
+            "location",
+            "host_arch"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "declared",
+            "executed"
+          ]
+        },
+        "location": {
+          "enum": [
+            "host",
+            "emulated"
+          ]
+        },
+        "host_arch": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,32}$"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "workload": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "egrit-preflight.target-workload/2"
+        },
+        "manifests": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "platform": {
+                "type": "string",
+                "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$"
+              },
+              "digest": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "required": [
+              "platform",
+              "digest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "model_digest": {
+          "$ref": "#/$defs/digest_or_null"
+        },
+        "accelerators": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "runtime": {
+                "enum": [
+                  "nvidia",
+                  "vitis",
+                  "other"
+                ]
+              },
+              "mandatory": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "runtime",
+              "mandatory"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cpu_path": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "isa": {
+                  "enum": [
+                    "armv8.0-a",
+                    "beyond-armv8.0-a",
+                    "unknown"
+                  ]
+                },
+                "dependencies": {
+                  "enum": [
+                    "resolved",
+                    "unresolved",
+                    "unknown"
+                  ]
+                },
+                "evidence": {
+                  "$ref": "#/$defs/evidence"
+                }
+              },
+              "required": [
+                "isa",
+                "dependencies",
+                "evidence"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "binary": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "enum": [
+                "compatible",
+                "incompatible",
+                "unknown"
+              ]
+            },
+            "evidence": {
+              "$ref": "#/$defs/evidence"
+            }
+          },
+          "required": [
+            "result",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        "memory": {
+          "type": "object",
+          "properties": {
+            "resident_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "evidence": {
+              "$ref": "#/$defs/evidence"
+            }
+          },
+          "required": [
+            "resident_bytes",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "format",
+        "manifests",
+        "model_digest",
+        "accelerators",
+        "cpu_path",
+        "binary",
+        "memory"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "egrit-preflight.target-assessment/2"
+    },
+    "evaluator_version": {
+      "const": "2"
+    },
+    "scope": {
+      "const": "static-declarations"
+    },
+    "hardware_verified": {
+      "const": false
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "configuration": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "retrieved": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "reference_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "id",
+        "configuration",
+        "source",
+        "retrieved",
+        "reference_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "workload": {
+      "$ref": "#/$defs/workload"
+    },
+    "image_digest": {
+      "$ref": "#/$defs/digest_or_null"
+    },
+    "model_digest": {
+      "$ref": "#/$defs/digest_or_null"
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "enum": [
+              "platform",
+              "accelerator",
+              "cpu_path",
+              "binary",
+              "memory",
+              "board"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "match",
+              "mismatch",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "reason",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(check|target)\\.[a-z_]+$"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "decision": {
+      "enum": [
+        "reject",
+        "unresolved",
+        "cpu-bench-candidate"
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "evaluator_version",
+    "scope",
+    "hardware_verified",
+    "target",
+    "workload",
+    "image_digest",
+    "model_digest",
+    "checks",
+    "unresolved",
+    "decision"
+  ],
+  "additionalProperties": false
+}

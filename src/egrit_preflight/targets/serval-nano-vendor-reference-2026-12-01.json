@@ -1,0 +1,37 @@
+{
+  "format": "egrit-preflight.target-reference/1",
+  "target": "kp-labs-serval-nano",
+  "configuration": "vendor-reference-2026-12-01",
+  "scope": "application-processor",
+  "grade": "declared",
+  "source": {
+    "url": "https://www.kplabs.space/solutions/hardware/serval",
+    "publisher": "KP Labs",
+    "retrieved": "2026-12-01"
+  },
+  "vendor_facts": {
+    "soc": "AMD Versal AI Edge VE2302",
+    "application_processor": "Arm Cortex-A72",
+    "isa": "armv8.0-a",
+    "platform": "linux/arm64",
+    "installed_memory_bytes": 8589934592,
+    "installed_memory_type": "ECC DDR4",
+    "operating_system": "custom Yocto Linux"
+  },
+  "unknown": {
+    "board_revision": "Not stated by the vendor source",
+    "bsp_revision": "Yocto BSP release not stated by the vendor source",
+    "payload_memory_bytes": "Memory available to a payload after OS and reservations not stated",
+    "accelerator_runtime": "Vitis AI runtime version and overlay on the unit not stated",
+    "container_runtime": "Container runtime installed on the unit not stated"
+  },
+  "proposals": [
+    {
+      "by": "ESA SWAN campaign",
+      "url": "https://www.esa.int/articles/about-us/directorates/technology-engineering-and-quality/developing-technology/discovery-and-preparation/new-esa-campaign-explores-the-future-of-autonomous-satellite-swarms",
+      "retrieved": "2026-12-01",
+      "statement": "Proposes Podman and K3s for its mission concept",
+      "is_vendor_fact": false
+    }
+  ]
+}

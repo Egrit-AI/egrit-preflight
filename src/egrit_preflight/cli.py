@@ -11,6 +11,7 @@ from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment
+from . import assessment_v2
 from . import outcomes as o
 from . import pack as packmod
 from . import verify as verifymod
@@ -77,7 +78,9 @@ def build_parser():
 
     assess = sub.add_parser("assess", help="assess a declared workload offline for Serval Nano (JSON output)")
     assess.add_argument("--target", choices=[assessment.TARGET], required=True)
-    assess.add_argument("--workload", required=True)
+    assess.add_argument("--workload", required=True,
+                        help="a version 1 workload, or a version 2 one (format egrit-preflight.target-workload/2)")
+    assess.add_argument("--configuration", help="target reference configuration (version 2 workloads only)")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -191,7 +194,12 @@ def _run(args, out, err, hooks):
     if args.command == "assess":
         try:
             workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
-            result = assessment.assess(workload)
+            if isinstance(workload, dict) and "format" in workload:
+                result = assessment_v2.assess(workload, args.target, args.configuration)
+            elif args.configuration:
+                raise ValueError("--configuration needs a version 2 workload")
+            else:
+                result = assessment.assess(workload)
         except (ValueError, OSError) as exc:
             print(safe.clean(exc), file=err)
             return 2
