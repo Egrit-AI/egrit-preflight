@@ -78,6 +78,30 @@ class Fixtures(unittest.TestCase):
             elif isinstance(doc, dict):
                 self.assertTrue(schema_problems, f"{name} should fail the schema as well")
 
+    def test_image_provenance_attestations_requires_an_array_like_the_schema(self):
+        source = json.loads(valid()["pass-observed"])
+        for idx, value in enumerate(("", {}, None, 0, False, [])):
+            with self.subTest(value=value, omitted=idx == 5):
+                doc = copy.deepcopy(source)
+                provenance = doc["image"]["provenance"]
+                if idx == 5:
+                    del provenance["attestations"]
+                else:
+                    provenance["attestations"] = value
+                self.assertTrue(validate(doc, SCHEMA))
+                loaded, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(loaded)
+                self.assertIn("image.provenance.attestations must be an array", problems)
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+
+        expected = [{key: att[key] for key in ("predicate_types", "subject_digest")}
+                    for att in source["image"]["provenance"]["attestations"]]
+        self.assertEqual(contract.allowlisted_view(source)["image"]["provenance"]["attestations"], expected)
+        source["image"]["provenance"]["attestations"] = []
+        self.assertEqual(contract.check_report(source), [])
+        self.assertEqual(contract.allowlisted_view(source)["image"]["provenance"]["attestations"], [])
+
     def test_committed_fixtures_are_current(self):
         fresh = make_fixtures.valid_fixtures()
         self.assertEqual({n: fresh[n] for n in fresh}, valid(), REGENERATE)
