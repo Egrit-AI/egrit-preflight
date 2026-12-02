@@ -5,6 +5,7 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Add a separate offline assessment for Serval Nano payload candidates.
 - `egrit-preflight device --observe [--json]` writes a target record graded `observed`, read from the device's own
   files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
   fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks

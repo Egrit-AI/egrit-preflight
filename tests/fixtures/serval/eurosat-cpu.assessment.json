@@ -1,0 +1,61 @@
+{
+  "format": "egrit-preflight.target-assessment/1",
+  "evaluator_version": "1",
+  "target": "kp-labs-serval-nano",
+  "configuration": "vendor-reference-2026-12-01",
+  "source": "https://www.kplabs.space/solutions/hardware/serval",
+  "scope": "static-declarations",
+  "hardware_verified": false,
+  "workload": {
+    "manifests": [
+      {
+        "platform": "linux/amd64",
+        "digest": "sha256:fc45775bdc3249dcb1322a5d1b902a438e246bfd94051575a85aaabcd396a187"
+      },
+      {
+        "platform": "linux/arm64",
+        "digest": "sha256:e96a2a9c3081a0019a4fbfc4f514f143575888fdbf0381c2d9eecef8c3cbeff0"
+      }
+    ],
+    "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+    "cpu_path": "a72",
+    "binary": "compatible",
+    "runtime": "cpu",
+    "resident_bytes": null
+  },
+  "image_digest": "sha256:e96a2a9c3081a0019a4fbfc4f514f143575888fdbf0381c2d9eecef8c3cbeff0",
+  "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+  "checks": [
+    {
+      "id": "platform",
+      "outcome": "match",
+      "reason": "Linux/arm64 child selected",
+      "evidence": "declared"
+    },
+    {
+      "id": "runtime",
+      "outcome": "match",
+      "reason": "Workload declares an independent Cortex-A72 CPU path",
+      "evidence": "declared"
+    },
+    {
+      "id": "binary",
+      "outcome": "match",
+      "reason": "Application binary compatibility: compatible",
+      "evidence": "declared"
+    },
+    {
+      "id": "memory",
+      "outcome": "unknown",
+      "reason": "Payload memory headroom and reservations unresolved",
+      "evidence": "declared"
+    },
+    {
+      "id": "board",
+      "outcome": "unknown",
+      "reason": "Board revision, Yocto BSP, container runtime and board execution unresolved",
+      "evidence": "declared"
+    }
+  ],
+  "decision": "cpu-bench-candidate"
+}

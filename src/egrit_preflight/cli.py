@@ -10,6 +10,7 @@ import sys
 from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
+from . import assessment
 from . import outcomes as o
 from . import pack as packmod
 from . import verify as verifymod
@@ -73,6 +74,10 @@ def build_parser():
 
     d = sub.add_parser("doctor", help="check Docker, Buildx and ARM64 execution support (read-only)")
     common(d)
+
+    assess = sub.add_parser("assess", help="assess a declared workload offline for Serval Nano (JSON output)")
+    assess.add_argument("--target", choices=[assessment.TARGET], required=True)
+    assess.add_argument("--workload", required=True)
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -175,6 +180,16 @@ def main(argv=None, out=None, err=None, **hooks):
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
+
+    if args.command == "assess":
+        try:
+            workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
+            result = assessment.assess(workload)
+        except (ValueError, OSError) as exc:
+            print(safe.clean(exc), file=err)
+            return 2
+        print(json.dumps(result, indent=2), file=out)
+        return 1 if result["decision"] == "reject" else 0
 
     if args.command == "gpu-probe":
         if not args.yes:

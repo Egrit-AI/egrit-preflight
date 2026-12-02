@@ -1,0 +1,17 @@
+{
+  "manifests": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:21cf917c1d4920ca19e68065291baacfdc0cd6f3821ebe9ed0c120f36ffea196"
+    },
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:83151193816115a75f8608eaf101246394c1cceebf8f130edf35e96e11138ecf"
+    }
+  ],
+  "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+  "cpu_path": "unknown",
+  "binary": "unknown",
+  "runtime": "vitis-required",
+  "resident_bytes": null
+}
