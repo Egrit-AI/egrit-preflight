@@ -56,6 +56,21 @@ def db_of(archive):
 
 
 class ObservedInImage(unittest.TestCase):
+    def test_republished_tag_keeps_digest_and_cuda_evidence_together(self):
+        tag = REF.split("@")[0]
+        for suffix, minor, agrees in (("a", "2", False), ("b", "6", True)):
+            digest = "sha256:" + suffix * 64
+            version = "12." + minor
+            status = dpkg_status(("cuda-cudart-12-" + minor, version + "-1"))
+            runner = local(image_archive([layer({STATUS: status})]), env=["CUDA_VERSION=12.6"])
+            image = inspect_image(tag + "@" + digest, target(), runner=runner)
+            check = by_id(image, "runtime.cuda")
+            self.assertEqual(image["digest"], digest)
+            self.assertEqual(check["detail"]["observed_in_image"]["value"], version)
+            self.assertEqual(check["detail"]["declared"]["value"], "12.6")
+            self.assertEqual(check["detail"]["agree"], agrees)
+            self.assertEqual(check["outcome"], "REQUIRES_HARDWARE" if agrees else "UNKNOWN")
+
     def test_versions_are_read_from_packages_when_no_variable_is_set(self):
         # Prevents the reported bug: an image built on NVIDIA's JetPack base installs CUDA and TensorRT but sets no
         # CUDA_VERSION or TENSORRT_VERSION, and the report said "unknown" although the image holds the answer.

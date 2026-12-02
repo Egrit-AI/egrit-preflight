@@ -10,7 +10,7 @@ import sys
 from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
-from . import assessment
+from . import assessment, engine
 from . import assessment_v2
 from . import outcomes as o
 from . import pack as packmod
@@ -68,11 +68,16 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,target,pack,verify,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
         sp.add_argument("--strict", action="store_true", help="exit 3 if any check is UNKNOWN")
+
+    eng = sub.add_parser("engine", help="compare recorded engine build facts with a target inventory")
+    common(eng)
+    for arg in ("engine", "build-record", "target"):
+        eng.add_argument("--" + arg, required=True)
 
     d = sub.add_parser("doctor", help="check Docker, Buildx and ARM64 execution support (read-only)")
     common(d)
@@ -193,6 +198,18 @@ def main(argv=None, out=None, err=None, **hooks):
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
+
+    if args.command == "engine":
+        try:
+            checks = engine.compare(args.engine, args.build_record, args.target)
+        except (ValueError, OSError) as exc:
+            print("Engine comparison: " + safe.clean(str(exc)), file=err)
+            return 2
+        if args.json:
+            print(json.dumps({"checks": checks, "overall": o.overall(checks)}), file=out)
+        else:
+            _human("Engine build record", checks, out)
+        return _exit(checks, args.strict)
 
     if args.command == "assess":
         try:
