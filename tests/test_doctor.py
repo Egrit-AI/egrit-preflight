@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +62,27 @@ class Doctor(unittest.TestCase):
         r = run_doctor(FakeRunner(docker_ok(INFO_X86)), "Darwin", "x86_64")
         self.assertEqual(r["arm64_execution_mode"], "macos-intel-docker-desktop-emulation")
         self.assertEqual(by_id(r, "arm64.execution")["outcome"], "UNKNOWN")
+
+    def test_explicit_non_linux_daemon_cannot_establish_linux_arm64_execution(self):
+        for system, machine, info in (("Linux", "aarch64", INFO_ARM),
+                                      ("Darwin", "arm64", INFO_ARM),
+                                      ("Linux", "x86_64", INFO_X86)):
+            with self.subTest(system=system, machine=machine):
+                reported = json.loads(info)
+                reported["OSType"] = "Windows"
+                r = run_doctor(FakeRunner(docker_ok(json.dumps(reported))), system, machine,
+                               binfmt_file("enabled\n"))
+                self.assertEqual(by_id(r, "docker.daemon")["outcome"], "PASS")
+                c = by_id(r, "arm64.execution")
+                self.assertEqual(c["outcome"], "UNKNOWN")
+                self.assertIn("does not report Linux", c["summary"])
+                self.assertEqual(by_id(r, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
+    def test_absent_daemon_os_keeps_existing_native_inference(self):
+        reported = json.loads(INFO_ARM)
+        del reported["OSType"]
+        r = run_doctor(FakeRunner(docker_ok(json.dumps(reported))), "Linux", "aarch64")
+        self.assertEqual(by_id(r, "arm64.execution")["outcome"], "PASS")
 
     def test_missing_docker_cli(self):
         fake = FakeRunner([(("docker",), CmdResult(["docker"], 127, "", "not found", not_found=True))])
