@@ -18,7 +18,9 @@ TARGETS = files("egrit_preflight").joinpath("targets")
 REFERENCES = {
     ("kp-labs-serval-nano", "vendor-reference-2026-12-01"): "serval-nano-vendor-reference-2026-12-01.json",
 }
-DEFAULT_CONFIGURATION = {"kp-labs-serval-nano": "vendor-reference-2026-12-01"}
+for product in ("edgx-sterna", "edgx-morus"):
+    REFERENCES[product, "vendor-reference-2026-12-02"] = f"{product}-vendor-reference-2026-12-02.json"
+DEFAULT_CONFIGURATION = {target: config for target, config in REFERENCES}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PLATFORM = re.compile(r"[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?")
 ARM64_CHILDREN = ("linux/arm64", "linux/arm64/v8")
@@ -146,7 +148,10 @@ def assess(workload, target="kp-labs-serval-nano", configuration=None):
 
     mandatory = [a["runtime"] for a in workload["accelerators"] if a["mandatory"]]
     optional = [a["runtime"] for a in workload["accelerators"] if not a["mandatory"]]
-    if "nvidia" in mandatory:
+    if mandatory and target.startswith("edgx-"):
+        record("accelerator", "unknown", f"{facts['soc']}: confirm the installed runtime for "
+               + ", ".join(mandatory) + " and its container integration")
+    elif "nvidia" in mandatory:
         record("accelerator", "mismatch", f"Mandatory NVIDIA runtime; {facts['soc']} has no NVIDIA GPU")
     elif "vitis" in mandatory:
         record("accelerator", "unknown", "Mandatory Vitis runtime and overlay not matched to the unit")
@@ -161,6 +166,9 @@ def assess(workload, target="kp-labs-serval-nano", configuration=None):
     cpu = workload["cpu_path"]
     if cpu is None:
         record("cpu_path", "unknown", "No CPU fallback declared")
+    elif target.startswith("edgx-"):
+        record("cpu_path", "unknown", "Confirm workload instruction set and dependencies on the vendor BSP",
+               cpu["evidence"])
     elif cpu["isa"] == "beyond-armv8.0-a":
         record("cpu_path", "mismatch", f"CPU path needs instructions beyond {facts['application_processor']} "
                f"({facts['isa']})", cpu["evidence"])
@@ -175,9 +183,11 @@ def assess(workload, target="kp-labs-serval-nano", configuration=None):
            "Application binary compatibility: " + binary["result"], binary["evidence"])
 
     memory = workload["memory"]
-    resident, installed = memory["resident_bytes"], facts["installed_memory_bytes"]
+    resident, installed = memory["resident_bytes"], facts.get("installed_memory_bytes")
     if resident is None:
         record("memory", "unknown", "No resident memory bound declared", memory["evidence"])
+    elif installed is None:
+        record("memory", "unknown", f"Confirm usable payload memory for {resident} resident bytes", memory["evidence"])
     elif resident > installed:
         record("memory", "mismatch", f"Resident {resident} bytes exceeds installed {installed} bytes "
                f"{facts['installed_memory_type']}", memory["evidence"])
@@ -185,7 +195,10 @@ def assess(workload, target="kp-labs-serval-nano", configuration=None):
         record("memory", "match", f"Resident {resident} bytes within installed {installed} bytes; "
                "payload headroom still unresolved", memory["evidence"])
 
-    record("board", "unknown", "Board revision, Yocto BSP, container runtime and execution on the unit unresolved")
+    if target.startswith("edgx-"):
+        record("board", "unknown", f"{facts['soc']}. Confirm board revision, installed BSP and container runtime.")
+    else:
+        record("board", "unknown", "Board revision, Yocto BSP, container runtime and execution on the unit unresolved")
 
     outcomes = {c["id"]: c["outcome"] for c in checks}
     if "mismatch" in outcomes.values():

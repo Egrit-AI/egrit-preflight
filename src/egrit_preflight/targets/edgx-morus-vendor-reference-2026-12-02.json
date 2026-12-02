@@ -1,0 +1,22 @@
+{
+  "format": "egrit-preflight.target-reference/1",
+  "target": "edgx-morus",
+  "configuration": "vendor-reference-2026-12-02",
+  "scope": "application-processor",
+  "grade": "declared",
+  "source": {
+    "url": "https://www.edgx.space/",
+    "publisher": "EDGX",
+    "retrieved": "2026-12-02"
+  },
+  "vendor_facts": {
+    "soc": "Jetson Thor (preliminary design)"
+  },
+  "unknown": {
+    "board_revision": "Confirm installed hardware revision and module variant",
+    "bsp_revision": "Confirm installed JetPack point release and Jetson Linux BSP",
+    "accelerator_runtime": "Confirm installed CUDA and TensorRT versions",
+    "container_runtime": "Confirm the installed OCI runtime and GPU access",
+    "payload_memory_bytes": "Confirm memory available after reservations"
+  }
+}
