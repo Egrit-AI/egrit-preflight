@@ -13,7 +13,7 @@ DAEMON_HELP = (
 )
 
 
-def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64):
+def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64, *, local_only=False):
     host = hostmod.detect_host(system, machine)
     checks = []
     docker = {"cli_version": None, "daemon_version": None, "buildx_version": None,
@@ -49,7 +49,9 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     else:
         checks.append(o.check("docker.daemon", o.UNKNOWN, "Not checked: no Docker CLI."))
 
-    if cli_ok:
+    if local_only:
+        checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked in local-only mode."))
+    elif cli_ok:
         r = runner(["docker", "buildx", "version"], 10)
         if r.returncode == 0:
             m = re.search(r"v?(\d+\.\d+\.\d+[^\s]*)", r.stdout)

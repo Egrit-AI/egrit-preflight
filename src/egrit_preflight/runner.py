@@ -4,9 +4,14 @@ Output is captured through reader threads that keep at most MAX_CAPTURE bytes of
 process that floods its output (a hostile container, for example) cannot exhaust this process's memory.
 """
 
+import os
+import stat
 import subprocess
+import sys
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 MAX_CAPTURE = 1024 * 1024
@@ -69,10 +74,11 @@ class _Drain(threading.Thread):
         return b"".join(self.chunks).decode(errors="replace")
 
 
-def run(argv, timeout=30.0, limit=MAX_CAPTURE):
+def run(argv, timeout=30.0, limit=MAX_CAPTURE, *, env=None):
     start = time.monotonic()
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        kwargs = {"env": env} if env is not None else {}
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
     except FileNotFoundError:
         return CmdResult(argv, 127, stderr=f"{argv[0]}: command not found", not_found=True)
     except OSError as exc:
@@ -142,3 +148,58 @@ def stream(argv, consume, timeout=600.0, limit=MAX_CAPTURE):
 
 
 run.stream = stream
+
+
+
+class LocalDockerUnavailable(ValueError):
+    """No supported local Docker endpoint; do not fall back to the normal runner."""
+
+
+LOCAL_DOCKER_SOCKET = "/run/docker.sock"
+LOCAL_DOCKER_BINARY = "/usr/bin/docker"
+DOCKER_SELECTORS = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY",
+                    "DOCKER_CERT_PATH", "DOCKER_CONFIG")
+
+
+def _require_local_docker(platform, env, lstat):
+    if platform != "linux":
+        raise LocalDockerUnavailable("--local-only needs a Linux system Docker socket.")
+    if any(name in env for name in DOCKER_SELECTORS):
+        raise LocalDockerUnavailable("--local-only refuses inherited Docker endpoint, TLS or configuration overrides.")
+    try:
+        parent = lstat("/run")
+        endpoint = lstat(LOCAL_DOCKER_SOCKET)
+    except OSError as exc:
+        raise LocalDockerUnavailable("--local-only needs a root-owned /run/docker.sock Unix socket.") from exc
+    if (parent.st_uid != 0 or not stat.S_ISDIR(parent.st_mode) or parent.st_mode & 0o022
+            or endpoint.st_uid != 0 or not stat.S_ISSOCK(endpoint.st_mode) or endpoint.st_mode & 0o002):
+        raise LocalDockerUnavailable("--local-only needs a root-owned /run/docker.sock Unix socket.")
+
+
+def _local_docker_argv(argv, config):
+    read_only = (argv in (["docker", "--version"], ["docker", "info", "--format", "{{json .}}"])
+                 or (len(argv) in (4, 6) and argv[:3] == ["docker", "image", "inspect"]
+                     and (len(argv) == 4 or argv[3:5] == ["--platform", "linux/arm64"])
+                     and not argv[-1].startswith("-")))
+    if not read_only:
+        raise LocalDockerUnavailable("--local-only refused a Docker operation outside its metadata allowlist.")
+    return [LOCAL_DOCKER_BINARY, "--config", config, "--host", f"unix://{LOCAL_DOCKER_SOCKET}", *argv[1:]]
+
+
+@contextmanager
+def local_docker():
+    """Pin the client to the system Unix socket; this does not isolate the daemon's own network."""
+    _require_local_docker(sys.platform, os.environ, os.lstat)
+    try:
+        scratch = tempfile.TemporaryDirectory(prefix="egrit-docker-", dir="/tmp")
+    except OSError as exc:
+        raise LocalDockerUnavailable("--local-only could not create an isolated Docker client configuration.") from exc
+    with scratch as config:
+        def call(argv, timeout=30.0):
+            _require_local_docker(sys.platform, os.environ, os.lstat)
+            actual = _local_docker_argv(argv, config)
+            result = run(actual, timeout, env={"HOME": config, "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            # Preserve the endpoint in evidence, but not a random scratch path.
+            result.argv = actual[:1] + actual[3:]
+            return result
+        yield call
