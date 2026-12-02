@@ -2,10 +2,8 @@
 
 Run: PYTHONPATH=src HYPOTHESIS_PROFILE=dev python3 -m unittest assurance.preflight.test_properties -v
 
-Known defects are pinned on separate methods marked `expectedFailure`, each with the minimal input as an `@example`,
-so the suite is green while they stand and reports "unexpected success" the day they are fixed. The general
-properties no longer `assume` any input shape away: the two TypeError shapes (#31) and the unchecked uncertainty
-records (#32) were fixed, and one pin is left, the scalar `attestations` gap of PF-4's strict sub-tree clause.
+Historical defects are kept as positive refusal regressions after correction. The general
+properties do not assume any of those input shapes away.
 Nothing here is a proof: a pass is "no counterexample found under the profile's settings".
 """
 
@@ -13,7 +11,7 @@ import copy
 import json
 import unittest
 
-from hypothesis import HealthCheck, example, given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import assurance.preflight  # noqa: F401  (registers the profiles and puts src/ on the path)
@@ -238,16 +236,12 @@ class PF4ViewNeverStrengthens(unittest.TestCase):
         """Was accepted with a None leaf in the view (egrit-preflight #32): uncertainties[0] = "" is now rejected."""
         self.assertIn("uncertainties[0] must be an object", contract.check_report(with_scalar_uncertainty()))
 
-    @unittest.expectedFailure
-    @example(with_scalar_attestations())
-    @given(st.just(with_scalar_attestations()))
-    def test_known_gap_strict_subtree(self, doc):
-        """Pinned: image.provenance.attestations = "" is accepted, and the view holds None at that path, a leaf the
-        document does not have. The strict sub-tree clause of PF-4 fails on it. (uncertainties[0] = "" was the other
-        case; rule 10 rejects it since #32.)"""
-        self.assertEqual(contract.check_report(doc), [])
-        for path, leaf in leaves(contract.allowlisted_view(doc)):
-            self.assertEqual(leaf, gen.get_at(doc, path), path)
+    def test_fixed_scalar_attestations_is_rejected(self):
+        """An invalid scalar is refused rather than projected as a different value."""
+        doc = with_scalar_attestations()
+        self.assertIn("image.provenance.attestations must be an array", contract.check_report(doc))
+        with self.assertRaises(contract.Rejected):
+            contract.allowlisted_view(doc)
 
 
 if __name__ == "__main__":

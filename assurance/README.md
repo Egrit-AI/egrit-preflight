@@ -38,27 +38,24 @@ git-ignored; the pinned examples make the known counterexamples reproduce withou
 ## What a result means
 
 - Hypothesis `ok`: no counterexample was found under the profile's settings and seed. Not a proof.
-- Hypothesis `expected failure`: a known defect, pinned by its minimal input, still stands. The day it is fixed the
-  method reports `unexpected success`, and the `expectedFailure` mark should then be removed. Four stand today, see
-  below. The general properties `assume` away exactly those input shapes and say so in the code.
+- The historical defects below are checked by explicit refusal regressions. None is still pinned as an expected
+  failure. The general properties do not exclude those input shapes.
 - `exhaustive.py`: a finite proof of PF-3 for lists up to length 8, and nothing beyond that length.
 - CrossHair "no counterexample within bound": the symbolic search ran out of its per-condition timeout without
   finding an input that breaks a postcondition. Not a proof.
-- `mutants.py`: a killed mutant means some input in the fixture set changes the reader's verdict when that line is
-  flipped; a survivor means no input here exercises that line both ways. It says nothing about lines it does not mutate.
+- `mutants.py`: a killed mutant means some input in the fixture set changes the reader's verdict when the selected operation is
+  changed; a survivor means no input here exercises that line both ways. It says nothing about lines it does not mutate.
 - `parity.py`: a disagreement is a difference between readers on a generated document; it is a finding for the
   owner of that reader, not a verdict on which reader is right.
 
-## Known defects pinned today (not fixed here)
+## Historical defects now checked as refusals
 
-1. `checks[0].outcome = []` makes `check_report` raise `TypeError` at `contract.py:137` instead of returning a problem.
-2. `requires_hardware = [1, "a"]` makes it raise `TypeError` at `contract.py:142`.
-3. `uncertainties[0].outcome = "VERIFIED"` is accepted and exported by `allowlisted_view` (uncertainty items are not
-   validated, `contract.py:103` to `104`).
-4. `uncertainties[0] = ""` and `image.provenance.attestations = ""` are accepted, and `allowlisted_view` holds `None`
-   at those paths, a leaf the document does not have (`_pick` substitutes `None` for a shape mismatch).
+1. Non-text check outcomes and mixed-type hardware requirements previously raised `TypeError`; #31 fixed both.
+2. Unrecognised uncertainty outcomes and scalar uncertainty entries were previously accepted; #32 fixed both.
+3. A scalar `image.provenance.attestations` could previously be accepted and projected as `None`. The reader now
+   requires an array when image provenance is an object, as the report schema already does.
 
-Fixing them is a separate decision and a separate pull request each; this folder changes nothing under `src/`.
+This is targeted regression coverage, not a proof of complete schema parity or of the strict sub-tree property.
 
 ## Not established
 

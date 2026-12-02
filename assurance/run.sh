@@ -19,7 +19,7 @@ step() {
 step "unit tests, unchanged (194 expected)" python3 -m unittest discover -s tests -t . -q
 step "PF-3 exhaustive to length 8 (finite proof of that finite statement)" python3 assurance/preflight/exhaustive.py
 step "mutants (headline lines must all be killed)" python3 assurance/preflight/mutants.py
-step "Hypothesis PF-1 to PF-4, profile $PROFILE (expected failures are the pinned defects)" \
+step "Hypothesis PF-1 to PF-4, profile $PROFILE" \
   env HYPOTHESIS_PROFILE="$PROFILE" python3 -m unittest assurance.preflight.test_properties -v
 step "parity probe (report only; skips readers that are not present)" python3 assurance/preflight/parity.py
 if command -v crosshair >/dev/null 2>&1; then

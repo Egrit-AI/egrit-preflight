@@ -182,6 +182,9 @@ def check_report(doc):
         if prov is not None:
             need(isinstance(prov, dict) and prov.get("signature_verified") is False,
                  "image.provenance.signature_verified must be false: this tool never verifies signatures")
+            if isinstance(prov, dict):
+                need(isinstance(prov.get("attestations"), list),
+                     "image.provenance.attestations must be an array")
     return problems
 
 
