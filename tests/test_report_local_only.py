@@ -35,7 +35,8 @@ class LocalReport(unittest.TestCase):
              SimpleNamespace(st_uid=0, st_mode=stat.S_IFSOCK | 0o666)),
         ]
         for name, env, stub in cases:
-            with self.subTest(name=name), patch.object(runner, "os", SimpleNamespace(environ=env, lstat=stub)), \
+            with self.subTest(name=name), patch.object(runner, "sys", SimpleNamespace(platform="linux")), \
+                 patch.object(runner, "os", SimpleNamespace(environ=env, lstat=stub)), \
                  patch.object(runner, "run") as process, patch.object(runner, "tempfile") as scratch:
                 out, err = io.StringIO(), io.StringIO()
                 self.assertEqual(main(["report", "--local-only", "--image", REF], out, err), 2)
@@ -43,6 +44,18 @@ class LocalReport(unittest.TestCase):
                 self.assertIn("--local-only", err.getvalue())
                 process.assert_not_called()
                 scratch.TemporaryDirectory.assert_not_called()
+
+    def test_non_linux_is_refused_before_inspecting_the_socket(self):
+        with patch.object(runner, "sys", SimpleNamespace(platform="darwin")), \
+             patch.object(runner, "os") as os_stub, patch.object(runner, "run") as process, \
+             patch.object(runner, "tempfile") as scratch:
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(main(["report", "--local-only", "--image", REF], out, err), 2)
+            self.assertFalse(out.getvalue())
+            self.assertIn("needs a Linux system Docker socket", err.getvalue())
+            os_stub.lstat.assert_not_called()
+            scratch.TemporaryDirectory.assert_not_called()
+            process.assert_not_called()
 
     def test_illegal_flags_are_refused_before_docker_scope(self):
         for options in ([], ["--image", "scratch:latest"], ["--image", REF, "--pull"],
@@ -72,7 +85,7 @@ class LocalReport(unittest.TestCase):
                     self.fail(cmd)
                 result.argv = argv
                 return result
-            with self.subTest(kind=kind), \
+            with self.subTest(kind=kind), patch.object(runner, "sys", SimpleNamespace(platform="linux")), \
                  patch.object(runner, "os", SimpleNamespace(environ={"HTTP_PROXY": "fixture.invalid"}, lstat=endpoint)), \
                  patch.object(runner, "tempfile", SimpleNamespace(TemporaryDirectory=lambda **_: contextlib.nullcontext(CONFIG))), \
                  patch.object(runner, "run", side_effect=subprocess_stub):
