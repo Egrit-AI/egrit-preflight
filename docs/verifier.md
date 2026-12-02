@@ -11,14 +11,24 @@ receipt is no more a measurement on hardware than an unsigned one.
 
 ## Install
 
-The signature checks use the `cryptography` package, which is optional:
+The `verify` command requires 0.3.0 or later and uses the optional `cryptography` package. Version 0.3.0 is
+[prepared, not published](releases/v0.3.0.md) as of 2 December 2026. The published 0.2.1 package has neither
+the command nor the `verify` extra.
+
+For qualification, use the approved local 0.3.0 wheel. Replace the example path with the absolute file URI for that wheel:
 
 ```sh
-pip install "egrit-preflight[verify]"
+python -m pip install 'egrit-preflight[verify] @ file:///absolute/path/egrit_preflight-0.3.0-py3-none-any.whl'
 ```
 
-Without it, `verify` answers `UNVERIFIABLE` (reason `no_verifier`) and exits 1: nothing is called signed when it
-cannot be checked. Every other command stays standard library only.
+Once 0.3.0 is available on PyPI, request that minimum version to avoid installing an older package without the command:
+
+```sh
+python -m pip install 'egrit-preflight[verify]>=0.3.0'
+```
+
+Without the signature library, `verify` answers `UNVERIFIABLE` (reason `no_verifier`) and exits 1: nothing is called
+signed when it cannot be checked. Every other command stays standard library only.
 
 ## Commands
 
