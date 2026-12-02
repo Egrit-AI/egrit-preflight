@@ -74,6 +74,30 @@ jobs:
           /tmp/clean/bin/egrit-preflight --version
           /tmp/clean/bin/egrit-preflight doctor || test $? -le 1
           /tmp/clean/bin/egrit-preflight doctor --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['schema_version']=='1'"
+      - name: Verify installed wheel with and without its signature extra
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          workspace="$PWD"
+          wheels=("$workspace"/dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          wheel="${wheels[0]}"
+          work="$(mktemp -d "${RUNNER_TEMP}/preflight-verifier.XXXXXX")"
+          python -m venv "$work/crypto"
+          crypto_version=50.0.2
+          printf 'cryptography==%s\n' "$crypto_version" > "$work/constraints.txt"
+          wheel_uri="$(python -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).as_uri())' "$wheel")"
+          "$work/crypto/bin/python" -m pip install -c "$work/constraints.txt" "egrit-preflight[verify] @ $wheel_uri"
+          printf 'Checkout %s\n' "$(git rev-parse HEAD)"
+          sha256sum "$wheel"
+          "$work/crypto/bin/python" --version
+          "$work/crypto/bin/python" -m pip show cryptography | grep '^Version:'
+          mkdir "$work/empty"
+          cd "$work/empty"
+          "$work/crypto/bin/python" -I "$workspace/scripts/check_installed_verifier.py" \
+            --base /tmp/clean --crypto "$work/crypto" --wheel "$wheel" \
+            --fixture-source "$workspace/tests/test_verify.py" --crypto-version "$crypto_version"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.os == 'ubuntu-latest'
         with:
