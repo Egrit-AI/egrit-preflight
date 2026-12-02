@@ -48,7 +48,7 @@ A reader should do these in order and reject the whole report at the first failu
 |---|---|
 | `schema_version` | `"1"`. Changes only when a reader written for the old version could misread the new one. |
 | `tool` | `name` is always `egrit-preflight`; `version` is the release that wrote the report. |
-| `timestamp` | UTC, whole seconds, `2026-10-26T12:00:00Z`. When `SOURCE_DATE_EPOCH` is set (for reproducible output) it is that value, **not the clock**. It is when the tool says the report was made, not proof of when anything ran. |
+| `timestamp` | UTC, whole seconds, `2026-10-26T12:00:00Z`. When `SOURCE_DATE_EPOCH` is set (for reproducible output), use ASCII decimal digits for UTC seconds from 0 to 253402300799. That value replaces **the clock**; invalid values give exit 2 before Docker or report output. It is when the tool says the report was made, not proof of when anything ran. |
 | `hardware_verified` | Always `false`. See above. |
 | `overall` | The worst check: `FAIL`, then `UNKNOWN`, then `PASS`. `REQUIRES_HARDWARE` does not change it. |
 | `requires_hardware` | Ids of the checks whose outcome is `REQUIRES_HARDWARE`. Always includes `jetson.gpu`. |
