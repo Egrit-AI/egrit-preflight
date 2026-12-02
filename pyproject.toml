@@ -37,7 +37,7 @@ version = {attr = "egrit_preflight.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-egrit_preflight = ["targets/jetpack-*.json", "targets/serval-*.json"]
+egrit_preflight = ["targets/jetpack-*.json", "targets/serval-*.json", "targets/edgx-*.json"]
 
 [project.urls]
 Source = "https://github.com/Egrit-AI/egrit-preflight"

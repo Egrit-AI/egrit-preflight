@@ -1,0 +1,24 @@
+{
+  "format": "egrit-preflight.target-reference/1",
+  "target": "edgx-sterna",
+  "configuration": "vendor-reference-2026-12-02",
+  "scope": "application-processor",
+  "grade": "declared",
+  "source": {
+    "url": "https://www.edgx.space/product/sterna",
+    "publisher": "EDGX",
+    "retrieved": "2026-12-02"
+  },
+  "vendor_facts": {
+    "soc": "Jetson Orin NX 16GB",
+    "operating_system": "SpaceFeather Yocto Linux",
+    "jetpack_compatibility": "6 family"
+  },
+  "unknown": {
+    "board_revision": "Confirm installed hardware revision and module variant",
+    "bsp_revision": "Confirm installed JetPack point release and Jetson Linux BSP",
+    "accelerator_runtime": "Confirm installed CUDA and TensorRT versions",
+    "container_runtime": "Confirm the installed OCI runtime and GPU access",
+    "payload_memory_bytes": "Confirm memory available after reservations"
+  }
+}

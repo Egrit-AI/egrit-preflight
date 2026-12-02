@@ -77,8 +77,8 @@ def build_parser():
     d = sub.add_parser("doctor", help="check Docker, Buildx and ARM64 execution support (read-only)")
     common(d)
 
-    assess = sub.add_parser("assess", help="assess a declared workload offline for Serval Nano (JSON output)")
-    assess.add_argument("--target", choices=[assessment.TARGET], required=True)
+    assess = sub.add_parser("assess", help="assess a declared workload offline against a target reference (JSON output)")
+    assess.add_argument("--target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION), required=True)
     assess.add_argument("--workload", required=True,
                         help="a version 1 workload, or a version 2 one (format egrit-preflight.target-workload/2)")
     assess.add_argument("--configuration", help="target reference configuration (version 2 workloads only)")
@@ -199,6 +199,8 @@ def _run(args, out, err, hooks):
             workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
             if isinstance(workload, dict) and "format" in workload:
                 result = assessment_v2.assess(workload, args.target, args.configuration)
+            elif args.target != assessment.TARGET:
+                raise ValueError("EDGX targets require a version 2 workload")
             elif args.configuration:
                 raise ValueError("--configuration needs a version 2 workload")
             else:
