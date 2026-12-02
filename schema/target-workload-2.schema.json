@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "egrit-preflight.target-workload/2",
+  "title": "Declared workload for an offline target assessment, version 2",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "digest_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "declared"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "executed"
+            },
+            "location": {
+              "enum": [
+                "host",
+                "emulated"
+              ]
+            },
+            "host_arch": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,32}$"
+            }
+          },
+          "required": [
+            "kind",
+            "location",
+            "host_arch"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "declared",
+            "executed"
+          ]
+        },
+        "location": {
+          "enum": [
+            "host",
+            "emulated"
+          ]
+        },
+        "host_arch": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,32}$"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "egrit-preflight.target-workload/2"
+    },
+    "manifests": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$"
+          },
+          "digest": {
+            "$ref": "#/$defs/digest"
+          }
+        },
+        "required": [
+          "platform",
+          "digest"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "model_digest": {
+      "$ref": "#/$defs/digest_or_null"
+    },
+    "accelerators": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "enum": [
+              "nvidia",
+              "vitis",
+              "other"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "runtime",
+          "mandatory"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cpu_path": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "isa": {
+              "enum": [
+                "armv8.0-a",
+                "beyond-armv8.0-a",
+                "unknown"
+              ]
+            },
+            "dependencies": {
+              "enum": [
+                "resolved",
+                "unresolved",
+                "unknown"
+              ]
+            },
+            "evidence": {
+              "$ref": "#/$defs/evidence"
+            }
+          },
+          "required": [
+            "isa",
+            "dependencies",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "binary": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "enum": [
+            "compatible",
+            "incompatible",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      },
+      "required": [
+        "result",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "resident_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      },
+      "required": [
+        "resident_bytes",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "manifests",
+    "model_digest",
+    "accelerators",
+    "cpu_path",
+    "binary",
+    "memory"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,138 @@
+{
+  "format": "egrit-preflight.target-assessment/2",
+  "evaluator_version": "2",
+  "scope": "static-declarations",
+  "hardware_verified": false,
+  "target": {
+    "id": "kp-labs-serval-nano",
+    "configuration": "vendor-reference-2026-12-01",
+    "source": "https://www.kplabs.space/solutions/hardware/serval",
+    "retrieved": "2026-12-01",
+    "reference_sha256": "sha256:fa65fc47e3a6336d43f7dc3122490ceb00a8b9da30b31fb51685360c3d09d8b5"
+  },
+  "workload": {
+    "format": "egrit-preflight.target-workload/2",
+    "manifests": [
+      {
+        "platform": "linux/amd64",
+        "digest": "sha256:fc45775bdc3249dcb1322a5d1b902a438e246bfd94051575a85aaabcd396a187"
+      },
+      {
+        "platform": "linux/arm64",
+        "digest": "sha256:e96a2a9c3081a0019a4fbfc4f514f143575888fdbf0381c2d9eecef8c3cbeff0"
+      }
+    ],
+    "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+    "accelerators": [],
+    "cpu_path": {
+      "isa": "armv8.0-a",
+      "dependencies": "resolved",
+      "evidence": {
+        "kind": "executed",
+        "location": "emulated",
+        "host_arch": "x86_64"
+      }
+    },
+    "binary": {
+      "result": "compatible",
+      "evidence": {
+        "kind": "executed",
+        "location": "emulated",
+        "host_arch": "x86_64"
+      }
+    },
+    "memory": {
+      "resident_bytes": null,
+      "evidence": {
+        "kind": "declared"
+      }
+    }
+  },
+  "image_digest": "sha256:e96a2a9c3081a0019a4fbfc4f514f143575888fdbf0381c2d9eecef8c3cbeff0",
+  "model_digest": "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada",
+  "checks": [
+    {
+      "id": "platform",
+      "outcome": "match",
+      "reason": "linux/arm64 child selected from the index",
+      "evidence": {
+        "kind": "declared"
+      }
+    },
+    {
+      "id": "accelerator",
+      "outcome": "match",
+      "reason": "No mandatory accelerator runtime",
+      "evidence": {
+        "kind": "declared"
+      }
+    },
+    {
+      "id": "cpu_path",
+      "outcome": "match",
+      "reason": "CPU path targets armv8.0-a with resolved dependencies",
+      "evidence": {
+        "kind": "executed",
+        "location": "emulated",
+        "host_arch": "x86_64"
+      }
+    },
+    {
+      "id": "binary",
+      "outcome": "match",
+      "reason": "Application binary compatibility: compatible",
+      "evidence": {
+        "kind": "executed",
+        "location": "emulated",
+        "host_arch": "x86_64"
+      }
+    },
+    {
+      "id": "memory",
+      "outcome": "unknown",
+      "reason": "No resident memory bound declared",
+      "evidence": {
+        "kind": "declared"
+      }
+    },
+    {
+      "id": "board",
+      "outcome": "unknown",
+      "reason": "Board revision, Yocto BSP, container runtime and execution on the unit unresolved",
+      "evidence": {
+        "kind": "declared"
+      }
+    }
+  ],
+  "unresolved": [
+    {
+      "id": "check.memory",
+      "reason": "No resident memory bound declared"
+    },
+    {
+      "id": "check.board",
+      "reason": "Board revision, Yocto BSP, container runtime and execution on the unit unresolved"
+    },
+    {
+      "id": "target.accelerator_runtime",
+      "reason": "Vitis AI runtime version and overlay on the unit not stated"
+    },
+    {
+      "id": "target.board_revision",
+      "reason": "Not stated by the vendor source"
+    },
+    {
+      "id": "target.bsp_revision",
+      "reason": "Yocto BSP release not stated by the vendor source"
+    },
+    {
+      "id": "target.container_runtime",
+      "reason": "Container runtime installed on the unit not stated"
+    },
+    {
+      "id": "target.payload_memory_bytes",
+      "reason": "Memory available to a payload after OS and reservations not stated"
+    }
+  ],
+  "decision": "unresolved"
+}

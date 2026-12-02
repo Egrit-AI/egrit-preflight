@@ -239,4 +239,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 
 Contributing: [CONTRIBUTING.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/CONTRIBUTING.md). Security: [SECURITY.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/SECURITY.md).
 
-[Assess a declared workload for KP Labs Serval Nano offline](https://github.com/Egrit-AI/egrit-preflight/blob/main/examples/serval/README.md).
+[Assess a declared workload for KP Labs Serval Nano offline](https://github.com/Egrit-AI/egrit-preflight/blob/main/examples/serval/README.md) ([the contract](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/target-assessment.md)).

@@ -6,6 +6,13 @@ repository; entries after it refer to this repository.
 ## Unreleased
 
 - Add a separate offline assessment for Serval Nano payload candidates.
+- Offline target assessment version 2 (`egrit-preflight.target-assessment/2`, workload
+  `egrit-preflight.target-workload/2`), additive beside version 1 (#71): the target is read from a sourced reference
+  file whose unknowns (board and BSP revision, payload memory, accelerator and container runtime) are listed in every
+  result's `unresolved`; mandatory and optional accelerator runtimes are declared separately; host or emulated CPU
+  evidence keeps its execution location and board evidence is refused; a missing memory bound is `unresolved`, not a
+  bench candidate; an unknown `--configuration` exits 2. Version 1 and its fixtures are unchanged
+  ([docs/target-assessment.md](docs/target-assessment.md)).
 - `egrit-preflight device --observe [--json]` writes a target record graded `observed`, read from the device's own
   files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
   fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks
