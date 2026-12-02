@@ -2,7 +2,7 @@ import json
 import unittest
 
 from egrit_preflight.image import inspect_image
-from tests.fakes import DIGEST, FakeRunner, bad, image_inspect, ok
+from tests.fakes import DIGEST, FakeRunner, bad, image_inspect, local_linux_image_inspect, ok
 
 
 class LocalOnlyImage(unittest.TestCase):
@@ -12,7 +12,7 @@ class LocalOnlyImage(unittest.TestCase):
             with self.subTest(hit=hit, retry=retry):
                 def inspect(argv):
                     if hit and (not retry or "--platform" in argv):
-                        return ok(image_inspect("arm64", ["CUDA_VERSION=12.6"]))
+                        return ok(local_linux_image_inspect("arm64", ["CUDA_VERSION=12.6"]))
                     return bad("No such local image")
 
                 fake = FakeRunner([(("docker", "image", "inspect"), inspect)])
@@ -42,8 +42,9 @@ class LocalOnlyImage(unittest.TestCase):
         arm[0]["Descriptor"] = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": child}
         arm_result = ok(json.dumps(arm))
         wrong_os = ok(json.dumps([{**arm[0], "Os": "windows"}]))
+        absent_os = ok(json.dumps([{k: v for k, v in arm[0].items() if k != "Os"}]))
 
-        for result, established in ((arm_result, True), (native, False), (wrong_os, False),
+        for result, established in ((arm_result, True), (native, False), (wrong_os, False), (absent_os, False),
                                     (bad("platform option unavailable"), False)):
             with self.subTest(established=established, reply=result.stdout):
                 fake = FakeRunner([(("docker", "image", "inspect"),
@@ -77,3 +78,17 @@ class LocalOnlyImage(unittest.TestCase):
         self.assertFalse(any("--platform" in argv for argv in legacy.calls if argv[:3] ==
                              ["docker", "image", "inspect"]))
         self.assertTrue(any(argv[:3] == ["docker", "buildx", "imagetools"] for argv in legacy.calls))
+
+    def test_unlabelled_arm64_retries_and_uses_only_explicit_linux_metadata(self):
+        ref = f"offline-test.invalid/app@{DIGEST}"
+        unlabelled = ok(image_inspect("arm64", ["CUDA_VERSION=11.1"]))
+        confirmed = ok(local_linux_image_inspect("arm64", ["CUDA_VERSION=12.6"]))
+        fake = FakeRunner([(("docker", "image", "inspect"),
+                            lambda argv: confirmed if "--platform" in argv else unlabelled)])
+        report = inspect_image(ref, require_digest=True, runner=fake, local_only=True)
+        self.assertEqual(report["declared_dependencies"]["env"]["CUDA_VERSION"], "12.6")
+        self.assertEqual(len(fake.calls), 2)
+
+        legacy = FakeRunner([(("docker", "image", "inspect"), unlabelled)])
+        default_report = inspect_image(ref, require_digest=True, runner=legacy)
+        self.assertEqual(default_report["declared_dependencies"]["env"]["CUDA_VERSION"], "11.1")

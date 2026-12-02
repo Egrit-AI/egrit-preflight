@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from egrit_preflight import runner
 from egrit_preflight.cli import main
-from tests.fakes import DIGEST, INFO_ARM, bad, image_inspect, ok
+from tests.fakes import DIGEST, INFO_ARM, bad, local_linux_image_inspect, ok
 
 REF = f"offline-test.invalid/app@{DIGEST}"
 CONFIG = "/tmp/private-test-docker-config"
@@ -79,7 +79,7 @@ class LocalReport(unittest.TestCase):
                 elif cmd == ["info", "--format", "{{json .}}"]:
                     result = ok(INFO_ARM)
                 elif cmd[:2] == ["image", "inspect"]:
-                    result = ok(image_inspect("arm64", ["CUDA_VERSION=12.6"])) if (
+                    result = ok(local_linux_image_inspect("arm64", ["CUDA_VERSION=12.6"])) if (
                         kind == "hit" or (kind == "retry" and "--platform" in cmd)) else bad("missing")
                 else:
                     self.fail(cmd)

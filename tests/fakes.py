@@ -159,3 +159,9 @@ def image_archive(layers, fmt="docker", arch="arm64"):
 def save_rule(archive):
     """docker image save answers with this archive (bytes)."""
     return (("docker", "image", "save"), CmdResult([], 0, archive, ""))
+
+
+def local_linux_image_inspect(arch="arm64", env=None):
+    data = json.loads(image_inspect(arch, env))
+    data[0]["Os"] = "linux"
+    return json.dumps(data)
