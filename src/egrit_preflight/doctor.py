@@ -83,6 +83,9 @@ def _arm64_check(mode, host, docker, binfmt, daemon_ok):
     if not daemon_ok:
         return o.check(cid, o.UNKNOWN, "ARM64 execution not assessed: Docker daemon unavailable.",
                        detail=f"mode: {mode}")
+    daemon_os = docker["daemon_os"]
+    if isinstance(daemon_os, str) and daemon_os.strip() and daemon_os.strip().lower() != "linux":
+        return o.check(cid, o.UNKNOWN, "ARM64 Linux execution not assessed: selected Docker daemon does not report Linux.")
     if mode == "linux-arm64-native":
         return o.check(cid, o.PASS, "Native ARM64 Linux: containers run linux/arm64 without emulation.",
                        evidence=o.OBSERVED, detail=f"mode: {mode}")
