@@ -198,15 +198,20 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
 
 def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     r, data = None, None
-    # With the containerd image store, inspecting an index digest names no architecture; ask for the arm64 variant.
+    saw_other_platform = False
+    # A local index can return its daemon-native child first. Only a confirmed ARM64
+    # child can supply the metadata in a local-only report about that platform.
     for extra in ([], ["--platform", "linux/arm64"]):
         r = runner(["docker", "image", "inspect", *extra, ref], 30)
         data = None
         if r.returncode == 0:
             docs = safe.loads(r.stdout)
             data = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else None
-        if data and isinstance(data.get("Architecture"), str) and data["Architecture"]:
-            break
+        arch = data.get("Architecture") if data else None
+        if isinstance(arch, str) and arch:
+            if not local_only or (arch in ARM64_NAMES and data.get("Os", "linux") == "linux"):
+                break
+            saw_other_platform = True
         data = None
     if data:
         arch = data["Architecture"]
@@ -216,14 +221,26 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
             result["digest"] = rd[0] if rd and SHA_RE.fullmatch(rd[0]) else None
         result["declared_dependencies"] = _declared(data.get("Config"))
         result["source"] = "local image"
+        detail = None
+        descriptor = data.get("Descriptor")
+        if local_only and isinstance(descriptor, dict):
+            child = descriptor.get("digest")
+            media = descriptor.get("mediaType")
+            if isinstance(child, str) and SHA_RE.fullmatch(child) and media in (
+                "application/vnd.oci.image.manifest.v1+json",
+                "application/vnd.docker.distribution.manifest.v2+json",
+            ):
+                detail = {"platform": "linux/arm64", "manifest_digest": child}
         checks.append(o.check("image.manifest", o.PASS, "Image found locally and inspected.",
-                              evidence=o.OBSERVED, command=_brief(r)))
+                              evidence=o.OBSERVED, detail=detail, command=_brief(r)))
         _arch_check(result, checks)
         return None
     if local_only:
         checks.append(o.check(
-            "image.manifest", o.UNKNOWN, "Image could not be inspected in the local Docker image store.",
-            remediation="Load the approved image into the local Docker image store and run again."))
+            "image.manifest", o.UNKNOWN,
+            ("Another platform was found locally, but the linux/arm64 image could not be established."
+             if saw_other_platform else "Image could not be inspected in the local Docker image store."),
+            remediation="Load the approved linux/arm64 image into the local Docker image store and run again."))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     r2 = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
