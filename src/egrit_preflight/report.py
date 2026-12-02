@@ -19,12 +19,24 @@ STANDING_LIMITS = [
 ]
 
 
+class InvalidSourceDateEpoch(ValueError):
+    """The requested reproducible report timestamp cannot be represented."""
+
+
 def timestamp(env=os.environ, now=None):
     epoch = env.get("SOURCE_DATE_EPOCH")
-    if epoch and epoch.isdigit():
-        t = datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc)
-    else:
+    if epoch is None:
         t = now or datetime.datetime.now(datetime.timezone.utc)
+    else:
+        message = "SOURCE_DATE_EPOCH must be an ASCII integer from 0 to 253402300799 (UTC seconds)."
+        if not epoch.isascii() or not epoch.isdecimal():
+            raise InvalidSourceDateEpoch(message)
+        digits = epoch.lstrip("0") or "0"
+        if len(digits) > 12 or int(digits) > 253402300799:
+            raise InvalidSourceDateEpoch(message)
+        # Avoid platform-dependent time_t bounds.
+        start = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+        t = start + datetime.timedelta(seconds=int(digits))
     return t.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 

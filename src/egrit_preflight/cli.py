@@ -167,7 +167,14 @@ def main(argv=None, out=None, err=None, **hooks):
     out, err = out or sys.stdout, err or sys.stderr
     args = build_parser().parse_args(argv)
     try:
+        makes_report = args.command == "report" or (
+            args.command in {"doctor", "image", "smoke"} and args.json)
+        if makes_report and "SOURCE_DATE_EPOCH" in os.environ:
+            reportmod.timestamp()  # Fail before Docker operations or report output writes.
         return _run(args, out, err, hooks)
+    except reportmod.InvalidSourceDateEpoch as exc:
+        print(f"egrit-preflight: {exc}", file=err)
+        return 2
     except KeyboardInterrupt:
         print("egrit-preflight: interrupted", file=err)
         return 130

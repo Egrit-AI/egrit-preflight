@@ -90,6 +90,41 @@ class Cli(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertEqual(json.loads(a)["timestamp"], "2023-11-14T22:13:20Z")
 
+    def test_invalid_epoch_refuses_reporting_before_docker_and_file_writes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "should-not-exist.json"
+            commands = (
+                ["doctor", "--json"],
+                ["image", "--image", PINNED, "--json"],
+                ["smoke", "--image", PINNED, "--yes", "--json"],
+                ["report", "--image", PINNED, "--smoke", "--yes", "-o", str(output)],
+            )
+            for epoch in ("", "2026-12-02", "-1", "²", "253402300800"):
+                for cmd in commands:
+                    with self.subTest(epoch=epoch, command=cmd[0]):
+                        fake = arm_rules()
+                        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": epoch}):
+                            code, out, err = run_cli(cmd, fake)
+                        self.assertEqual(code, 2)
+                        self.assertEqual(out, "")
+                        self.assertEqual(fake.calls, [])
+                        self.assertIn("SOURCE_DATE_EPOCH", err)
+                        self.assertNotIn("internal error", err)
+                        self.assertFalse(output.exists())
+
+    def test_epoch_is_interpreted_as_utc_with_portable_boundaries(self):
+        self.assertEqual(report.timestamp({"SOURCE_DATE_EPOCH": "0"}), "1970-01-01T00:00:00Z")
+        self.assertEqual(report.timestamp({"SOURCE_DATE_EPOCH": "0" * 5000 + "1"}), "1970-01-01T00:00:01Z")
+        self.assertEqual(report.timestamp({"SOURCE_DATE_EPOCH": "253402300799"}), "9999-12-31T23:59:59Z")
+
+    def test_invalid_epoch_does_not_affect_human_doctor(self):
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "unavailable"}):
+            code, out, err = run_cli(["doctor"], FakeRunner(docker_ok(INFO_ARM)))
+        self.assertEqual(code, 0)
+        self.assertIn("Host: linux/arm64", out)
+        self.assertEqual(err, "")
+
     def test_report_output_file(self):
         import tempfile
         p = Path(tempfile.mkdtemp()) / "r.json"

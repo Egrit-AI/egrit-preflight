@@ -178,6 +178,14 @@ Model inference, TensorRT, target identity and performance acceptance remain sep
 `--timeout` bounds execution; owned containers are removed on timeout/interruption. The probe reuses smoke's
 read-only filesystem, dropped capabilities, isolated network, non-root user and volume bounds, with explicit GPU
 access. Device permissions can prevent a run. `--json` emits a separate `gpu-probe/1` diagnostic, outside report v1.
+The command exits 2 without `--yes`, even if `--pull` or `--json` is present. A missing or unreadable local
+image is `UNKNOWN` (exit 1); the probe does not then fetch or execute it. With consent, `--pull` explicitly
+fetches the pinned ARM64 image first; a failed or timed-out pull stops before the probe. A run that fails or
+times out exits 1; use the bounded command output in the diagnostic to distinguish an unavailable runtime,
+device permission failure or incompatible image. If cleanup fails, keep the reported container name so the
+operator can check it on the selected endpoint. The probe exits 0 only for a valid driver response; even that
+result does not set `hardware_verified` or establish model, TensorRT or target identity acceptance.
+
 Physical Jetson evidence remains pending under #49.
 
 API basis, read 28 November 2026
