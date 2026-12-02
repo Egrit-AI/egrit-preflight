@@ -209,7 +209,7 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
             data = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else None
         arch = data.get("Architecture") if data else None
         if isinstance(arch, str) and arch:
-            if not local_only or (arch in ARM64_NAMES and data.get("Os", "linux") == "linux"):
+            if not local_only or (arch in ARM64_NAMES and data.get("Os") == "linux"):
                 break
             saw_other_platform = True
         data = None
