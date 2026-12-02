@@ -291,6 +291,22 @@ class Equivalence(unittest.TestCase):
         self.assertIn("cuda", reason)
         self.assertIs(profile.equivalent(self.base, scoped, ["jetpack"])[0], False)
 
+    def test_a_partial_equivalence_statement_does_not_hide_a_complete_one(self):
+        scoped = copy.deepcopy(self.docs["equivalence-scoped-to-two-fields"])
+        complete = scoped["equivalences"][0]
+        partial = dict(complete, fields=["jetpack"], source_url="https://vendor.example/partial")
+        fields = ["jetpack", "jetson_linux"]
+        for statements in ([partial, complete], [complete, partial]):
+            with self.subTest(statements=statements):
+                scoped["equivalences"] = statements
+                answer, reason = profile.equivalent(scoped, self.base, fields)
+                self.assertIs(answer, True, reason)
+                self.assertIn(complete["source_url"], reason)
+
+        other_partial = dict(complete, fields=["jetson_linux"], source_url="https://vendor.example/another-partial")
+        scoped["equivalences"] = [partial, other_partial]
+        self.assertIs(profile.equivalent(scoped, self.base, fields)[0], False)
+
     def test_an_equivalence_statement_names_one_exact_configuration(self):
         scoped = self.docs["equivalence-scoped-to-two-fields"]
         for key in profile.IDENTITY:

@@ -277,12 +277,16 @@ def equivalent(a, b, fields):
             return False, f"the {name} profile does not establish its {', '.join(unknown)}"
     if all(ia[k] == ib[k] for k in IDENTITY):
         return True, "the same identified configuration"
+    first_uncovered = None
     for e in a.get("equivalences", []):
         if e["identity"] == ib:
             uncovered = [f for f in fields if f not in e["fields"]]
-            if uncovered:
-                return False, f"the equivalence statement does not cover {', '.join(uncovered)}"
-            return True, f"equivalence stated by {e['source_url'] or 'a device observation'} ({e['retrieved']})"
+            if not uncovered:
+                return True, f"equivalence stated by {e['source_url'] or 'a device observation'} ({e['retrieved']})"
+            if first_uncovered is None:
+                first_uncovered = uncovered
+    if first_uncovered is not None:
+        return False, f"the equivalence statement does not cover {', '.join(first_uncovered)}"
     differs = [k for k in IDENTITY if ia[k] != ib[k]]
     return False, f"the configurations differ in {', '.join(differs)} and no equivalence statement covers them"
 
