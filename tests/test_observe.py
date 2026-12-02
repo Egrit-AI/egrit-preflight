@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import tempfile
@@ -9,7 +10,7 @@ from unittest.mock import patch
 from egrit_preflight import cli
 from egrit_preflight.image import load_target_detail
 from egrit_preflight.observe import Refused, observe_device
-from tests.fakes import FakeRunner, bad, ok
+from tests.fakes import DIGEST, INFO_ARM, FakeRunner, bad, docker_ok, image_inspect, inspect_rule, ok
 
 JETPACK = (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"), ok("install ok installed\t6.2.3-b1"))
 FILES = {"etc/nv_tegra_release": "# R36 (release), REVISION: 5.2, GCID: 1, BOARD: generic, EABI: aarch64\n",
@@ -33,7 +34,10 @@ class ObserveTests(unittest.TestCase):
     def test_a_planted_jetson_gives_an_observed_record_with_hashed_sources(self):
         # Prevents an observed record whose facts cannot be traced to the bytes they were read from.
         with tempfile.TemporaryDirectory() as d:
-            record = self.observe(planted(d))
+            root = planted(d)
+            record = self.observe(root)
+            exact_sources = [(root / "etc/nv_tegra_release").read_bytes(), JETPACK[1].stdout.encode("utf-8"),
+                             (root / "proc/device-tree/model").read_bytes()]
         self.assertEqual(record["status"], "observed")
         self.assertEqual(record["software"], {"jetpack": "6.2.3", "jetson_linux": "36.5.2"})
         self.assertEqual(record["architecture"], "aarch64")
@@ -42,7 +46,8 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual([s["source"] for s in obs["sources"]],
                          ["/etc/nv_tegra_release", "dpkg-query -W -f=${Status}\t${Version} nvidia-jetpack",
                           "/proc/device-tree/model"])
-        self.assertTrue(all(s["sha256"].startswith("sha256:") and len(s["sha256"]) == 71 for s in obs["sources"]))
+        self.assertEqual([s["sha256"] for s in obs["sources"]],
+                         ["sha256:" + hashlib.sha256(raw).hexdigest() for raw in exact_sources])
         self.assertIn("not authenticated", obs["scope"])
 
     def test_every_missing_fact_refuses_and_names_its_reason(self):
@@ -89,6 +94,44 @@ class ObserveTests(unittest.TestCase):
             self.assertEqual(cli.main(["device", "--observe", "--json"], out=out), 0)
         self.assertEqual(json.loads(out.getvalue())["status"], "observed")
         self.assertEqual(cli.main(["device", "--observe", "--inventory"], out=io.StringIO(), err=io.StringIO()), 2)
+
+    def test_observed_export_does_not_promote_image_or_report_target_comparisons(self):
+        # The record's status and the evidence grade of comparisons are distinct.
+        with tempfile.TemporaryDirectory() as d:
+            root = planted(Path(d) / "planted")
+            target = Path(d) / "target.json"
+            out, err = io.StringIO(), io.StringIO()
+
+            def observe_from_fixture(**kwargs):
+                return observe_device(root=root, machine=lambda: "aarch64", now=NOW, **kwargs)
+
+            with patch.object(cli, "observe_device", side_effect=observe_from_fixture):
+                self.assertEqual(cli.main(["device", "--observe", "--json"], out=out, err=err,
+                                          runner=FakeRunner([JETPACK])), 0)
+            exported = out.getvalue().encode("utf-8")
+            target.write_bytes(exported)
+
+            for command in ("image", "report"):
+                with self.subTest(command=command):
+                    out = io.StringIO()
+                    image = image_inspect("arm64", ["L4T_VERSION=36.5.2"])
+                    runner = FakeRunner([inspect_rule(ok(image)), *docker_ok(INFO_ARM)])
+                    ref = "example/model@" + DIGEST
+                    code = cli.main([command, "--image", ref, "--target", str(target), "--json"],
+                                    out=out, err=io.StringIO(), runner=runner)
+                    self.assertEqual(code, 0)
+                    result = json.loads(out.getvalue())
+                    self.assertEqual(result["target"]["record"]["status"], "observed")
+                    self.assertEqual(result["provenance"]["inputs"]["target_record_sha256"],
+                                     "sha256:" + hashlib.sha256(exported).hexdigest())
+                    checks = {c["id"]: c for c in result["checks"]}
+                    for check in ("target.architecture", "target.jetpack", "target.l4t"):
+                        self.assertEqual((checks[check]["outcome"], checks[check]["evidence"]),
+                                         ("PASS", "declared"), check)
+                    self.assertEqual(checks["jetson.gpu"]["outcome"], "REQUIRES_HARDWARE")
+                    self.assertFalse(result["hardware_verified"])
+                    self.assertFalse(result["provenance"]["smoke_executed"])
+                    self.assertFalse(any(call[:2] == ["docker", "run"] for call in runner.calls))
 
     @unittest.skipIf(Path("/etc/nv_tegra_release").exists(), "this host is a Jetson; the planted cases cover it")
     def test_off_a_jetson_the_default_path_refuses(self):
