@@ -130,7 +130,7 @@ def l4t_from_reference(ref):
 
 
 def inspect_image(ref, target_path=None, require_digest=False, runner=default_run, target_id=None, pack_sha256=None,
-                  now=None):
+                  now=None, *, local_only=False):
     checks = []
     result = {"reference": ref, "digest": None, "architecture": None, "platforms": None,
               "declared_dependencies": {}, "target": None}
@@ -149,8 +149,10 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
         checks.append(o.check(
             "reference.pinned", o.FAIL if require_digest else o.UNKNOWN,
             "Reference is a mutable tag, so the result is not reproducible.",
-            remediation="Resolve a digest: docker buildx imagetools inspect " + ref + " ; then use name:tag@sha256:<digest>. "
-                        "Keeping the tag lets an L4T release stated in it be compared with a target record."))
+            remediation=("Use an approved pinned reference, name:tag@sha256:<digest>." if local_only else
+                         "Resolve a digest: docker buildx imagetools inspect " + ref +
+                         " ; then use name:tag@sha256:<digest>. Keeping the tag lets an L4T release stated in it be "
+                         "compared with a target record.")))
 
     target, terr = (None, None)
     if target_path:
@@ -169,18 +171,23 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
     if target and detail["pack"]:
         result["target"]["pack"] = detail["pack"]
 
-    index = _inspect_manifest(ref, result, checks, runner)
-    if index is None and result.get("source") == "local image":
+    index = _inspect_manifest(ref, result, checks, runner, local_only=local_only)
+    if not local_only and index is None and result.get("source") == "local image":
         index = _fetch_index(ref, runner)
-    _provenance(ref, index, result, checks, runner)
-    if result.get("source") == "local image":
+    _provenance(ref, index, result, checks, runner, local_only=local_only)
+    if local_only:
+        # A lazy image store could fetch content on 'docker image save'; inspect metadata only.
+        packages = {k: {"value": None, "reason": "the image package database was not read in local-only mode"}
+                    for k in ("cuda", "tensorrt")}
+    elif result.get("source") == "local image":
         packages = read_image_packages(ref, runner, result.get("architecture"))
     else:
         why = ("the image is not present locally, and this tool never downloads layers; 'docker pull --platform "
                f"linux/arm64 {ref}' and run again to read it")
         packages = {k: {"value": None, "reason": "the image's package database was not read: " + why}
                     for k in ("cuda", "tensorrt")}
-    _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages, supplied=bool(target_path))
+    _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages, supplied=bool(target_path),
+                    local_only=local_only)
     checks.append(o.check(
         "jetson.gpu", o.REQUIRES_HARDWARE,
         "Whether this image's CUDA/TensorRT user space works on a Jetson GPU needs a physical device.",
@@ -189,17 +196,22 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
     return result
 
 
-def _inspect_manifest(ref, result, checks, runner):
+def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     r, data = None, None
-    # With the containerd image store, inspecting an index digest names no architecture; ask for the arm64 variant.
+    saw_other_platform = False
+    # A local index can return its daemon-native child first. Only a confirmed ARM64
+    # child can supply the metadata in a local-only report about that platform.
     for extra in ([], ["--platform", "linux/arm64"]):
         r = runner(["docker", "image", "inspect", *extra, ref], 30)
         data = None
         if r.returncode == 0:
             docs = safe.loads(r.stdout)
             data = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else None
-        if data and isinstance(data.get("Architecture"), str) and data["Architecture"]:
-            break
+        arch = data.get("Architecture") if data else None
+        if isinstance(arch, str) and arch:
+            if not local_only or (arch in ARM64_NAMES and data.get("Os", "linux") == "linux"):
+                break
+            saw_other_platform = True
         data = None
     if data:
         arch = data["Architecture"]
@@ -209,9 +221,27 @@ def _inspect_manifest(ref, result, checks, runner):
             result["digest"] = rd[0] if rd and SHA_RE.fullmatch(rd[0]) else None
         result["declared_dependencies"] = _declared(data.get("Config"))
         result["source"] = "local image"
+        detail = None
+        descriptor = data.get("Descriptor")
+        if local_only and isinstance(descriptor, dict):
+            child = descriptor.get("digest")
+            media = descriptor.get("mediaType")
+            if isinstance(child, str) and SHA_RE.fullmatch(child) and media in (
+                "application/vnd.oci.image.manifest.v1+json",
+                "application/vnd.docker.distribution.manifest.v2+json",
+            ):
+                detail = {"platform": "linux/arm64", "manifest_digest": child}
         checks.append(o.check("image.manifest", o.PASS, "Image found locally and inspected.",
-                              evidence=o.OBSERVED, command=_brief(r)))
+                              evidence=o.OBSERVED, detail=detail, command=_brief(r)))
         _arch_check(result, checks)
+        return None
+    if local_only:
+        checks.append(o.check(
+            "image.manifest", o.UNKNOWN,
+            ("Another platform was found locally, but the linux/arm64 image could not be established."
+             if saw_other_platform else "Image could not be inspected in the local Docker image store."),
+            remediation="Load the approved linux/arm64 image into the local Docker image store and run again."))
+        checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     r2 = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
     if r2.returncode != 0:
@@ -326,7 +356,7 @@ def _fetch_index(ref, runner):
     return doc if isinstance(doc, dict) else None
 
 
-def _provenance(ref, index, result, checks, runner):
+def _provenance(ref, index, result, checks, runner, *, local_only=False):
     """SBOM and build-provenance attestations that the registry lists for the linux/arm64 image.
 
     Presence is a declaration by the publisher. Nothing here reads an attestation's contents or verifies a signature.
@@ -337,6 +367,10 @@ def _provenance(ref, index, result, checks, runner):
     def unknown(why, remediation=None):
         for cid, what in (("image.sbom", "SBOM attestation"), ("image.provenance", "Build provenance attestation")):
             checks.append(o.check(cid, o.UNKNOWN, f"{what} not established: {why}", remediation=remediation))
+
+    if local_only:
+        prov["status"] = "no-manifest-list"
+        return unknown("registry metadata was not queried in local-only mode.")
 
     manifests = index.get("manifests") if isinstance(index, dict) else None
     if not isinstance(manifests, list) or not manifests:
@@ -528,7 +562,7 @@ def _source_words(label, have, detail):
     return f"image has {label} {v} in its package database ({pkg})"
 
 
-def _compare_target(ref, target, target_ok, result, checks, packages=None, supplied=None):
+def _compare_target(ref, target, target_ok, result, checks, packages=None, supplied=None, *, local_only=False):
     packages = packages or {}
     deps_env = result["declared_dependencies"].get("env", {}) if result["declared_dependencies"] else {}
     grade = o.DECLARED  # target records and image tags are declarations until read from a device
@@ -572,7 +606,7 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
         checks.append(o.check("target.l4t", o.UNKNOWN, "Target record does not state a Jetson Linux (L4T) version.",
                               remediation="Add software.jetson_linux to the target record."))
     elif not img_l4t:
-        nr = _not_read(result, ref, "L4T release (the tag states none and)")
+        nr = _not_read(result, ref, "L4T release (the tag states none and)", local_only=local_only)
         if nr:
             checks.append(o.check("target.l4t", o.UNKNOWN, nr[0], remediation=nr[1]))
         else:
@@ -604,7 +638,7 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
                 detail=detail, remediation="Make the image's environment variable match the installed package, "
                                            "or remove it, and run again."))
         elif not have:
-            nr = _not_read(result, ref, f"{label} version")
+            nr = _not_read(result, ref, f"{label} version", local_only=local_only)
             if nr:
                 checks.append(o.check(cid, o.UNKNOWN, nr[0], remediation=nr[1]))
             else:
@@ -631,7 +665,7 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
                                   evidence=grade, detail=detail))
 
 
-def _not_read(result, ref, what):
+def _not_read(result, ref, what, *, local_only=False):
     """Why a declared value went unread on this host: (summary, remediation), or None when the image was read locally.
 
     Declared dependencies come from the image config. A bare registry manifest, or no inspection at all, never
@@ -639,6 +673,9 @@ def _not_read(result, ref, what):
     """
     if result["declared_dependencies"]:
         return None  # the image config was read, locally or from the registry, so "declares none" is a fact
+    if local_only:
+        return (f"{what} not read: local inspection did not read the image (see image.manifest).",
+                "Load the approved image into the local Docker image store and run again.")
     if result.get("source") == "registry manifest":
         return (f"{what} not read from the registry manifest, and its image config, which declares versions, could not be read.",
                 f"'docker pull --platform linux/arm64 {ref}' and run again.")

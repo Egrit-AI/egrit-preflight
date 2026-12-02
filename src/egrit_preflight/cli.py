@@ -21,7 +21,8 @@ from .inventory import collect_inventory
 from .readiness import inspect_readiness
 from .gpu_probe import probe
 from .doctor import run_doctor
-from .image import inspect_image
+from .image import DIGEST_RE, inspect_image, valid_reference
+from .runner import LocalDockerUnavailable, local_docker
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
 
 JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
@@ -138,6 +139,8 @@ def build_parser():
 
     r = sub.add_parser("report", help="doctor (+ image, + smoke) as one report")
     r.add_argument("--image")
+    r.add_argument("--local-only", action="store_true",
+                   help="inspect metadata using only the Linux system Docker socket; no registry lookup or image save")
     r.add_argument("--target")
     target_options(r)
     r.add_argument("--require-digest", action="store_true")
@@ -172,7 +175,7 @@ def main(argv=None, out=None, err=None, **hooks):
         if makes_report and "SOURCE_DATE_EPOCH" in os.environ:
             reportmod.timestamp()  # Fail before Docker operations or report output writes.
         return _run(args, out, err, hooks)
-    except reportmod.InvalidSourceDateEpoch as exc:
+    except (reportmod.InvalidSourceDateEpoch, LocalDockerUnavailable) as exc:
         print(f"egrit-preflight: {exc}", file=err)
         return 2
     except KeyboardInterrupt:
@@ -361,6 +364,11 @@ def _run(args, out, err, hooks):
         return _exit(sm["checks"], args.strict)
 
     # report
+    if args.local_only and (not valid_reference(args.image) or not DIGEST_RE.search(args.image)
+                            or args.smoke or args.pull or args.allow_mutable):
+        print("report --local-only needs a digest-pinned --image and forbids --smoke, --pull and --allow-mutable.",
+              file=err)
+        return 2
     if args.smoke and not (args.image and args.yes):
         print("report --smoke needs --image and --yes (consent to run the image).", file=err)
         return 2
@@ -369,10 +377,18 @@ def _run(args, out, err, hooks):
         if problem:
             print(f"egrit-preflight: cannot write the report: {safe.clean(problem)}", file=err)
             return 2
-    doc = run_doctor(**kw)
-    img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
-                        pack_sha256=args.target_pack_sha256, **kw) if args.image else None
-    sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable, module=args.module, **kw) if args.smoke else None
+    if args.local_only:
+        with local_docker() as local_runner:
+            doc = run_doctor(runner=local_runner, local_only=True)
+            img = inspect_image(args.image, args.target, True, target_id=args.target_id,
+                                pack_sha256=args.target_pack_sha256, runner=local_runner, local_only=True)
+        sm = None
+    else:
+        doc = run_doctor(**kw)
+        img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
+                            pack_sha256=args.target_pack_sha256, **kw) if args.image else None
+        sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
+                       module=args.module, **kw) if args.smoke else None
     rep = reportmod.build_report(doc, img, sm, args.target)
     text = reportmod.dumps(rep)
     if args.output:
