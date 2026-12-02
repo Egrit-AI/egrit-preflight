@@ -66,6 +66,15 @@ class ObserveTests(unittest.TestCase):
                     self.observe(planted(d, files), rules, machine)
                 self.assertTrue(any(needle in r for r in caught.exception.reasons), caught.exception.reasons)
 
+    def test_malformed_board_names_are_not_reported_as_observed(self):
+        for raw in (b"Jetson\xff\0", b"NVIDIA\0Jetson\0", b"\0NVIDIA Jetson\0",
+                    b"NVIDIA\nJetson\0", b"x" * 201 + b"\0"):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as d:
+                root = planted(d)
+                (root / "proc/device-tree/model").write_bytes(raw)
+                with self.assertRaisesRegex(Refused, "not a valid printable model name"):
+                    self.observe(root)
+
     def test_a_container_refuses_even_with_every_fact(self):
         # Prevents a container's copied files from passing as the device's own.
         for marker in (".dockerenv", "run/.containerenv"):
