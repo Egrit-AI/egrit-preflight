@@ -13,7 +13,7 @@ flipped in _invariants and in outcomes.overall; one returned outcome word in ove
 Exit status is non-zero if a mutant of a headline line survives: in contract.py, hardware_verified,
 signature_verified, overall agrees with the checks, jetson.gpu is REQUIRES_HARDWARE, jetson.gpu evidence is none
 (#44), requires_hardware names jetson.gpu (#45), and rule 10 (an uncertainty's outcome, and the uncertainties match
-the checks); in outcomes.py, lines 31 to 34 (FAIL over UNKNOWN over PASS). HEADLINE below holds the line numbers.
+the checks); in outcomes.py, FAIL over UNKNOWN over PASS. HEADLINE below holds the exact parsed guard expressions.
 Rule 11's three guards (#45) overlap with rule 3: an empty checks list or a missing jetson.gpu check forces a
 requires_hardware without jetson.gpu, so each guard alone mostly changes the message, and the fixture phrases in
 tests/test_contract.py are what pin them. "if not checks" makes no mutant here (a unary not is not mutated), and
@@ -33,22 +33,29 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "egrit_preflight"
 FIXTURES = REPO / "tests" / "fixtures" / "reports"
-HEADLINE = {"contract.py": {98, 138, 146, 156, 167, 180, 182, 194}, "outcomes.py": {31, 32, 33, 34}}
-# The text each headline line must still carry; if the file moves, this fails loudly instead of relabelling mutants.
-HEADLINE_TEXT = {("contract.py", 98): "hardware_verified", ("contract.py", 156): "signature_verified",
-                 ("contract.py", 167): "expected_overall", ("contract.py", 180): "jetson.gpu",
-                 ("contract.py", 182): "evidence != \"none\"",
-                 ("contract.py", 194): "\"jetson.gpu\" not in listed",
-                 ("contract.py", 138): "UNCERTAIN", ("contract.py", 146): "set(pairs) == expected",
-                 ("outcomes.py", 31): "FAIL in outcomes", ("outcomes.py", 32): "return FAIL",
-                 ("outcomes.py", 33): "UNKNOWN in outcomes", ("outcomes.py", 34): "return UNKNOWN"}
+# Require each exact guard to match the expected number of mutable nodes.
+# Comment/line movement cannot drop coverage, but changing a guard requires an explicit update.
+HEADLINE = {
+    "contract.py": (
+        (ast.Call, 'doc.get("hardware_verified") is False', 1),
+        (ast.Call, 'isinstance(prov, dict) and prov.get("signature_verified") is False', 1),
+        (ast.Compare, 'doc.get("overall") in OVERALL', 1),
+        (ast.Compare, 'doc["overall"] != expected_overall', 1),
+        (ast.Compare, 'cid == "jetson.gpu"', 2),  # the outcome and evidence checks
+        (ast.Compare, 'outcome != "REQUIRES_HARDWARE"', 1),
+        (ast.Compare, 'evidence != "none"', 1),
+        (ast.Compare, '"jetson.gpu" not in listed', 1),
+        (ast.Call, 'u.get("outcome") in UNCERTAIN', 1),
+        (ast.Call, 'len(pairs) == len(set(pairs)) and set(pairs) == expected', 1),
+    ),
+    "outcomes.py": (
+        (ast.Compare, "FAIL in outcomes", 1),
+        (ast.Return, "return FAIL", 1),
+        (ast.Compare, "UNKNOWN in outcomes", 1),
+        (ast.Return, "return UNKNOWN", 1),
+    ),
+}
 
-
-def check_headline_lines():
-    for (name, line), text in HEADLINE_TEXT.items():
-        actual = (SRC / name).read_text().splitlines()[line - 1]
-        if text not in actual:
-            raise SystemExit(f"{name}:{line} no longer carries {text!r}: update HEADLINE in mutants.py")
 FLIP = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot,
         ast.IsNot: ast.Is, ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt}
 NEXT_WORD = {"FAIL": "UNKNOWN", "UNKNOWN": "PASS", "PASS": "FAIL"}
@@ -68,37 +75,64 @@ def _in_function(tree, names):
                 yield inner
 
 
-def mutants_of(filename, source):
-    """Yield (description, line, mutated_source) for every single-point mutation of this file."""
-    tree = ast.parse(source)
+def mutation_sites(filename, tree):
+    """Yield (mutable node, expression or statement that identifies it)."""
     if filename == "contract.py":
         for node in _in_function(tree, {"check_report"}):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "need" and node.args:
-                mutated = copy.deepcopy(tree)
-                for m in _in_function(mutated, {"check_report"}):
-                    if isinstance(m, ast.Call) and isinstance(m.func, ast.Name) and m.func.id == "need" \
-                            and m.lineno == node.lineno and m.col_offset == node.col_offset:
-                        m.args[0] = ast.UnaryOp(op=ast.Not(), operand=m.args[0])
-                yield f"need(not ...) at line {node.lineno}", node.lineno, ast.unparse(ast.fix_missing_locations(mutated))
+                yield node, node.args[0]
         compare_scope = {"_invariants"}
     else:
         compare_scope = {"overall"}
     for node in _in_function(tree, compare_scope):
         if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in FLIP:
-            mutated = copy.deepcopy(tree)
-            for m in _in_function(mutated, compare_scope):
-                if isinstance(m, ast.Compare) and m.lineno == node.lineno and m.col_offset == node.col_offset:
-                    m.ops = [FLIP[type(m.ops[0])]()]
-            yield f"flip {type(node.ops[0]).__name__} at line {node.lineno}", node.lineno, ast.unparse(mutated)
+            yield node, node
     if filename == "outcomes.py":
         for node in _in_function(tree, {"overall"}):
             if isinstance(node, ast.Return) and isinstance(node.value, ast.Name) and node.value.id in NEXT_WORD:
-                mutated = copy.deepcopy(tree)
-                for m in _in_function(mutated, {"overall"}):
-                    if isinstance(m, ast.Return) and m.lineno == node.lineno:
-                        m.value = ast.Name(id=NEXT_WORD[node.value.id], ctx=ast.Load())
-                yield f"return {NEXT_WORD[node.value.id]} instead of {node.value.id} at line {node.lineno}", \
-                    node.lineno, ast.unparse(mutated)
+                yield node, node
+
+
+def headline_sites(filename, sites):
+    anchors = {}
+    for kind, anchor, _ in HEADLINE[filename]:
+        parsed, = ast.parse(anchor).body
+        syntax = parsed.value if isinstance(parsed, ast.Expr) else parsed
+        anchors[(kind, ast.dump(syntax))] = anchor
+    counts = {}
+    result = set()
+    for node, expression in sites:
+        anchor = anchors.get((type(node), ast.dump(expression)))
+        if anchor is not None:
+            counts[anchor] = counts.get(anchor, 0) + 1
+            result.add((node.lineno, node.col_offset))
+    for _, anchor, expected in HEADLINE[filename]:
+        found = counts.get(anchor, 0)
+        if found != expected:
+            raise SystemExit(f"{filename}: expected {expected} mutable sites for {anchor!r}, found {found}")
+    return result
+
+
+def mutants_of(filename, source):
+    """Yield (description, tag, mutated_source) for every single-point mutation of this file."""
+    tree = ast.parse(source)
+    sites = list(mutation_sites(filename, tree))
+    headline = headline_sites(filename, sites)
+    for node, _ in sites:
+        loc = (node.lineno, node.col_offset)
+        mutated = copy.deepcopy(tree)
+        changed = next(m for m, _ in mutation_sites(filename, mutated) if (m.lineno, m.col_offset) == loc)
+        if isinstance(node, ast.Call):
+            changed.args[0] = ast.UnaryOp(op=ast.Not(), operand=changed.args[0])
+            description = f"need(not ...) at line {node.lineno}"
+        elif isinstance(node, ast.Compare):
+            changed.ops = [FLIP[type(node.ops[0])]()]
+            description = f"flip {type(node.ops[0]).__name__} at line {node.lineno}"
+        else:
+            changed.value = ast.Name(id=NEXT_WORD[node.value.id], ctx=ast.Load())
+            description = f"return {NEXT_WORD[node.value.id]} instead of {node.value.id} at line {node.lineno}"
+        tag = "headline" if loc in headline else "other"
+        yield description, tag, ast.unparse(ast.fix_missing_locations(mutated))
 
 
 def handmade():
@@ -169,7 +203,6 @@ def _verdict(contract, raw):
 
 
 def main():
-    check_headline_lines()
     sources = {name: (SRC / name).read_text(encoding="utf-8") for name in ("contract.py", "outcomes.py")}
     reference_outcomes = load_module("outcomes", sources["outcomes.py"])
     reference_contract = load_module("contract", sources["contract.py"])
@@ -177,7 +210,7 @@ def main():
     print(f"reference verdicts over {len(reference)} inputs")
     survivors, killed = [], []
     for filename, source in sources.items():
-        for description, line, mutated in mutants_of(filename, source):
+        for description, tag, mutated in mutants_of(filename, source):
             try:
                 if filename == "contract.py":
                     got = verdicts(load_module("contract", mutated), reference_outcomes)
@@ -190,7 +223,6 @@ def main():
             # direction that matters (a weaker reader), rather than a valid fixture the mutant now refuses.
             wrongly_accepted = [k for k in differing if str(got.get(k)).startswith("accepted")
                                 and reference[k] == "rejected"]
-            tag = "headline" if line in HEADLINE[filename] else "other"
             if differing:
                 killed.append((filename, description, tag, (wrongly_accepted or differing)[0], len(differing)))
             else:
