@@ -12,7 +12,8 @@ from tests.fakes import FakeRunner, ok, bad
 
 
 class InventoryTests(unittest.TestCase):
-    def collect(self, runtime="install ok installed\t12.6.10-1\n", power="NV Power Mode: 15W\n0\n"):
+    def collect(self, runtime="install ok installed\t12.6.10-1\n", power="NV Power Mode: 15W\n0\n",
+                memory="MemTotal: 8192 kB\nMemAvailable: 4096 kB\n"):
         runner = FakeRunner([
             (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"),
              ok("install ok installed\t6.2.3-b1")),
@@ -27,7 +28,7 @@ class InventoryTests(unittest.TestCase):
                 "etc/nv_tegra_release": "# R36 (release), REVISION: 5.2,",
                 "etc/os-release": 'PRETTY_NAME="Ubuntu 22.04"\n',
                 "proc/device-tree/model": "NVIDIA Jetson Orin Nano\0",
-                "proc/meminfo": "MemTotal: 8192 kB\nMemAvailable: 4096 kB\n",
+                "proc/meminfo": memory,
                 ".dockerenv": "",
             }.items():
                 path = root / name
@@ -62,6 +63,26 @@ class InventoryTests(unittest.TestCase):
                 fact = self.collect(power=output)["inventory"]["facts"]["power_mode"]
                 self.assertEqual(fact["value"], expected)
                 self.assertEqual(fact["status"], "observed" if expected else "unknown")
+
+    def test_memory_reports_only_single_bounded_values(self):
+        for output, total in (
+            ("MemTotal:\t8192 kB\r\nMemAvailable: 0 kB\r\n", 8192 * 1024),
+            ("MemTotal: 8192 kB\nMemTotal: 4096 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: invalid\nMemTotal: 8192 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal:\n8192 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: " + "9" * 5000 + " kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: 99999999999999999 kB\nMemAvailable: 0 kB\n", None),
+            (f"MemTotal: {2**54 - 1} kB\nMemAvailable: 0 kB\n", (2**54 - 1) * 1024),
+            (f"MemTotal: {2**54} kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: 8192 kB\vother info\nMemAvailable: 0 kB\n", None),
+            ("other info\u2028MemTotal: 8192 kB\nMemAvailable: 0 kB\n", None),
+        ):
+            with self.subTest(total=total, length=len(output)):
+                facts = self.collect(memory=output)["inventory"]["facts"]
+                self.assertEqual(facts["ram_total_bytes"]["value"], total)
+                self.assertEqual(facts["ram_total_bytes"]["status"], "observed" if total is not None else "unknown")
+                self.assertEqual(facts["ram_available_bytes"]["value"], 0)
+                self.assertEqual(facts["ram_available_bytes"]["status"], "observed")
 
     def test_missing_sources_and_failed_queries(self):
         with tempfile.TemporaryDirectory() as directory:
