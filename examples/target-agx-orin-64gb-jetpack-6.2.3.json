@@ -1,0 +1,34 @@
+{
+  "name": "Jetson AGX Orin 64GB module, JetPack 6.2.3 (declared, not read from a device)",
+  "module_id": "jetson-agx-orin-64gb",
+  "architecture": "aarch64",
+  "software": {
+    "jetpack": "6.2.3",
+    "jetson_linux": "36.5.2"
+  },
+  "runtimes": {
+    "cuda": "12.6.10",
+    "tensorrt": "10.3.0"
+  },
+  "status": "declared",
+  "sources": [
+    {
+      "what": "JetPack 6.2.3 SDK page: CUDA 12.6.10, TensorRT 10.3.0 and cuDNN 9.3.0 (component-specific statements; the page's introduction still names JetPack 6.2.2 and 6.2.1)",
+      "url": "https://developer.nvidia.com/embedded/jetpack-sdk-623",
+      "retrieved": "2026-12-03",
+      "note": "The same release as examples/targets/jetpack-6.2.3.json, named for one module. cuDNN has no field in a target record, so it is not compared. No device was read; this record does not establish an installed device, installed libraries or GPU execution."
+    },
+    {
+      "what": "Jetson Linux 36.5.2 release page: part of JetPack 6.2.3; supports all Jetson AGX Orin production modules and the Jetson AGX Orin Developer Kit",
+      "url": "https://developer.nvidia.com/embedded/jetson-linux-r3652",
+      "retrieved": "2026-12-03",
+      "note": "The page names the AGX Orin production modules as a series, not the 64GB module by name."
+    },
+    {
+      "what": "Jetson modules page: names the Jetson AGX Orin 64GB module in the Jetson AGX Orin series",
+      "url": "https://developer.nvidia.com/embedded/jetson-modules",
+      "retrieved": "2026-12-03",
+      "note": "Module identity only; the record takes no software version from this page."
+    }
+  ]
+}

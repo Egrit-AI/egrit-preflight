@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Examples: `examples/target-agx-orin-64gb-jetpack-6.2.3.json`, JetPack 6.2.3 (Jetson Linux 36.5.2, CUDA 12.6.10,
+  TensorRT 10.3.0) named for the Jetson AGX Orin 64GB module, `module_id` `jetson-agx-orin-64gb`. Declared from
+  NVIDIA's pages read on 2026-12-03, not read from a device. No code, schema or report change.
 - Report contract: the reader requires the existing v1 image field and checks the types of its reference and platform list before making a consumer view. Valid documents, generated fixtures and the schema are unchanged.
 - Report contract: the reader checks the existing v1 host, Docker and target block types before projecting evidence. Unavailable Docker versions still use null. Writers and the schema are unchanged.
 

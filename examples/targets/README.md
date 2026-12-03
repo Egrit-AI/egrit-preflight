@@ -1,6 +1,6 @@
 # Target records by JetPack release
 
-Last updated: 2026-11-26
+Last updated: 2026-12-03
 
 Declared target records for recent JetPack releases, to pass to `--target`. Each states the Jetson Linux (L4T), CUDA
 and TensorRT versions NVIDIA publishes for that release, the page they were read from and the date it was read. They
@@ -22,7 +22,9 @@ page's introduction still names JetPack 6.2.2 and 6.2.1, so the record uses the 
 6.2.3 statements. NVIDIA's apt package index for the r36.5 suite
 (`https://repo.download.nvidia.com/jetson/common/dists/r36.5/main/binary-arm64/Packages.gz`, read 2026-10-29) lists
 `cuda-toolkit-12-6` 12.6.11-1 where the SDK page says CUDA 12.6.10; the reason is not established, so a device whose
-installed CUDA is 12.6.11 will not match this record, which is the correct reading of a mismatch.
+installed CUDA is 12.6.11 will not match this record, which is the correct reading of a mismatch. Both pages were
+read again on 2026-12-03 for the [Jetson AGX Orin 64GB module example](../target-agx-orin-64gb-jetpack-6.2.3.json) and
+stated the same JetPack, Jetson Linux, CUDA and TensorRT versions; this record's own retrieval date is unchanged.
 
 JetPack 5.1.8 is the newest 5.1.x release NVIDIA's [JetPack archive](https://developer.nvidia.com/embedded/jetpack-archive)
 listed on 2026-10-30. The JetPack 6.1 page states Jetson Linux as 36.4, without a patch number, so the record does too.
