@@ -29,6 +29,18 @@ It is not a statement about a Jetson, a GPU, CUDA or TensorRT.
 - An `observed` check was observed by this tool on this host, emulated or native ARM64. It was never observed on a
   Jetson.
 
+### Local-only reports
+
+`report --local-only` keeps the same v1 report format. An `image.digest` copied from the requested
+reference can be present even when the local image was not found. Use the `image.manifest` outcome
+and evidence to distinguish observed local metadata from an unknown lookup. A local metadata pass
+does not attest the package contents, signatures, hardware or air-gap operation.
+
+The full report may show the selected Unix socket in its command records. The allowlisted view
+deliberately drops those records; `provenance.smoke_executed: false` only says no smoke test ran.
+Do not infer a local-only invocation or isolation from the allowlisted view. Record the invocation
+and independent host and Docker daemon isolation separately when those claims matter.
+
 ## Reading a report: fail closed
 
 A reader should do these in order and reject the whole report at the first failure. Nothing is partly accepted.
