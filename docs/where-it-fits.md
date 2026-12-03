@@ -10,9 +10,15 @@ settled on an ordinary computer, and gives you an exact list of what cannot.
 4. Deploy          your own process
 ```
 
-Preflight does not build images, test your model's accuracy, or run anything on a Jetson. It does not replace step 3.
-Its job is to make step 3 short: catch the mistakes that do not need a GPU (the wrong architecture, a mutable tag, a
-JetPack or CUDA major version that cannot match) before you spend device time on them.
+The laptop and CI checks in step 2 do not build images, run your model or replace step 3. They catch mistakes
+that do not need a GPU (the wrong architecture, a mutable tag, a JetPack or CUDA major version that cannot match)
+before you spend device time on them.
+
+Preflight also has two separate diagnostics. `device --observe` collects an observed target record from local
+aarch64 host facts outside a container; it is not independent verification of the device. With explicit consent,
+`gpu-probe` runs a trusted digest-pinned ARM64 image and reports CUDA driver initialisation and device enumeration
+on the selected Docker endpoint. A probe pass does not establish Jetson identity, TensorRT or model compatibility,
+and does not turn a preflight report into a hardware-verified result.
 
 ## What each outcome tells you to do next
 
