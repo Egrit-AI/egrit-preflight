@@ -21,6 +21,7 @@ UNCERTAIN = ("UNKNOWN", "REQUIRES_HARDWARE")
 EVIDENCE = ("observed", "declared", "none")
 OVERALL = ("PASS", "FAIL", "UNKNOWN")
 SECTIONS = ("doctor", "image", "smoke")
+PROVENANCE_STATUSES = ("listed", "none-published", "no-manifest-list", "no-arm64-manifest", "unreadable")
 
 TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -183,6 +184,8 @@ def check_report(doc):
             need(isinstance(prov, dict) and prov.get("signature_verified") is False,
                  "image.provenance.signature_verified must be false: this tool never verifies signatures")
             if isinstance(prov, dict):
+                need(prov.get("status") in PROVENANCE_STATUSES,
+                     f"image.provenance.status must be one of {PROVENANCE_STATUSES}")
                 need(isinstance(prov.get("attestations"), list),
                      "image.provenance.attestations must be an array")
     return problems
