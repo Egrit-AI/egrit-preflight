@@ -12,14 +12,14 @@ from tests.fakes import FakeRunner, ok, bad
 
 
 class InventoryTests(unittest.TestCase):
-    def collect(self, runtime="install ok installed\t12.6.10-1\n"):
+    def collect(self, runtime="install ok installed\t12.6.10-1\n", power="NV Power Mode: 15W\n0\n"):
         runner = FakeRunner([
             (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"),
              ok("install ok installed\t6.2.3-b1")),
             (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "cuda-cudart-*"), ok(runtime)),
             (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "libnvinfer[0-9]*"),
              ok("install ok installed\t10.3.0-1\n")),
-            (("nvpmodel", "-q"), ok("NV Power Mode: 15W\n0\n")),
+            (("nvpmodel", "-q"), ok(power)),
         ])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -49,6 +49,19 @@ class InventoryTests(unittest.TestCase):
         for output in ("install ok installed\t12.6.10-1\ninstall ok installed\t13.0.1-1\n",
                        "deinstall ok config-files\t12.6.10-1\n"):
             self.assertIsNone(self.collect(output)["runtimes"]["cuda"])
+
+    def test_power_mode_requires_one_complete_record(self):
+        for output, expected in (
+            ("NV Power Mode: 15W\n0\n", {"name": "15W", "id": 0}),
+            ("NV Power Mode: MAXN SUPER \r\n3\r\n", {"name": "MAXN SUPER", "id": 3}),
+            ("NV Power Mode: 15W\n0\nNV Power Mode: MAXN\n1\n", None),
+            ("NV Power Mode:\n15W\n0\n", None),
+            ("NV Power Mode: 15W\n0\n1\n", None),
+        ):
+            with self.subTest(output=output):
+                fact = self.collect(power=output)["inventory"]["facts"]["power_mode"]
+                self.assertEqual(fact["value"], expected)
+                self.assertEqual(fact["status"], "observed" if expected else "unknown")
 
     def test_missing_sources_and_failed_queries(self):
         with tempfile.TemporaryDirectory() as directory:
