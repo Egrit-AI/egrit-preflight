@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+from copy import deepcopy
 
 from . import __version__
 from . import outcomes as o
@@ -99,7 +100,8 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
             "telemetry": "none; this tool sends nothing anywhere",
         },
     }
-    return report
+    # Keep this evidence snapshot separate from the caller's mutable input and the standing defaults.
+    return deepcopy(report)
 
 
 def dumps(report):
