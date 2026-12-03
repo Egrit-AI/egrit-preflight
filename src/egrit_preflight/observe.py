@@ -20,7 +20,7 @@ from . import __version__, safe
 from .runner import run
 
 RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
-JETPACK = re.compile(r"\S+ \S+ installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
+JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
 SCOPE = ("Read by egrit-preflight from this filesystem at the recorded time. The host is not authenticated, and "
          "nothing about GPU, CUDA or TensorRT behaviour is established. Keep the raw outputs with this record.")
 
