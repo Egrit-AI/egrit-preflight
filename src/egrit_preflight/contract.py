@@ -21,6 +21,7 @@ UNCERTAIN = ("UNKNOWN", "REQUIRES_HARDWARE")
 EVIDENCE = ("observed", "declared", "none")
 OVERALL = ("PASS", "FAIL", "UNKNOWN")
 SECTIONS = ("doctor", "image", "smoke")
+PROVENANCE_STATUSES = ("listed", "none-published", "no-manifest-list", "no-arm64-manifest", "unreadable")
 
 TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -130,7 +131,8 @@ def check_report(doc):
                 need(isinstance(origin["archive_sha256"], str) and DIGEST_RE.fullmatch(origin["archive_sha256"])
                      and isinstance(inputs, dict) and inputs.get("target_record_sha256") == origin["archive_sha256"],
                      "target.record.pack.archive_sha256 must equal provenance.inputs.target_record_sha256")
-    need(doc.get("image") is None or isinstance(doc.get("image"), dict), "image must be an object or null")
+    need("image" in doc and (doc["image"] is None or isinstance(doc["image"], dict)), "image must be an object or null")
+    _check_image_shape(doc.get("image"), need)
     for key in ("limitations", "uncertainties", "commands", "requires_hardware"):
         need(isinstance(doc.get(key), list), f"{key} must be an array")
     need(isinstance(doc.get("limitations"), list) and len(doc["limitations"]) > 0
@@ -183,8 +185,11 @@ def check_report(doc):
             need(isinstance(prov, dict) and prov.get("signature_verified") is False,
                  "image.provenance.signature_verified must be false: this tool never verifies signatures")
             if isinstance(prov, dict):
+                need(prov.get("status") in PROVENANCE_STATUSES,
+                     f"image.provenance.status must be one of {PROVENANCE_STATUSES}")
                 need(isinstance(prov.get("attestations"), list),
                      "image.provenance.attestations must be an array")
+    _check_environment_shape(doc, need)
     return problems
 
 
@@ -277,3 +282,39 @@ def _registry_names(image):
 ARCH_NAME_RE = re.compile(r"[a-z0-9_-]{1,32}")
 PLATFORM_NAME_RE = re.compile(r"[a-z0-9_]{1,32}(/[a-z0-9_]{1,32}){1,2}")
 PREDICATE_RE = re.compile(r"[\x21-\x7e]{1,200}")
+
+
+def _check_image_shape(image, need):
+    """Check the schema's image boundary before allowlisted fields are projected."""
+    if not isinstance(image, dict):
+        return
+    need("reference" not in image or isinstance(image["reference"], str), "image.reference must be a string")
+    need(image.get("platforms") is None or isinstance(image["platforms"], list),
+         "image.platforms must be an array or null")
+
+
+def _check_environment_shape(doc, need):
+    """Keep the v1 host, Docker and target block types before projection."""
+    host = doc.get("host")
+    if isinstance(host, dict):
+        for field in ("os", "architecture", "execution_mode"):
+            need(isinstance(host.get(field), str), f"host.{field} must be present as text")
+        if "python" in host:
+            need(isinstance(host["python"], str), "host.python must be text")
+        if "binfmt_qemu_aarch64" in host:
+            value = host["binfmt_qemu_aarch64"]
+            need(value is None or isinstance(value, str), "host.binfmt_qemu_aarch64 must be null or text")
+    docker = doc.get("docker")
+    if isinstance(docker, dict):
+        for field in ("cli_version", "daemon_version", "buildx_version"):
+            need(field in docker and (docker[field] is None or isinstance(docker[field], str)),
+                 f"docker.{field} must be present as null or text")
+        for field in ("daemon_architecture", "daemon_os"):
+            value = docker.get(field)
+            need(value is None or isinstance(value, str), f"docker.{field} must be null or text")
+        value = docker.get("docker_desktop")
+        need(value is None or isinstance(value, bool), "docker.docker_desktop must be null or a boolean")
+    target = doc.get("target")
+    if isinstance(target, dict):
+        record = target.get("record")
+        need(record is None or isinstance(record, dict), "target.record must be null or an object")

@@ -6,6 +6,20 @@ Export a target record with `device --inventory --json`. Alongside the engine, r
 
     egrit-preflight engine --engine detector.engine --build-record build.json --target inventory.json --strict --json
 
-A digest mismatch fails. Missing build facts remain unknown. Exact recorded field matches describe the supplied configuration. The next bench check is to load this candidate and run representative inference on the intended hardware.
+Omit `--json` to see each value alongside its source. Here the build records TensorRT 10.3.0.30 and the target inventory reports 10.2.0.19. The command exits 1.
 
-A synthetic regression example for republished image tags is in `tests/test_packages.py`: the same tag at two different digests declares CUDA 12.6, while the first package database contains 12.2 and the replacement contains 12.6. A registry-only report can establish declarations, while installed package evidence requires the local layers.
+    [FAIL] engine.tensorrt: Build tensorrt='10.3.0.30', target runtimes.tensorrt='10.2.0.19'.
+
+A digest mismatch also gives exit code 1. All four environment comparisons stay `UNKNOWN` because the record describes different engine bytes. A missing digest or comparison field gives exit code 3 with `--strict` when there are no failures. When the digest and all four fields match, the command exits 0. The next bench check is to load this engine and run representative inference on the intended hardware. It remains `REQUIRES_HARDWARE` in every offline comparison.
+
+### Reading the CUDA evidence for a republished image tag
+
+These synthetic reports use the same JetPack image tag and a target declaring CUDA 12.6. The digest abbreviations identify the two test fixtures.
+
+| Image inspected | Digest | CUDA declared in image config | CUDA in local package database | CUDA check |
+| --- | --- | --- | --- | --- |
+| First build | `sha256:aaaa…` | 12.6 | 12.2 | `UNKNOWN` (sources disagree) |
+| Replacement | `sha256:bbbb…` | 12.6 | 12.6 | `REQUIRES_HARDWARE` (sources agree) |
+| First build, registry metadata only | `sha256:aaaa…` | 12.6 | Unavailable | `REQUIRES_HARDWARE` (declaration only) |
+
+In the image report, inspect `runtime.cuda.detail.observed_in_image` before relying on a package version. It is null in the registry-only case.

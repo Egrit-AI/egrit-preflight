@@ -29,7 +29,18 @@ class EngineComparison(unittest.TestCase):
                 checks = {c["id"]: c["outcome"] for c in json.loads(output.getvalue())["checks"]}
                 self.assertEqual(checks["engine.tensorrt"], status)
                 self.assertEqual(checks["engine.inference"], "REQUIRES_HARDWARE")
+            target["runtimes"]["tensorrt"] = "10.2"
+            (root / "target").write_text(json.dumps(target))
+            terminal = io.StringIO()
+            self.assertEqual(main(args[:-1], out=terminal), 1)
+            self.assertIn("[FAIL] engine.tensorrt: Build tensorrt='10.3'", terminal.getvalue())
+            self.assertIn("target runtimes.tensorrt='10.2'", terminal.getvalue())
+
             artifact.write_bytes(b"different")
             output = io.StringIO()
             self.assertEqual(main(args, out=output), 1)
-            self.assertEqual(json.loads(output.getvalue())["checks"][0]["outcome"], "FAIL")
+            checks = {c["id"]: c for c in json.loads(output.getvalue())["checks"]}
+            self.assertEqual(checks["engine.digest"]["outcome"], "FAIL")
+            for field in ("module", "jetpack", "l4t", "tensorrt"):
+                self.assertEqual(checks["engine." + field]["outcome"], "UNKNOWN")
+            self.assertEqual(checks["engine.inference"]["outcome"], "REQUIRES_HARDWARE")

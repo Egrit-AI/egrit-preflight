@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from egrit_preflight import contract
+from egrit_preflight.cli import main
 from egrit_preflight.image import inspect_image
 from egrit_preflight.packages import parse_status, read_archive, runtime_versions, upstream
 from egrit_preflight.runner import stream
@@ -63,9 +64,17 @@ class ObservedInImage(unittest.TestCase):
             version = "12." + minor
             status = dpkg_status(("cuda-cudart-12-" + minor, version + "-1"))
             runner = local(image_archive([layer({STATUS: status})]), env=["CUDA_VERSION=12.6"])
-            image = inspect_image(tag + "@" + digest, target(), runner=runner)
-            check = by_id(image, "runtime.cuda")
-            self.assertEqual(image["digest"], digest)
+            reference = tag + "@" + digest
+            output = io.StringIO()
+            self.assertEqual(main(["image", "--image", reference, "--target", target(), "--json"],
+                                  out=output, runner=runner), 0)
+            report, problems = contract.load_report(output.getvalue())
+            self.assertEqual(problems, [])
+            self.assertEqual(report["image"]["digest"], digest)
+            self.assertEqual(report["image"]["reference"], reference)
+            self.assertFalse(report["hardware_verified"])
+            self.assertIn(["docker", "image", "save", reference], runner.calls)
+            check = by_id(report, "runtime.cuda")
             self.assertEqual(check["detail"]["observed_in_image"]["value"], version)
             self.assertEqual(check["detail"]["declared"]["value"], "12.6")
             self.assertEqual(check["detail"]["agree"], agrees)

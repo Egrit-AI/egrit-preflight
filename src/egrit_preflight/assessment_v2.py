@@ -80,8 +80,10 @@ def _evidence(value, what):
 
 
 def _workload(workload):
-    _exact(workload, {"format", "manifests", "model_digest", "accelerators", "cpu_path", "binary", "memory"},
-           "workload")
+    fields = {"format", "manifests", "model_digest", "accelerators", "cpu_path", "binary", "memory"}
+    if isinstance(workload, dict) and "index_digest" in workload:
+        fields.add("index_digest")
+    _exact(workload, fields, "workload")
     if workload["format"] != WORKLOAD_FORMAT:
         raise ValueError(f"workload: format must be {WORKLOAD_FORMAT}")
     manifests = workload["manifests"]
@@ -96,6 +98,12 @@ def _workload(workload):
             raise ValueError("workload.manifests[]: platforms must be distinct")
         seen.add(entry["platform"])
         _digest(entry["digest"], "workload.manifests[].digest")
+    index = workload.get("index_digest")
+    if index is not None:
+        _digest(index, "workload.index_digest")
+        if any(entry["digest"] == index for entry in manifests):
+            raise ValueError("workload.index_digest: equals a child manifest digest; give the digest of the OCI "
+                             "index itself, not of a platform child")
     if workload["model_digest"] is not None:
         _digest(workload["model_digest"], "workload.model_digest")
     accelerators = workload["accelerators"]
@@ -123,6 +131,7 @@ def _workload(workload):
 
 
 def _select(manifests):
+    # Only a runnable linux/arm64 child is ever selected; an attestation sibling (unknown/unknown) never is.
     children = [m for m in manifests if m["platform"] in ARM64_CHILDREN]
     if len(children) > 1:
         raise ValueError("workload.manifests: more than one linux/arm64 child; supply the one the target pulls")
@@ -209,12 +218,17 @@ def assess(workload, target="kp-labs-serval-nano", configuration=None):
         decision = "unresolved"
     unresolved = [dict(id="check." + c["id"], reason=c["reason"]) for c in checks if c["outcome"] == "unknown"]
     unresolved += [dict(id="target." + k, reason=v) for k, v in sorted(reference["unknown"].items())]
-    return dict(
+    document = dict(
         format=FORMAT, evaluator_version=EVALUATOR_VERSION, scope="static-declarations", hardware_verified=False,
         target=dict(id=target, configuration=reference["configuration"], source=reference["source"]["url"],
                     retrieved=reference["source"]["retrieved"], reference_sha256=reference_sha256),
-        workload=workload, image_digest=child["digest"] if child else None,
-        model_digest=workload["model_digest"], checks=checks, unresolved=unresolved, decision=decision)
+        workload=workload)
+    if "index_digest" in workload:
+        # Provenance only: the root OCI index the children came from. The image is always the selected child.
+        document["index_digest"] = workload["index_digest"]
+    document.update(image_digest=child["digest"] if child else None, model_digest=workload["model_digest"],
+                    checks=checks, unresolved=unresolved, decision=decision)
+    return document
 
 
 def read_assessment(document):

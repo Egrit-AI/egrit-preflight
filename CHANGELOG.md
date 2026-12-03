@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Examples: `examples/target-agx-orin-64gb-jetpack-6.2.3.json`, JetPack 6.2.3 (Jetson Linux 36.5.2, CUDA 12.6.10,
+  TensorRT 10.3.0) named for the Jetson AGX Orin 64GB module, `module_id` `jetson-agx-orin-64gb`. Declared from
+  NVIDIA's pages read on 2026-12-03, not read from a device. No code, schema or report change.
+- Report contract: the reader requires the existing v1 image field and checks the types of its reference and platform list before making a consumer view. Valid documents, generated fixtures and the schema are unchanged.
+- Report contract: the reader checks the existing v1 host, Docker and target block types before projecting evidence. Unavailable Docker versions still use null. Writers and the schema are unchanged.
+
 - Add a separate offline assessment for Serval Nano payload candidates.
 - Offline target assessment version 2 (`egrit-preflight.target-assessment/2`, workload
   `egrit-preflight.target-workload/2`), additive beside version 1 (#71): the target is read from a sourced reference
@@ -13,6 +19,11 @@ repository; entries after it refer to this repository.
   evidence keeps its execution location and board evidence is refused; a missing memory bound is `unresolved`, not a
   bench candidate; an unknown `--configuration` exits 2. Version 1 and its fixtures are unchanged
   ([docs/target-assessment.md](docs/target-assessment.md)).
+- Target assessment version 2 keeps the root OCI index as provenance, additively: an optional workload key
+  `index_digest` is validated, echoed in `workload` and returned as a top-level `index_digest` only when the workload
+  has the key, so documents without it are unchanged. It is never the image digest, which stays the selected runnable
+  `linux/arm64` child; an attestation sibling (`unknown/unknown`) is never selected, and an index digest equal to a
+  child's digest is refused (#71).
 - `egrit-preflight device --observe [--json]` writes a target record graded `observed`, read from the device's own
   files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
   fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks

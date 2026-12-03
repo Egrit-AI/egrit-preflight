@@ -154,6 +154,10 @@ labelled `container`; otherwise the context is `unestablished`. Run directly on 
 its installation. The command reads fixed local files and bounded package/power-mode queries. With
 `--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
 
+To check a prebuilt TensorRT engine against this inventory, use the
+[offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
+module, JetPack, Jetson Linux and TensorRT fields before a device run.
+
 On the Jetson itself, `egrit-preflight device --observe --json > observed.json` writes a target record with
 `status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in
 `/etc/nv_tegra_release`, an installed `nvidia-jetpack` version and a board name in `/proc/device-tree/model`. Each

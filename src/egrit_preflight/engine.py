@@ -33,13 +33,19 @@ def field(record, path):
     return None
 
 
+def display(value):
+    """Quote supplied text on a single terminal line. JSON detail retains the exact value."""
+    return ascii(value) if value is not None else "unknown"
+
+
 def compare(engine_path, build_path, target_path):
     build, target = document(build_path), document(target_path)
     actual = digest(engine_path)
     expected = field(build, "engine_sha256")
     bound = actual == expected
     binding = o.UNKNOWN if expected is None else o.PASS if bound else o.FAIL
-    checks = [o.check("engine.digest", binding, "Compare engine bytes with the build record.",
+    checks = [o.check("engine.digest", binding,
+                      f"Engine file {actual}, build record engine_sha256={display(expected)}.",
                       evidence=o.OBSERVED, detail={"actual": actual, "recorded": expected})]
     for name, path in (("module", "inventory.facts.model.value"), ("jetpack", "software.jetpack"),
                        ("l4t", "software.jetson_linux"), ("tensorrt", "runtimes.tensorrt")):
@@ -47,7 +53,10 @@ def compare(engine_path, build_path, target_path):
         outcome = o.UNKNOWN
         if bound and built and installed:
             outcome = o.PASS if built == installed else o.FAIL
-        checks.append(o.check("engine." + name, outcome, "Compare recorded " + name + ".",
+        summary = f"Build {name}={display(built)}, target {path}={display(installed)}."
+        if not bound:
+            summary += " Comparison requires a matching engine digest."
+        checks.append(o.check("engine." + name, outcome, summary,
                               evidence=o.DECLARED, detail={"build": built, "target": installed,
                                                           "target_field": path, "bound": bound}))
     checks.append(o.check("engine.inference", o.REQUIRES_HARDWARE,
