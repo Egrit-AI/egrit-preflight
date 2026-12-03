@@ -106,6 +106,43 @@ class ThorExample(unittest.TestCase):
         self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
 
 
+class AgxOrinExample(unittest.TestCase):
+    PATH = EXAMPLES / "target-agx-orin-64gb-jetpack-6.2.3.json"
+
+    def test_module_record_preserves_the_release_and_exact_module_identity(self):
+        # Prevents the module record drifting from the JetPack 6.2.3 release record it names for one module.
+        release = json.loads((TARGETS / "jetpack-6.2.3.json").read_text(encoding="utf-8"))
+        record, error = load_target(str(self.PATH))
+        self.assertIsNone(error)
+        self.assertEqual(record["module_id"], "jetson-agx-orin-64gb")
+        self.assertEqual(record["software"], {"jetpack": "6.2.3", "jetson_linux": "36.5.2"})
+        self.assertEqual(record["runtimes"], {"cuda": "12.6.10", "tensorrt": "10.3.0"})
+        for key in ("architecture", "software", "runtimes", "status"):
+            self.assertEqual(record[key], release[key])
+        self.assertEqual(record["status"], "declared")
+
+    def test_orin_image_agreement_stays_declared_and_requires_hardware(self):
+        # Prevents a declared match being read as a device result: the GPU and runtimes still need the module itself.
+        runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64", [
+            "CUDA_VERSION=12.6.10", "TENSORRT_VERSION=10.3.0"])))])
+        result = inspect_image(f"nvcr.io/nvidia/l4t-base:r36.5.0@{DIGEST}", str(self.PATH), runner=runner)
+        self.assertEqual(result["target"]["module_id"], "jetson-agx-orin-64gb")
+        self.assertEqual(result["target"]["status"], "declared")
+        for key in ("target.jetpack", "target.l4t"):
+            self.assertEqual(by_id(result, key)["outcome"], "PASS")
+            self.assertEqual(by_id(result, key)["evidence"], "declared")
+        for key in ("runtime.cuda", "runtime.tensorrt", "jetson.gpu"):
+            self.assertEqual(by_id(result, key)["outcome"], "REQUIRES_HARDWARE")
+
+    def test_a_thor_l4t_family_cannot_answer_the_orin_record(self):
+        # Prevents a JetPack 7 image passing against the JetPack 6 Orin record.
+        runner = FakeRunner([(("docker", "image", "inspect"), ok(image_inspect("arm64", [
+            "CUDA_VERSION=13.2.1", "TENSORRT_VERSION=10.16.2"])))])
+        result = inspect_image(f"nvcr.io/nvidia/l4t-base:r39.2.0@{DIGEST}", str(self.PATH), runner=runner)
+        self.assertEqual(by_id(result, "target.l4t")["outcome"], "FAIL")
+        self.assertEqual(by_id(result, "runtime.cuda")["outcome"], "FAIL")
+        self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
 
 class AzureLocalRecord(unittest.TestCase):
     PATH = EXAMPLES / "target-azure-local-2610-agx-thor.json"
