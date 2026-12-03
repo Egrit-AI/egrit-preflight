@@ -4,6 +4,8 @@ Last updated: 2026-10-28. Status: **decided for now.** Follow-ups 1 and 2 are do
 assessment) is design only. Nothing here changes the report schema. It records how Egrit-Preflight would grow towards other targets (an x86-64 CPU host, a Jetson described in more
 detail, other accelerators) without weakening what a schema version 1 report means today.
 
+> **Implementation update, 3 December 2026:** This source tree now implements `egrit-preflight assess`. See [offline target assessment](target-assessment.md) for the two assessment formats and current decision rules. Run the fixture examples from a repository checkout, or supply the path to a separate workload JSON. The wheel includes the target references, not the example workload files. Nothing runs on the target, and the ARM64 report below remains a separate format.
+
 ## The decision
 
 1. **The ARM64 report stays exactly as it is.** `schema_version` stays `"1"`, `target.architecture` stays
