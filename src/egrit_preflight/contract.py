@@ -189,6 +189,7 @@ def check_report(doc):
                      f"image.provenance.status must be one of {PROVENANCE_STATUSES}")
                 need(isinstance(prov.get("attestations"), list),
                      "image.provenance.attestations must be an array")
+    _check_environment_shape(doc, need)
     return problems
 
 
@@ -290,3 +291,30 @@ def _check_image_shape(image, need):
     need("reference" not in image or isinstance(image["reference"], str), "image.reference must be a string")
     need(image.get("platforms") is None or isinstance(image["platforms"], list),
          "image.platforms must be an array or null")
+
+
+def _check_environment_shape(doc, need):
+    """Keep the v1 host, Docker and target block types before projection."""
+    host = doc.get("host")
+    if isinstance(host, dict):
+        for field in ("os", "architecture", "execution_mode"):
+            need(isinstance(host.get(field), str), f"host.{field} must be present as text")
+        if "python" in host:
+            need(isinstance(host["python"], str), "host.python must be text")
+        if "binfmt_qemu_aarch64" in host:
+            value = host["binfmt_qemu_aarch64"]
+            need(value is None or isinstance(value, str), "host.binfmt_qemu_aarch64 must be null or text")
+    docker = doc.get("docker")
+    if isinstance(docker, dict):
+        for field in ("cli_version", "daemon_version", "buildx_version"):
+            need(field in docker and (docker[field] is None or isinstance(docker[field], str)),
+                 f"docker.{field} must be present as null or text")
+        for field in ("daemon_architecture", "daemon_os"):
+            value = docker.get(field)
+            need(value is None or isinstance(value, str), f"docker.{field} must be null or text")
+        value = docker.get("docker_desktop")
+        need(value is None or isinstance(value, bool), "docker.docker_desktop must be null or a boolean")
+    target = doc.get("target")
+    if isinstance(target, dict):
+        record = target.get("record")
+        need(record is None or isinstance(record, dict), "target.record must be null or an object")
