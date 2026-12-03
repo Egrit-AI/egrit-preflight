@@ -37,6 +37,19 @@ def _package_version(runner, pattern):
     return _fact(value, "dpkg-query " + pattern, "no installed version or multiple installed versions")
 
 
+def _memory_bytes(text, field):
+    prefix = field + ":"
+    records = [line[len(prefix):] for line in text.replace("\r\n", "\n").split("\n")
+               if line.startswith(prefix)]
+    if len(records) != 1:
+        return None
+    match = re.fullmatch(r"[ \t]+([0-9]{1,17})[ \t]+kB", records[0])
+    if not match:
+        return None
+    value = int(match.group(1)) * 1024
+    return value if value < 2**64 else None
+
+
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage):
     record = inspect_device(runner, root / "etc/nv_tegra_release")
     facts = {
@@ -53,9 +66,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["os"] = _fact(safe.as_str(os_name), "/etc/os-release")
     memory = _read(root, "/proc/meminfo")
     for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable")):
-        match = re.search(r"^" + field + r":\s+(\d+) kB$", memory, re.MULTILINE)
-        value = int(match.group(1)) * 1024 if match else None
-        facts[key] = _fact(value, "/proc/meminfo " + field)
+        facts[key] = _fact(_memory_bytes(memory, field), "/proc/meminfo " + field)
     try:
         free = disk_usage(workspace).free
     except OSError:
@@ -64,10 +75,15 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["cuda"] = _package_version(runner, "cuda-cudart-*")
     facts["tensorrt"] = _package_version(runner, "libnvinfer[0-9]*")
     mode = runner(["nvpmodel", "-q"], timeout=5)
-    mode_match = re.search(r"^NV Power Mode:\s*(.+)\n(\d+)\s*$", mode.stdout.strip(), re.MULTILINE)
     mode_value = None
-    if mode.returncode == 0 and not mode.timed_out and not mode.truncated and mode_match:
-        mode_value = {"name": safe.as_str(mode_match.group(1)), "id": int(mode_match.group(2))}
+    if mode.returncode == 0 and not mode.timed_out and not mode.truncated:
+        # A single complete record is evidence; do not pick one out of mixed output.
+        mode_match = re.fullmatch(r"NV Power Mode:[ \t]*([^ \t\r\n][^\r\n]*)\r?\n([0-9]{1,10})",
+                                  mode.stdout.strip())
+        if mode_match:
+            mode_name = safe.as_str(mode_match.group(1).rstrip())
+            if mode_name:
+                mode_value = {"name": mode_name, "id": int(mode_match.group(2))}
     facts["power_mode"] = _fact(mode_value, "nvpmodel -q", "power mode query unavailable or unrecognised")
     container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
     record["runtimes"] = {key: facts[key]["value"] for key in ("cuda", "tensorrt")}

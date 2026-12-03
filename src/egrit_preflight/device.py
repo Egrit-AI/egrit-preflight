@@ -18,8 +18,8 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release")):
 
     package = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"], timeout=5)
     jetpack = None
-    if package.returncode == 0:
-        version = re.fullmatch(r"\S+ \S+ installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?",
+    if package.returncode == 0 and not package.timed_out and not package.truncated:
+        version = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?",
                                package.stdout.strip())
         if version:
             jetpack = version.group(1)

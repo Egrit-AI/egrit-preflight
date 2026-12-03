@@ -12,14 +12,15 @@ from tests.fakes import FakeRunner, ok, bad
 
 
 class InventoryTests(unittest.TestCase):
-    def collect(self, runtime="install ok installed\t12.6.10-1\n"):
+    def collect(self, runtime="install ok installed\t12.6.10-1\n", power="NV Power Mode: 15W\n0\n",
+                memory="MemTotal: 8192 kB\nMemAvailable: 4096 kB\n"):
         runner = FakeRunner([
             (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"),
              ok("install ok installed\t6.2.3-b1")),
             (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "cuda-cudart-*"), ok(runtime)),
             (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "libnvinfer[0-9]*"),
              ok("install ok installed\t10.3.0-1\n")),
-            (("nvpmodel", "-q"), ok("NV Power Mode: 15W\n0\n")),
+            (("nvpmodel", "-q"), ok(power)),
         ])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -27,7 +28,7 @@ class InventoryTests(unittest.TestCase):
                 "etc/nv_tegra_release": "# R36 (release), REVISION: 5.2,",
                 "etc/os-release": 'PRETTY_NAME="Ubuntu 22.04"\n',
                 "proc/device-tree/model": "NVIDIA Jetson Orin Nano\0",
-                "proc/meminfo": "MemTotal: 8192 kB\nMemAvailable: 4096 kB\n",
+                "proc/meminfo": memory,
                 ".dockerenv": "",
             }.items():
                 path = root / name
@@ -49,6 +50,39 @@ class InventoryTests(unittest.TestCase):
         for output in ("install ok installed\t12.6.10-1\ninstall ok installed\t13.0.1-1\n",
                        "deinstall ok config-files\t12.6.10-1\n"):
             self.assertIsNone(self.collect(output)["runtimes"]["cuda"])
+
+    def test_power_mode_requires_one_complete_record(self):
+        for output, expected in (
+            ("NV Power Mode: 15W\n0\n", {"name": "15W", "id": 0}),
+            ("NV Power Mode: MAXN SUPER \r\n3\r\n", {"name": "MAXN SUPER", "id": 3}),
+            ("NV Power Mode: 15W\n0\nNV Power Mode: MAXN\n1\n", None),
+            ("NV Power Mode:\n15W\n0\n", None),
+            ("NV Power Mode: 15W\n0\n1\n", None),
+        ):
+            with self.subTest(output=output):
+                fact = self.collect(power=output)["inventory"]["facts"]["power_mode"]
+                self.assertEqual(fact["value"], expected)
+                self.assertEqual(fact["status"], "observed" if expected else "unknown")
+
+    def test_memory_reports_only_single_bounded_values(self):
+        for output, total in (
+            ("MemTotal:\t8192 kB\r\nMemAvailable: 0 kB\r\n", 8192 * 1024),
+            ("MemTotal: 8192 kB\nMemTotal: 4096 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: invalid\nMemTotal: 8192 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal:\n8192 kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: " + "9" * 5000 + " kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: 99999999999999999 kB\nMemAvailable: 0 kB\n", None),
+            (f"MemTotal: {2**54 - 1} kB\nMemAvailable: 0 kB\n", (2**54 - 1) * 1024),
+            (f"MemTotal: {2**54} kB\nMemAvailable: 0 kB\n", None),
+            ("MemTotal: 8192 kB\vother info\nMemAvailable: 0 kB\n", None),
+            ("other info\u2028MemTotal: 8192 kB\nMemAvailable: 0 kB\n", None),
+        ):
+            with self.subTest(total=total, length=len(output)):
+                facts = self.collect(memory=output)["inventory"]["facts"]
+                self.assertEqual(facts["ram_total_bytes"]["value"], total)
+                self.assertEqual(facts["ram_total_bytes"]["status"], "observed" if total is not None else "unknown")
+                self.assertEqual(facts["ram_available_bytes"]["value"], 0)
+                self.assertEqual(facts["ram_available_bytes"]["status"], "observed")
 
     def test_missing_sources_and_failed_queries(self):
         with tempfile.TemporaryDirectory() as directory:

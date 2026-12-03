@@ -90,6 +90,25 @@ class Reference(unittest.TestCase):
 class IndexProvenance(unittest.TestCase):
     """The root OCI index digest is provenance only; the image is always the selected runnable child."""
 
+    def test_target_binding_requires_explicit_text(self):
+        original = json.loads((V2 / "eurosat-cpu.assessment.json").read_text())
+        for key in ("id", "configuration"):
+            for invalid in (None, False, 0, "", [], ["default"], {}, {"value": "default"}):
+                with self.subTest(key=key, invalid=invalid):
+                    damaged = copy.deepcopy(original)
+                    damaged["target"][key] = invalid
+                    with self.assertRaisesRegex(ValueError, "target binding"):
+                        read_assessment(damaged)
+        self.assertEqual(read_assessment(original), original)
+
+    def test_unknown_explicit_configurations_do_not_choose_default(self):
+        target = "kp-labs-serval-nano"
+        explicit = "vendor-reference-2026-12-01"
+        self.assertEqual(load_reference(target), load_reference(target, explicit))
+        for invalid in (False, 0, "", [], ["default"], {}, {"value": "default"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "configuration"):
+                load_reference(target, invalid)
+
     def test_index_digest_is_echoed_and_bound(self):
         doc = assess(workload(index_digest=INDEX))
         self.assertEqual(doc["index_digest"], INDEX)

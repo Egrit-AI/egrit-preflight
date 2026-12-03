@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from egrit_preflight import contract
+from egrit_preflight.cli import main
 from egrit_preflight.image import inspect_image
 from egrit_preflight.packages import parse_status, read_archive, runtime_versions, upstream
 from egrit_preflight.runner import stream
@@ -56,6 +57,29 @@ def db_of(archive):
 
 
 class ObservedInImage(unittest.TestCase):
+    def test_republished_tag_keeps_digest_and_cuda_evidence_together(self):
+        tag = REF.split("@")[0]
+        for suffix, minor, agrees in (("a", "2", False), ("b", "6", True)):
+            digest = "sha256:" + suffix * 64
+            version = "12." + minor
+            status = dpkg_status(("cuda-cudart-12-" + minor, version + "-1"))
+            runner = local(image_archive([layer({STATUS: status})]), env=["CUDA_VERSION=12.6"])
+            reference = tag + "@" + digest
+            output = io.StringIO()
+            self.assertEqual(main(["image", "--image", reference, "--target", target(), "--json"],
+                                  out=output, runner=runner), 0)
+            report, problems = contract.load_report(output.getvalue())
+            self.assertEqual(problems, [])
+            self.assertEqual(report["image"]["digest"], digest)
+            self.assertEqual(report["image"]["reference"], reference)
+            self.assertFalse(report["hardware_verified"])
+            self.assertIn(["docker", "image", "save", reference], runner.calls)
+            check = by_id(report, "runtime.cuda")
+            self.assertEqual(check["detail"]["observed_in_image"]["value"], version)
+            self.assertEqual(check["detail"]["declared"]["value"], "12.6")
+            self.assertEqual(check["detail"]["agree"], agrees)
+            self.assertEqual(check["outcome"], "REQUIRES_HARDWARE" if agrees else "UNKNOWN")
+
     def test_versions_are_read_from_packages_when_no_variable_is_set(self):
         # Prevents the reported bug: an image built on NVIDIA's JetPack base installs CUDA and TensorRT but sets no
         # CUDA_VERSION or TENSORRT_VERSION, and the report said "unknown" although the image holds the answer.

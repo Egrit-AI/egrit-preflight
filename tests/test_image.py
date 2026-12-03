@@ -226,6 +226,20 @@ class Image(unittest.TestCase):
         self.assertEqual(by_id(r, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
         self.assertFalse(any(c[:2] == ["docker", "pull"] for c in fake.calls))
 
+    def test_pinned_registry_config_cannot_establish_the_installed_cuda_package(self):
+        ref = "registry.example/l4t-jetpack:r36.4.0@" + DIGEST
+        config = {"architecture": "arm64", "os": "linux", "config": {"Env": ["CUDA_VERSION=12.6"]}}
+        runner = single_platform(ok(json.dumps(config)))
+        image = inspect_image(ref, target(runtimes={"cuda": "12.6"}), runner=runner)
+        self.assertEqual(image["digest"], DIGEST)
+        cuda = by_id(image, "runtime.cuda")
+        self.assertEqual(cuda["outcome"], "REQUIRES_HARDWARE")
+        self.assertEqual(cuda["detail"]["image_source"], "declared")
+        self.assertEqual(cuda["detail"]["declared"]["value"], "12.6")
+        self.assertIsNone(cuda["detail"]["observed_in_image"])
+        self.assertIn("not present locally", cuda["detail"]["not_established"]["observed_in_image"])
+        self.assertFalse(any(call[:3] == ["docker", "image", "save"] for call in runner.calls))
+
     def test_single_platform_amd64_config_fails_like_the_local_path(self):
         # Prevents an amd64-only image reading as merely UNKNOWN once its config is in hand.
         r = inspect_image(PINNED, runner=single_platform(ok(json.dumps({"architecture": "amd64", "os": "linux"}))))
