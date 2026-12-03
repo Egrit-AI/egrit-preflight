@@ -79,7 +79,7 @@ the board and reference unknowns. A reader can check a result offline with
 `egrit_preflight.assessment_v2.read_assessment`, which re-runs the evaluator on the bound workload and refuses any
 difference.
 
-## Reproducing the three decisions without a board
+## Reproducing the decisions without a board
 
 The fixtures in [`tests/fixtures/serval-v2/`](../tests/fixtures/serval-v2) are synthetic, digest-bound inputs and
 their outputs; `python3 -m tests.make_serval_fixtures` (with `PYTHONPATH=src`) regenerates them.
