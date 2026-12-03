@@ -46,9 +46,12 @@ def _exact(value, fields, what):
 
 def load_reference(target, configuration=None):
     """Return the reference for a target and configuration, with the SHA-256 of its canonical JSON."""
-    if target not in DEFAULT_CONFIGURATION:
+    if not isinstance(target, str) or target not in DEFAULT_CONFIGURATION:
         raise ValueError(f"unknown target {target!r}")
-    configuration = configuration or DEFAULT_CONFIGURATION[target]
+    if configuration is None:
+        configuration = DEFAULT_CONFIGURATION[target]
+    elif not isinstance(configuration, str) or not configuration:
+        raise ValueError("target configuration must be non-empty text")
     name = REFERENCES.get((target, configuration))
     if name is None:
         raise ValueError(f"unknown configuration {configuration!r} for target {target!r}; "
@@ -238,7 +241,10 @@ def read_assessment(document):
     target = document.get("target")
     if not isinstance(target, dict):
         raise ValueError("assessment has no target binding")
-    expected = assess(document.get("workload"), target.get("id"), target.get("configuration"))
+    identity, configuration = target.get("id"), target.get("configuration")
+    if not isinstance(identity, str) or not identity or not isinstance(configuration, str) or not configuration:
+        raise ValueError("assessment target binding must name a target and configuration")
+    expected = assess(document.get("workload"), identity, configuration)
     if document.get("hardware_verified") is not False or document != expected:
         raise ValueError("assessment disagrees with the bound workload, target, reference or evaluator")
     return expected
