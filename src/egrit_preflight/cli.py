@@ -91,7 +91,7 @@ def build_parser():
                              "with every reason, unless each fact is read on an aarch64 host outside a container")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
-    device.add_argument("--strict", action="store_true", help="exit 3 if either version is unknown")
+    device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
 
     gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned ARM64 image")
     gpu.add_argument("--image", required=True)

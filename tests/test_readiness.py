@@ -33,3 +33,15 @@ class ReadinessTests(unittest.TestCase):
                                       out=out, runner=FakeRunner([])), 3)
             record = json.loads(out.getvalue())
             self.assertFalse(record["container_readiness"]["hardware_verified"])
+
+    def test_strict_success_does_not_verify_hardware(self):
+        runner = FakeRunner([(("nvidia-ctk",), ok("NVIDIA Container Toolkit CLI version 1.18")),
+                             (("docker", "info"), ok('{"nvidia": {"path": "nvidia-container-runtime"}}'))])
+        device = {"software": {"jetpack": "6.2", "jetson_linux": "36.4.3"}}
+        out = io.StringIO()
+        with patch.object(cli, "inspect_device", return_value=device):
+            self.assertEqual(cli.main(["device", "--container-readiness", "--json", "--strict"],
+                                      out=out, runner=runner), 0)
+        readiness = json.loads(out.getvalue())["container_readiness"]
+        self.assertFalse(readiness["hardware_verified"])
+        self.assertIn("REQUIRES_HARDWARE", [check["outcome"] for check in readiness["checks"]])
