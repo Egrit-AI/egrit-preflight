@@ -131,7 +131,8 @@ def check_report(doc):
                 need(isinstance(origin["archive_sha256"], str) and DIGEST_RE.fullmatch(origin["archive_sha256"])
                      and isinstance(inputs, dict) and inputs.get("target_record_sha256") == origin["archive_sha256"],
                      "target.record.pack.archive_sha256 must equal provenance.inputs.target_record_sha256")
-    need(doc.get("image") is None or isinstance(doc.get("image"), dict), "image must be an object or null")
+    need("image" in doc and (doc["image"] is None or isinstance(doc["image"], dict)), "image must be an object or null")
+    _check_image_shape(doc.get("image"), need)
     for key in ("limitations", "uncertainties", "commands", "requires_hardware"):
         need(isinstance(doc.get(key), list), f"{key} must be an array")
     need(isinstance(doc.get("limitations"), list) and len(doc["limitations"]) > 0
@@ -280,3 +281,12 @@ def _registry_names(image):
 ARCH_NAME_RE = re.compile(r"[a-z0-9_-]{1,32}")
 PLATFORM_NAME_RE = re.compile(r"[a-z0-9_]{1,32}(/[a-z0-9_]{1,32}){1,2}")
 PREDICATE_RE = re.compile(r"[\x21-\x7e]{1,200}")
+
+
+def _check_image_shape(image, need):
+    """Check the schema's image boundary before allowlisted fields are projected."""
+    if not isinstance(image, dict):
+        return
+    need("reference" not in image or isinstance(image["reference"], str), "image.reference must be a string")
+    need(image.get("platforms") is None or isinstance(image["platforms"], list),
+         "image.platforms must be an array or null")

@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Report contract: the reader requires the existing v1 image field and checks the types of its reference and platform list before making a consumer view. Valid documents, generated fixtures and the schema are unchanged.
+
 - Add a separate offline assessment for Serval Nano payload candidates.
 - Offline target assessment version 2 (`egrit-preflight.target-assessment/2`, workload
   `egrit-preflight.target-workload/2`), additive beside version 1 (#71): the target is read from a sourced reference
