@@ -10,6 +10,8 @@ from egrit_preflight.assessment_v2 import WORKLOAD_FORMAT, assess
 OUT = Path(__file__).resolve().parent / "fixtures" / "serval-v2"
 AMD64 = {"platform": "linux/amd64", "digest": "sha256:fc45775bdc3249dcb1322a5d1b902a438e246bfd94051575a85aaabcd396a187"}
 ARM64 = {"platform": "linux/arm64", "digest": "sha256:e96a2a9c3081a0019a4fbfc4f514f143575888fdbf0381c2d9eecef8c3cbeff0"}
+ATTESTATION = {"platform": "unknown/unknown", "digest": "sha256:" + "a7" * 32}
+INDEX = "sha256:" + "1d" * 32
 MODEL = "sha256:2a479d325ac32e665bda290e46c20c3d60824fc30aca8249779d4a5c11eaeada"
 DECLARED = {"kind": "declared"}
 EMULATED = {"kind": "executed", "location": "emulated", "host_arch": "x86_64"}
@@ -32,6 +34,8 @@ CASES = {
                              binary=dict(result="unknown", evidence=DECLARED)), "reject"),
     "versal-ai": (workload(accelerators=[{"runtime": "vitis", "mandatory": True}],
                            binary=dict(result="unknown", evidence=DECLARED)), "unresolved"),
+    "eurosat-cpu-index-attestation": (workload(manifests=[ARM64, ATTESTATION], index_digest=INDEX),
+                                      "cpu-bench-candidate"),
 }
 
 

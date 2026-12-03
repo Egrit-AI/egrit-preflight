@@ -13,6 +13,11 @@ repository; entries after it refer to this repository.
   evidence keeps its execution location and board evidence is refused; a missing memory bound is `unresolved`, not a
   bench candidate; an unknown `--configuration` exits 2. Version 1 and its fixtures are unchanged
   ([docs/target-assessment.md](docs/target-assessment.md)).
+- Target assessment version 2 keeps the root OCI index as provenance, additively: an optional workload key
+  `index_digest` is validated, echoed in `workload` and returned as a top-level `index_digest` only when the workload
+  has the key, so documents without it are unchanged. It is never the image digest, which stays the selected runnable
+  `linux/arm64` child; an attestation sibling (`unknown/unknown`) is never selected, and an index digest equal to a
+  child's digest is refused (#71).
 - `egrit-preflight device --observe [--json]` writes a target record graded `observed`, read from the device's own
   files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
   fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks

@@ -106,6 +106,9 @@
         "additionalProperties": false
       }
     },
+    "index_digest": {
+      "$ref": "#/$defs/digest_or_null"
+    },
     "model_digest": {
       "$ref": "#/$defs/digest_or_null"
     },
