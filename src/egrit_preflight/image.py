@@ -199,6 +199,7 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
 def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     r, data = None, None
     saw_other_platform = False
+    saw_multiple = False
     # A local index can return its daemon-native child first. Only a confirmed ARM64
     # child can supply the metadata in a local-only report about that platform.
     for extra in ([], ["--platform", "linux/arm64"]):
@@ -206,6 +207,9 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         data = None
         if r.returncode == 0:
             docs = safe.loads(r.stdout)
+            if local_only and isinstance(docs, list) and len(docs) > 1:
+                saw_multiple = True
+                continue
             data = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else None
         arch = data.get("Architecture") if data else None
         if isinstance(arch, str) and arch:
@@ -236,10 +240,14 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         _arch_check(result, checks)
         return None
     if local_only:
+        if saw_multiple:
+            summary = "Multiple local inspection results were returned for one reference; the linux/arm64 image could not be established."
+        elif saw_other_platform:
+            summary = "Another platform was found locally, but the linux/arm64 image could not be established."
+        else:
+            summary = "Image could not be inspected in the local Docker image store."
         checks.append(o.check(
-            "image.manifest", o.UNKNOWN,
-            ("Another platform was found locally, but the linux/arm64 image could not be established."
-             if saw_other_platform else "Image could not be inspected in the local Docker image store."),
+            "image.manifest", o.UNKNOWN, summary,
             remediation="Load the approved linux/arm64 image into the local Docker image store and run again."))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None

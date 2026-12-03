@@ -92,3 +92,38 @@ class LocalOnlyImage(unittest.TestCase):
         legacy = FakeRunner([(("docker", "image", "inspect"), unlabelled)])
         default_report = inspect_image(ref, require_digest=True, runner=legacy)
         self.assertEqual(default_report["declared_dependencies"]["env"]["CUDA_VERSION"], "11.1")
+
+    def test_local_one_reference_needs_one_inspection_result(self):
+        ref = f"offline-test.invalid/app@{DIGEST}"
+        first = json.loads(local_linux_image_inspect("arm64", ["CUDA_VERSION=11.1"]))[0]
+        second = json.loads(local_linux_image_inspect("amd64", ["CUDA_VERSION=12.6"]))[0]
+        confirmed = ok(local_linux_image_inspect("arm64", ["CUDA_VERSION=12.9"]))
+        for rows, retry, established in (
+            ([first, second], None, False),
+            ([first, None], None, False),
+            ([first, first], None, False),
+            ([first, second], confirmed, True),
+        ):
+            with self.subTest(rows=rows, established=established):
+                ambiguous = ok(json.dumps(rows))
+                fake = FakeRunner([(("docker", "image", "inspect"),
+                                    lambda argv: retry if retry and "--platform" in argv else ambiguous)])
+                report = inspect_image(ref, require_digest=True, runner=fake, local_only=True)
+                checks = {c["id"]: c for c in report["checks"]}
+                self.assertEqual(fake.calls, [
+                    ["docker", "image", "inspect", ref],
+                    ["docker", "image", "inspect", "--platform", "linux/arm64", ref],
+                ])
+                self.assertEqual(report["digest"], DIGEST)
+                self.assertNotIn("11.1", json.dumps(report))
+                self.assertNotIn("12.6", json.dumps(report))
+                self.assertEqual(checks["jetson.gpu"]["outcome"], "REQUIRES_HARDWARE")
+                if established:
+                    self.assertEqual(checks["image.manifest"]["outcome"], "PASS")
+                    self.assertEqual(checks["image.architecture"]["outcome"], "PASS")
+                    self.assertEqual(report["declared_dependencies"]["env"]["CUDA_VERSION"], "12.9")
+                else:
+                    self.assertEqual(checks["image.manifest"]["outcome"], "UNKNOWN")
+                    self.assertEqual(checks["image.architecture"]["outcome"], "UNKNOWN")
+                    self.assertIn("Multiple local inspection results", checks["image.manifest"]["summary"])
+                    self.assertEqual(report["declared_dependencies"], {})
