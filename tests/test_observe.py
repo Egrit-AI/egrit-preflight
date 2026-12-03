@@ -66,6 +66,27 @@ class ObserveTests(unittest.TestCase):
                     self.observe(planted(d, files), rules, machine)
                 self.assertTrue(any(needle in r for r in caught.exception.reasons), caught.exception.reasons)
 
+    def test_only_healthy_installed_jetpack_is_observed(self):
+        cases = (
+            ("install ok installed", True),
+            ("hold ok installed", True),
+            ("install reinstreq installed", False),
+            ("hold reinstreq installed", False),
+        )
+        for status, expected in cases:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as d:
+                root = planted(d)
+                output = status + "\t1:6.2.3-b1"
+                rules = ((JETPACK[0], ok(output)),)
+                if expected:
+                    record = self.observe(root, rules)
+                    self.assertEqual(record["software"]["jetpack"], "6.2.3")
+                    self.assertEqual(record["observation"]["sources"][1]["sha256"],
+                                     "sha256:" + hashlib.sha256(output.encode("utf-8")).hexdigest())
+                else:
+                    with self.assertRaisesRegex(Refused, "no installed nvidia-jetpack"):
+                        self.observe(root, rules)
+
     def test_malformed_board_names_are_not_reported_as_observed(self):
         for raw in (b"Jetson\xff\0", b"NVIDIA\0Jetson\0", b"\0NVIDIA Jetson\0",
                     b"NVIDIA\nJetson\0", b"x" * 201 + b"\0"):
