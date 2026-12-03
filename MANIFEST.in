@@ -1,0 +1,2 @@
+# Contributor tests need the repository checkout and its fixture tree.
+prune tests
