@@ -78,6 +78,40 @@ class Fixtures(unittest.TestCase):
             elif isinstance(doc, dict):
                 self.assertTrue(schema_problems, f"{name} should fail the schema as well")
 
+    def test_image_boundary_matches_existing_schema(self):
+        baseline = json.loads(valid()["pass-observed"])
+        invalid = (
+            (True, None, None, "image must be"),
+            (False, None, 17, "image must be"),
+            (False, "reference", None, "image.reference must be"),
+            (False, "reference", {"tag": "test"}, "image.reference must be"),
+            (False, "platforms", "linux/arm64", "image.platforms must be"),
+            (False, "platforms", {"linux": "arm64"}, "image.platforms must be"),
+        )
+        for remove, field, value, expected in invalid:
+            with self.subTest(remove=remove, field=field, value=value):
+                doc = copy.deepcopy(baseline)
+                if remove:
+                    del doc["image"]
+                elif field is None:
+                    doc["image"] = value
+                else:
+                    doc["image"][field] = value
+                self.assertTrue(validate(doc, SCHEMA))
+                found, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(found)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+
+        for image in (None, {}, {"reference": "", "platforms": None},
+                      {"reference": "repo:tag", "platforms": ["linux/arm64"]}):
+            with self.subTest(image=image):
+                doc = dict(baseline, image=image)
+                self.assertEqual(validate(doc, SCHEMA), [])
+                self.assertEqual(contract.load_report(json.dumps(doc)), (doc, []))
+                self.assertEqual(contract.allowlisted_view(doc)["image"], image)
+
     def test_image_provenance_attestations_requires_an_array_like_the_schema(self):
         source = json.loads(valid()["pass-observed"])
         for idx, value in enumerate(("", {}, None, 0, False, [])):
