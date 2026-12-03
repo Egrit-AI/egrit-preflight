@@ -1,6 +1,6 @@
 # Offline target assessment
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 `egrit-preflight assess` decides, from declarations alone, whether a workload should be rejected for a target, offered
 for a CPU bench run, or held until missing evidence arrives. Nothing is pulled or executed, and `hardware_verified` is
@@ -48,7 +48,8 @@ revision is a new reference file with its own configuration identifier.
 
 | Field | Meaning |
 |---|---|
-| `manifests` | The platform descriptors from the image's immutable OCI index: `platform` (`os/arch[/variant]`) and `digest`. The `linux/arm64` (or `linux/arm64/v8`) child is selected; two such children are refused as ambiguous. |
+| `manifests` | The platform descriptors from the image's immutable OCI index: `platform` (`os/arch[/variant]`) and `digest`. The `linux/arm64` (or `linux/arm64/v8`) child is selected; two such children are refused as ambiguous. An attestation sibling (platform `unknown/unknown`) is never selected. |
+| `index_digest` | Optional. The digest of the root OCI index the `manifests` came from, or `null`. Provenance only: it is never used as the image digest, and an index digest equal to any child's digest is refused, since a child is not its own index. |
 | `model_digest` | The model's digest, or `null` when there is none to bind. |
 | `accelerators` | Each runtime the package can use, with `mandatory` true or false. A mandatory `nvidia` runtime is a mismatch; a mandatory `vitis` or `other` runtime stays unresolved; optional runtimes are set aside and the CPU path is assessed on its own. |
 | `cpu_path` | `null` if there is no CPU fallback, or its `isa` (`armv8.0-a`, `beyond-armv8.0-a`, `unknown`), whether its `dependencies` are `resolved`, and the evidence. |
@@ -70,12 +71,15 @@ refused: this is a static assessment.
 | `unresolved` | Anything else, including a missing memory bound, unresolved CPU dependencies, a mandatory Vitis runtime not matched to the unit, or an optional accelerator with no CPU path. |
 
 Every result binds the target (`id`, `configuration`, `source`, `retrieved`, `reference_sha256`, the SHA-256 of the reference as canonical JSON with sorted keys), the selected image
-digest, the model digest and `evaluator_version`, and lists `unresolved` requirements. A bench candidate still lists
+digest (always the selected runnable child), the model digest and `evaluator_version`, and lists `unresolved`
+requirements. When the workload carries `index_digest`, the result also carries it as a top-level `index_digest`, so the
+root index stays beside the child that was assessed; a workload without the key produces exactly the document it did
+before. A bench candidate still lists
 the board and reference unknowns. A reader can check a result offline with
 `egrit_preflight.assessment_v2.read_assessment`, which re-runs the evaluator on the bound workload and refuses any
 difference.
 
-## Reproducing the three decisions without a board
+## Reproducing the decisions without a board
 
 The fixtures in [`tests/fixtures/serval-v2/`](../tests/fixtures/serval-v2) are synthetic, digest-bound inputs and
 their outputs; `python3 -m tests.make_serval_fixtures` (with `PYTHONPATH=src`) regenerates them.
@@ -86,3 +90,4 @@ their outputs; `python3 -m tests.make_serval_fixtures` (with `PYTHONPATH=src`) r
 | `eurosat-cpu-no-memory-bound` | `unresolved` | 0 |
 | `jetson-only` | `reject` | 1 |
 | `versal-ai` | `unresolved` | 0 |
+| `eurosat-cpu-index-attestation` | `cpu-bench-candidate` | 0 |

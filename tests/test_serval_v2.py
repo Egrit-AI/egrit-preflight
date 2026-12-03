@@ -8,7 +8,7 @@ import unittest
 from egrit_preflight import assessment, assessment_v2, cli
 from egrit_preflight.assessment_v2 import assess, load_reference, read_assessment
 from tests.jsonschema_lite import validate
-from tests.make_serval_fixtures import CASES, DECLARED, EMULATED, workload
+from tests.make_serval_fixtures import ARM64, ATTESTATION, CASES, DECLARED, EMULATED, INDEX, workload
 
 ROOT = Path(__file__).resolve().parents[1]
 V2 = ROOT / "tests" / "fixtures" / "serval-v2"
@@ -85,6 +85,79 @@ class Reference(unittest.TestCase):
             node[path[-1]] = value
             with self.assertRaises(ValueError, msg=path):
                 read_assessment(changed)
+
+
+class IndexProvenance(unittest.TestCase):
+    """The root OCI index digest is provenance only; the image is always the selected runnable child."""
+
+    def test_index_digest_is_echoed_and_bound(self):
+        doc = assess(workload(index_digest=INDEX))
+        self.assertEqual(doc["index_digest"], INDEX)
+        self.assertEqual(doc["workload"]["index_digest"], INDEX)
+        self.assertEqual(read_assessment(copy.deepcopy(doc)), doc)
+        for path in [("index_digest",), ("workload", "index_digest")]:
+            changed = copy.deepcopy(doc)
+            node = changed
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = "sha256:" + "2" * 64
+            with self.assertRaises(ValueError, msg=path):
+                read_assessment(changed)
+        dropped = copy.deepcopy(doc)
+        del dropped["index_digest"]
+        with self.assertRaises(ValueError):
+            read_assessment(dropped)
+
+    def test_index_digest_is_never_the_image(self):
+        doc = assess(workload(index_digest=INDEX))
+        self.assertEqual(doc["image_digest"], ARM64["digest"])
+        self.assertNotEqual(doc["image_digest"], INDEX)
+        amd64_only = assess(workload(manifests=[workload()["manifests"][0]], index_digest=INDEX))
+        self.assertIsNone(amd64_only["image_digest"])
+        self.assertEqual(amd64_only["decision"], "reject")
+
+    def test_attestation_sibling_is_never_selected(self):
+        doc = assess(workload(manifests=[ATTESTATION, ARM64], index_digest=INDEX))
+        self.assertEqual(doc["image_digest"], ARM64["digest"])
+        self.assertEqual(doc["decision"], "cpu-bench-candidate")
+        alone = assess(workload(manifests=[ATTESTATION], index_digest=INDEX))
+        self.assertIsNone(alone["image_digest"])
+        self.assertEqual(alone["decision"], "reject")
+        self.assertIn("unknown/unknown", {c["id"]: c for c in alone["checks"]}["platform"]["reason"])
+
+    def test_image_mismatch_uses_the_selected_child(self):
+        doc = assess(workload(manifests=[ARM64, ATTESTATION], index_digest=INDEX))
+        for wrong in (INDEX, ATTESTATION["digest"]):
+            changed = dict(doc, image_digest=wrong)
+            with self.assertRaises(ValueError, msg=wrong):
+                read_assessment(changed)
+
+    def test_index_equal_to_a_child_is_refused(self):
+        for child in (ARM64, ATTESTATION):
+            with self.assertRaisesRegex(ValueError, "index_digest: equals a child manifest digest"):
+                assess(workload(manifests=[ARM64, ATTESTATION], index_digest=child["digest"]))
+
+    def test_malformed_index_digest_is_refused(self):
+        for value in ["sha256:" + "A" * 64, "sha512:" + "0" * 64, INDEX[:-1], 1, ""]:
+            with self.assertRaisesRegex(ValueError, "workload.index_digest", msg=value):
+                assess(workload(index_digest=value))
+
+    def test_null_index_digest_is_kept(self):
+        doc = assess(workload(index_digest=None))
+        self.assertIsNone(doc["index_digest"])
+        self.assertEqual(doc["image_digest"], ARM64["digest"])
+        self.assertEqual(validate(doc, SCHEMA), [])
+
+    def test_absent_key_leaves_the_assessment_unchanged(self):
+        doc = assess(workload())
+        self.assertNotIn("index_digest", doc)
+        self.assertNotIn("index_digest", doc["workload"])
+        expected = (V2 / "eurosat-cpu.assessment.json").read_text()
+        self.assertEqual(json.dumps(doc, indent=2) + "\n", expected)
+        with_index = assess(workload(index_digest=INDEX))
+        del with_index["index_digest"]
+        del with_index["workload"]["index_digest"]
+        self.assertEqual(with_index, doc)
 
 
 class Decisions(unittest.TestCase):
@@ -175,7 +248,8 @@ class Cli(unittest.TestCase):
         return cli.main(list(argv), out=out, err=err), out.getvalue(), err.getvalue()
 
     def test_three_decisions_and_exit_codes(self):
-        for name, code in [("eurosat-cpu", 0), ("jetson-only", 1), ("versal-ai", 0), ("eurosat-cpu-no-memory-bound", 0)]:
+        for name, code in [("eurosat-cpu", 0), ("jetson-only", 1), ("versal-ai", 0), ("eurosat-cpu-no-memory-bound", 0),
+                           ("eurosat-cpu-index-attestation", 0)]:
             status, out, _ = self.run_cli("assess", "--target", "kp-labs-serval-nano",
                                           "--workload", str(V2 / f"{name}.workload.json"))
             self.assertEqual(status, code, name)
