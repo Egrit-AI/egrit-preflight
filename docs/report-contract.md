@@ -52,9 +52,9 @@ A reader should do these in order and reject the whole report at the first failu
 | `hardware_verified` | Always `false`. See above. |
 | `overall` | The worst check: `FAIL`, then `UNKNOWN`, then `PASS`. `REQUIRES_HARDWARE` does not change it. |
 | `requires_hardware` | Ids of the checks whose outcome is `REQUIRES_HARDWARE`. Always includes `jetson.gpu`. |
-| `host` | `os`, `architecture`, `execution_mode` (`linux-arm64-native`, `linux-x86_64-qemu`, `macos-apple-silicon-vm`, `macos-intel-docker-desktop-emulation`, `unsupported-host`; treat as an open set), `binfmt_qemu_aarch64`, `python`. |
-| `docker` | CLI, daemon and Buildx versions, daemon architecture and OS. Parsed fields only; the raw output of `docker info` is never recorded. |
-| `target` | `architecture` is always `linux/arm64`. `record` is the summary of the `--target` file, or `null`. Everything in it is **declared** by whoever wrote the file, whatever its own `status` says; checks that use it are graded `declared`. If the record states an `architecture`, the check `target.architecture` is `PASS` (`declared`) for `aarch64` or `arm64` and `FAIL` (`declared`) for anything else: the report is about linux/arm64 only. |
+| `host` | `os`, `architecture` and `execution_mode` are required strings (`execution_mode` is an open set). If present, `python` is a string and `binfmt_qemu_aarch64` is a string or `null`. |
+| `docker` | `cli_version`, `daemon_version` and `buildx_version` are required keys, each a string or `null` when unavailable. Optional `daemon_architecture` and `daemon_os` are strings or `null`; optional `docker_desktop` is a boolean or `null`. The raw output of `docker info` is never recorded. |
+| `target` | `architecture` is always `linux/arm64`. Optional `record` is an object summarising the `--target` file or is `null`. Everything in it is **declared** by whoever wrote the file, whatever its own `status` says; checks that use it are graded `declared`. If the record states an `architecture`, the check `target.architecture` is `PASS` (`declared`) for `aarch64` or `arm64` and `FAIL` (`declared`) for anything else: the report is about linux/arm64 only. |
 | `image` | `null` if no image was given. Else `reference` (what you typed), `digest`, `architecture`, `platforms`, `provenance`. |
 | `image.digest` | `null`, or `sha256:` plus 64 hex digits, taken from the reference, from the local image's repo digests, or computed over the manifest document the registry served for a tag. It identifies that; it does not prove which image a smoke test ran unless the reference was pinned (`smoke` refuses an unpinned tag unless told otherwise). |
 | `checks` | The results. See below. |
@@ -62,6 +62,10 @@ A reader should do these in order and reject the whole report at the first failu
 | `limitations` | Fixed sentences about what the tool cannot verify. Text for people. |
 | `provenance` | `smoke_executed` says whether a container was started. `generated_by`, `python` and `inputs` (the image reference and the SHA-256 of the target file) say how it was made. `telemetry` is a sentence saying that none is sent. |
 | `commands` | The command lines run and their bounded output. Text for people. |
+
+The v1 schema and reference reader check these metadata types before a consumer view is made. A `null` Docker
+version means the version was not available; a missing required version key makes the report invalid. These checks
+validate the JSON shape, not the reported machine or Docker installation.
 
 ### A check
 
