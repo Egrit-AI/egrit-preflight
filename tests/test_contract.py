@@ -78,6 +78,82 @@ class Fixtures(unittest.TestCase):
             elif isinstance(doc, dict):
                 self.assertTrue(schema_problems, f"{name} should fail the schema as well")
 
+    def test_image_boundary_matches_existing_schema(self):
+        baseline = json.loads(valid()["pass-observed"])
+        invalid = (
+            (True, None, None, "image must be"),
+            (False, None, 17, "image must be"),
+            (False, "reference", None, "image.reference must be"),
+            (False, "reference", {"tag": "test"}, "image.reference must be"),
+            (False, "platforms", "linux/arm64", "image.platforms must be"),
+            (False, "platforms", {"linux": "arm64"}, "image.platforms must be"),
+        )
+        for remove, field, value, expected in invalid:
+            with self.subTest(remove=remove, field=field, value=value):
+                doc = copy.deepcopy(baseline)
+                if remove:
+                    del doc["image"]
+                elif field is None:
+                    doc["image"] = value
+                else:
+                    doc["image"][field] = value
+                self.assertTrue(validate(doc, SCHEMA))
+                found, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(found)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+
+        for image in (None, {}, {"reference": "", "platforms": None},
+                      {"reference": "repo:tag", "platforms": ["linux/arm64"]}):
+            with self.subTest(image=image):
+                doc = dict(baseline, image=image)
+                self.assertEqual(validate(doc, SCHEMA), [])
+                self.assertEqual(contract.load_report(json.dumps(doc)), (doc, []))
+                self.assertEqual(contract.allowlisted_view(doc)["image"], image)
+
+    def test_environment_blocks_match_the_existing_report_schema(self):
+        baseline = json.loads(valid()["pass-observed"])
+        missing = object()
+        invalid = [
+            ("host", field, value)
+            for field in ("os", "architecture", "execution_mode")
+            for value in (missing, None, {"text": "declared"})
+        ] + [
+            ("docker", field, value)
+            for field in ("cli_version", "daemon_version", "buildx_version")
+            for value in (missing, 27)
+        ] + [
+            ("host", "python", False), ("host", "binfmt_qemu_aarch64", []),
+            ("docker", "daemon_architecture", ["arm64"]), ("docker", "daemon_os", 9),
+            ("docker", "docker_desktop", 1), ("target", "record", ["declared"]),
+        ]
+        for section, field, value in invalid:
+            with self.subTest(section=section, field=field, value=value):
+                doc = copy.deepcopy(baseline)
+                if value is missing:
+                    del doc[section][field]
+                else:
+                    doc[section][field] = value
+                self.assertTrue(validate(doc, SCHEMA))
+                found, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(found)
+                self.assertTrue(any(f"{section}.{field}" in reason for reason in problems), problems)
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+
+        for desktop in (True, False, None):
+            with self.subTest(desktop=desktop):
+                doc = copy.deepcopy(baseline)
+                doc["docker"].update(cli_version=None, daemon_version=None, buildx_version=None,
+                                     daemon_architecture=None, daemon_os=None, docker_desktop=desktop)
+                doc["host"].pop("python", None)
+                doc["host"]["binfmt_qemu_aarch64"] = None
+                doc["target"]["record"] = None
+                self.assertEqual(validate(doc, SCHEMA), [])
+                self.assertEqual(contract.load_report(json.dumps(doc)), (doc, []))
+                self.assertIsNone(contract.allowlisted_view(doc)["docker"]["daemon_version"])
+
     def test_image_provenance_attestations_requires_an_array_like_the_schema(self):
         source = json.loads(valid()["pass-observed"])
         for idx, value in enumerate(("", {}, None, 0, False, [])):
@@ -101,6 +177,31 @@ class Fixtures(unittest.TestCase):
         source["image"]["provenance"]["attestations"] = []
         self.assertEqual(contract.check_report(source), [])
         self.assertEqual(contract.allowlisted_view(source)["image"]["provenance"]["attestations"], [])
+
+    def test_provenance_status_matches_the_report_schema(self):
+        doc = json.loads(valid()["pass-observed"])
+        provenance = doc["image"]["provenance"]
+        allowed = SCHEMA["properties"]["image"]["properties"]["provenance"]["properties"]["status"]["enum"]
+        for status in allowed:
+            with self.subTest(status=status):
+                provenance["status"] = status
+                self.assertEqual(validate(doc, SCHEMA), [])
+                self.assertEqual(contract.load_report(json.dumps(doc)), (doc, []))
+                self.assertEqual(contract.allowlisted_view(doc)["image"]["provenance"]["status"], status)
+        for status in (None, "", "not-in-schema", 1, [], {}):
+            with self.subTest(status=status):
+                provenance["status"] = status
+                self.assertTrue(validate(doc, SCHEMA))
+                loaded, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(loaded)
+                self.assertTrue(any(p.startswith("image.provenance.status ") for p in problems))
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+        del provenance["status"]
+        self.assertTrue(validate(doc, SCHEMA))
+        self.assertIsNone(contract.load_report(json.dumps(doc))[0])
+        with self.assertRaises(contract.Rejected):
+            contract.allowlisted_view(doc)
 
     def test_committed_fixtures_are_current(self):
         fresh = make_fixtures.valid_fixtures()
