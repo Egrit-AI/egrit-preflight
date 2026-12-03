@@ -64,10 +64,15 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["cuda"] = _package_version(runner, "cuda-cudart-*")
     facts["tensorrt"] = _package_version(runner, "libnvinfer[0-9]*")
     mode = runner(["nvpmodel", "-q"], timeout=5)
-    mode_match = re.search(r"^NV Power Mode:\s*(.+)\n(\d+)\s*$", mode.stdout.strip(), re.MULTILINE)
     mode_value = None
-    if mode.returncode == 0 and not mode.timed_out and not mode.truncated and mode_match:
-        mode_value = {"name": safe.as_str(mode_match.group(1)), "id": int(mode_match.group(2))}
+    if mode.returncode == 0 and not mode.timed_out and not mode.truncated:
+        # A single complete record is evidence; do not pick one out of mixed output.
+        mode_match = re.fullmatch(r"NV Power Mode:[ \t]*([^ \t\r\n][^\r\n]*)\r?\n([0-9]{1,10})",
+                                  mode.stdout.strip())
+        if mode_match:
+            mode_name = safe.as_str(mode_match.group(1).rstrip())
+            if mode_name:
+                mode_value = {"name": mode_name, "id": int(mode_match.group(2))}
     facts["power_mode"] = _fact(mode_value, "nvpmodel -q", "power mode query unavailable or unrecognised")
     container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
     record["runtimes"] = {key: facts[key]["value"] for key in ("cuda", "tensorrt")}
