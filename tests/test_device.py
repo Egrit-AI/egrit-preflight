@@ -3,10 +3,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from egrit_preflight import cli
 from egrit_preflight.device import inspect_device
+from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner, ok
 
 
@@ -26,6 +27,25 @@ class DeviceTests(unittest.TestCase):
     def test_partial_install(self):
         record = self.read("# R36 (release), REVISION: 5.2,", "deinstall ok config-files\t6.2.3-b1")
         self.assertEqual(record["software"], {"jetson_linux": "36.5.2", "jetpack": None})
+
+    def test_jetpack_requires_a_complete_healthy_package_record(self):
+        release = "# R36 (release), REVISION: 5.2,"
+        for output, options, expected in (
+            ("hold ok installed\t1:6.2.3-b1", {}, "6.2.3"),
+            ("install ok installed\t6.2.3-b1", {}, "6.2.3"),
+            ("install reinstreq installed\t6.2.3-b1", {}, None),
+            ("install ok installed\t6.2.3-b1", {"timed_out": True}, None),
+            ("install ok installed\t6.2.3-b1", {"truncated": True}, None),
+        ):
+            with self.subTest(output=output, options=options):
+                def runner(argv, timeout):
+                    self.assertEqual(argv[-1], "nvidia-jetpack")
+                    self.assertEqual(timeout, 5)
+                    return CmdResult(argv, 0, output, **options)
+                with patch.object(Path, "open", mock_open(read_data=release)):
+                    record = inspect_device(runner)
+                self.assertEqual(record["software"], {"jetson_linux": "36.5.2", "jetpack": expected})
+                self.assertEqual(record["status"], "declared")
 
     def test_no_sources(self):
         for release in (None, "# R36 (release), REVISION: 5.invalid,"):
