@@ -102,6 +102,31 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(contract.check_report(source), [])
         self.assertEqual(contract.allowlisted_view(source)["image"]["provenance"]["attestations"], [])
 
+    def test_provenance_status_matches_the_report_schema(self):
+        doc = json.loads(valid()["pass-observed"])
+        provenance = doc["image"]["provenance"]
+        allowed = SCHEMA["properties"]["image"]["properties"]["provenance"]["properties"]["status"]["enum"]
+        for status in allowed:
+            with self.subTest(status=status):
+                provenance["status"] = status
+                self.assertEqual(validate(doc, SCHEMA), [])
+                self.assertEqual(contract.load_report(json.dumps(doc)), (doc, []))
+                self.assertEqual(contract.allowlisted_view(doc)["image"]["provenance"]["status"], status)
+        for status in (None, "", "not-in-schema", 1, [], {}):
+            with self.subTest(status=status):
+                provenance["status"] = status
+                self.assertTrue(validate(doc, SCHEMA))
+                loaded, problems = contract.load_report(json.dumps(doc))
+                self.assertIsNone(loaded)
+                self.assertTrue(any(p.startswith("image.provenance.status ") for p in problems))
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(doc)
+        del provenance["status"]
+        self.assertTrue(validate(doc, SCHEMA))
+        self.assertIsNone(contract.load_report(json.dumps(doc))[0])
+        with self.assertRaises(contract.Rejected):
+            contract.allowlisted_view(doc)
+
     def test_committed_fixtures_are_current(self):
         fresh = make_fixtures.valid_fixtures()
         self.assertEqual({n: fresh[n] for n in fresh}, valid(), REGENERATE)
