@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- First-run fixes (#120). **Behaviour change:** `report` prints a text summary unless given `--json`; before, it
+  printed the JSON report to standard output by default. `-o FILE` still writes the JSON report. The quick-start
+  placeholder `IMAGE_REF` is named and nothing runs; `image`, `target` and `pack` with no arguments print a short usage
+  (`target` lists its releases); a missing input file in `assess`, `engine` and `verify` is one plain sentence instead
+  of `[Errno 2]`. The README says that `image` and `report` leave Docker's `~/.docker` state behind.
+
 - `doctor` gives a useful answer in every environment (#120). It opens with the environment it can always read (board,
   Jetson Linux, container marker, openable GPU device nodes, container runtimes on `PATH`, unprivileged user
   namespaces) and ends with the commands usable here. **Behaviour change:** a missing Docker CLI, or no daemon socket at

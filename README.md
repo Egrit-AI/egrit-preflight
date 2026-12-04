@@ -57,6 +57,14 @@ egrit-preflight smoke --image IMAGE_REF --pull --yes # run one CPU-only ARM64 te
 egrit-preflight report --image IMAGE_REF --smoke --pull --yes -o report.json
 ```
 
+Replace `IMAGE_REF` with your own image reference; left as it is, every command says so and runs nothing. `report`
+prints a text summary unless given `--json`; `-o FILE` writes the JSON report to a file. Run with no arguments,
+`image`, `target` and `pack` print a short usage with an example, and `target` lists its bundled releases.
+
+`image` and `report` use Docker's command-line client, which keeps its state (Buildx builders and the client
+configuration) in `~/.docker` in your home folder. Preflight writes nothing else there, but on a shared machine that
+folder is a trace of your use; remove it afterwards if that matters.
+
 Use an immutable reference, and keep the tag beside the digest (`name:tag@sha256:<digest>`): the digest fixes the
 content, and an L4T release stated in the tag can then still be compared with a target record. To find the digest
 of a tag:

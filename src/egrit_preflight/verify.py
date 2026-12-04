@@ -209,8 +209,10 @@ def load_json(path):
     """A small JSON file as a value. Raises ValueError with a plain reason."""
     try:
         data = safe.read_small_file(path)
+    except FileNotFoundError:
+        raise ValueError(f"file not found: {safe.clean(path)}") from None
     except OSError as e:
-        raise ValueError(f"cannot read {safe.clean(path)}: {safe.clean(e)}") from None
+        raise ValueError(f"cannot read {safe.clean(path)}: {safe.clean(e.strerror or e)}") from None
     try:
         value = safe.loads(data.decode("utf-8"))
     except UnicodeDecodeError:
