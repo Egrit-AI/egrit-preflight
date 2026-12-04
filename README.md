@@ -145,8 +145,8 @@ interrupted.
   `--allow-mutable`.
 - `report [--image REF] [--smoke --yes] [--pull] [--json] [-o FILE]`: the above as one JSON document (printed with `--json`, written with `-o`; otherwise a text summary)
   ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
-  output. The report is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary; add
-  `--json` to print the whole report to standard output as well.
+  output. The report itself is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary;
+  `--json` prints the whole report to standard output, with or without `-o`. With neither, a text summary is printed.
 
 ### What version is my Jetson running?
 
