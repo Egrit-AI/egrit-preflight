@@ -23,6 +23,37 @@ A pass here is **not** a Jetson pass. ARM64 user-space emulation (or a native AR
 the NVIDIA driver, the device nodes or the host-provided CUDA/TensorRT libraries. Those checks always come out as
 `REQUIRES_HARDWARE` and need a physical Jetson. See [docs/limitations.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md).
 
+## What it does that typing the commands yourself does not
+
+Nothing you could not do by hand. Egrit-Preflight has no special access: every fact it reports comes from a file or a
+command you could read or run yourself, and its output can be checked that way. What it adds is around those reads:
+
+1. **It knows which questions to ask.** Whether you are in a container, which Linux capabilities the process has,
+   whether a Docker daemon is reachable, how large `/dev/shm` is, whether the GPU device nodes can be opened, what
+   time zone the clock is in. Each of these has cost somebody an afternoon. `device --inventory` asks them in seconds.
+2. **It says what an answer means.** `CapEff: 0000000000000000` is a fact. "This process has no Linux capabilities;
+   that changes only if whoever starts this environment grants some" is something you can act on.
+3. **It refuses to overstate.** A terminal will show you a version file without mentioning that you are inside a
+   container and the file may not be the device's. Every fact here is marked `observed`, `declared` or unknown, and
+   `device --observe` declines to write an observed record when it cannot be sure what it is reading.
+4. **It compares with a sourced reference.** Reading a Jetson Linux version is easy. Knowing which JetPack, CUDA and
+   TensorRT belong with it needs records; the bundled target records (see Target record, below) carry them, each with its
+   source and the date it was retrieved.
+5. **It inspects an image without running it.** `image` reads the registry manifest and reports the architecture,
+   whether the reference is pinned by digest, any SBOM or provenance listed, and the L4T release the image declares,
+   against a target. Nothing is pulled.
+6. **It leaves a record, not a screen.** `--json` gives a structured, versioned report that another person or tool
+   can check later. A terminal session is gone when it closes.
+7. **It is the same every time.** Two people on two machines get answers that can be compared.
+
+So think of it as a careful colleague's checklist, with the judgement about what each answer does and does not prove
+built in. That judgement is the point; the commands are free to anyone.
+
+Where it does not yet meet that standard, the issues say so: `doctor` reports a failure where it should describe an
+environment without Docker ([#120](https://github.com/Egrit-AI/egrit-preflight/issues/120)), and `gpu-probe` and
+`smoke` print scope text that can read as a result when nothing ran
+([#119](https://github.com/Egrit-AI/egrit-preflight/issues/119)).
+
 ## Install
 
 Needs Python 3.9 or later and no other Python packages. Install it from PyPI:
