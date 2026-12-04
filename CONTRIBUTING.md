@@ -33,6 +33,8 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
    Get both from a rebuild of the commit you will tag, with `scripts/verify_candidate_wheel.py` or `python -m build`
    with `SOURCE_DATE_EPOCH` set and the pinned backend. The workflow builds at that epoch and publishes nothing if
    the wheel's SHA-256 differs. The release notes are not in the wheel, so writing the two lines does not change it.
+   Copy the previous release’s `Verify the wheel` block, update the exact version, wheel filename and qualified digest,
+   and retain the unpacked-wheel instructions. Update the README install example for the new version.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the
    tag and the version differ.
 4. Merge that pull request, then from an up-to-date `main`:
