@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --json` carries the installed CUDA runtime and TensorRT library package versions under `runtimes`, with each
+  query's source and status under `runtime_sources`, so `image --target` compares them (report schema version 1
+  unchanged). The README states that the comparison is at major version, why a release page's CUDA `12.6.10` and a
+  board's `12.6.68` agree, and that no public NVIDIA page lists Jetson Linux 36.4.7 (#123).
+
 - `device --observe` inside a container: when `/etc/nv_tegra_release` is a read-only bind mount from a block device, a
   partial observed record carries Jetson Linux alone (`observation.partial: true`, JetPack and board not recorded).
   Without that evidence the refusal is unchanged. `device --inventory` gains a `host_file_mounts` fact with the same

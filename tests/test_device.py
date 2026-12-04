@@ -39,8 +39,9 @@ class DeviceTests(unittest.TestCase):
         ):
             with self.subTest(output=output, options=options):
                 def runner(argv, timeout):
-                    self.assertEqual(argv[-1], "nvidia-jetpack")
                     self.assertEqual(timeout, 5)
+                    if argv[-1] != "nvidia-jetpack":
+                        return CmdResult(argv, 1, "")
                     return CmdResult(argv, 0, output, **options)
                 with patch.object(Path, "open", mock_open(read_data=release)):
                     record = inspect_device(runner)

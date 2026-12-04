@@ -138,8 +138,9 @@ from `/etc/nv_tegra_release` and JetPack from the installed `nvidia-jetpack` pac
 prints as `UNKNOWN`. A minimal installation can have a known L4T version without the JetPack metapackage.
 A laptop or container reads its own filesystem. No Docker, network or sudo is needed.
 
-Save a target record with `egrit-preflight device --json > my-jetson.json`. Copy it to your build machine
-and pass it to `image --target my-jetson.json` alongside your usual `--image` argument. Missing versions
+Save a target record with `egrit-preflight device --json > my-jetson.json`. It also carries the installed CUDA runtime
+and TensorRT library package versions under `runtimes`, with each query's source in `runtime_sources`. Copy it to your
+build machine and pass it to `image --target my-jetson.json` alongside your usual `--image` argument. Missing versions
 are JSON null. Image comparisons treat the saved values as declared. Add `--strict` to the device command
 for exit code 3 when either version is unknown.
 
@@ -227,6 +228,16 @@ API basis, read 28 November 2026
 `"not established"` gives `UNKNOWN`. An `architecture` other than `aarch64` or `arm64` gives `target.architecture`
 `FAIL`, because the report is about linux/arm64 only; an absent one adds no check. Versions you copy from NVIDIA release notes are declarations; the tool does not
 embed a JetPack compatibility table, because one it cannot keep verified would be worse than none.
+
+CUDA and TensorRT are compared at major version only. That matters because the two sides number CUDA differently: a
+release page names the toolkit release (JetPack 6.2.1 gives CUDA `12.6.10`) while a device's `cuda-cudart` package
+names its own build (`12.6.68` on a JetPack 6.2.x board). Both read as CUDA 12, so they agree; a finer comparison
+would need a mapping between the two schemes that this tool does not hold.
+
+Jetson Linux 36.4.7 has no bundled record. NVIDIA's Jetson Linux and JetPack archive pages, read on 2026-12-04, list
+36.4.4 (JetPack 6.2.1), 36.5.0 (JetPack 6.2.2) and 36.5.2 (JetPack 6.2.3), and not 36.4.7, so which JetPack ships it
+is not established here. A board on 36.4.7 can still use its own `device --json` record, whose `jetpack` is whatever
+its `nvidia-jetpack` package says, or null.
 
 An optional `module_id` names the Jetson module the record is for, such as `jetson-orin-nano-8gb-devkit`: lowercase
 letters and digits joined by hyphens, at most 64 characters. It adds no check. The report carries it in

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import safe
 from .context import collect_context
-from .device import inspect_device
+from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .runner import run
 
 
@@ -23,19 +23,6 @@ def _read(root, path):
         return safe.read_small_file(root / path.lstrip("/"), limit=65536).decode("utf-8", errors="replace")
     except OSError:
         return ""
-
-
-def _package_version(runner, pattern):
-    result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
-    if result.returncode or result.timed_out or result.truncated:
-        return _fact(None, "dpkg-query " + pattern, "package query failed, timed out or was truncated")
-    versions = set()
-    for line in result.stdout.splitlines():
-        match = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)+)(?:-[\w.+~:-]+)?", line)
-        if match:
-            versions.add(match.group(1))
-    value = next(iter(versions)) if len(versions) == 1 else None
-    return _fact(value, "dpkg-query " + pattern, "no installed version or multiple installed versions")
 
 
 def _memory_bytes(text, field):
@@ -53,7 +40,8 @@ def _memory_bytes(text, field):
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
                       check_sudo=False, context_hooks=None):
-    record = inspect_device(runner, root / "etc/nv_tegra_release")
+    runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
+    record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
         "architecture": _fact(record["architecture"], "platform.machine"),
         "kernel": _fact(platform.release() or None, "platform.release"),
@@ -74,8 +62,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     except OSError:
         free = None
     facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
-    facts["cuda"] = _package_version(runner, "cuda-cudart-*")
-    facts["tensorrt"] = _package_version(runner, "libnvinfer[0-9]*")
+    facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
     mode = runner(["nvpmodel", "-q"], timeout=5)
     mode_value = None
     if mode.returncode == 0 and not mode.timed_out and not mode.truncated:
@@ -90,7 +77,6 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     # Execution context (#115): additive facts, read only; sudo only with check_sudo.
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
     container = facts["container"]["value"]
-    record["runtimes"] = {key: facts[key]["value"] for key in ("cuda", "tensorrt")}
     record["inventory"] = {
         "schema_version": 1,
         "collected_at": datetime.now(timezone.utc).isoformat(),
