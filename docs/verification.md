@@ -1,6 +1,6 @@
 # What has been verified
 
-Last updated: 2026-11-30. Version 0.2.1 is the current release; the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
+Last updated: 2026-12-04. Version 0.4.0 is the current release; its one hardware session is recorded in its own section below. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
 and a clean install again on the tagged commit.
@@ -103,6 +103,46 @@ Host: macOS 26.5.2, Docker Desktop 4.97.0 (Docker 29.9.2, Buildx 0.38.1), Python
 - Not checked: an Intel Mac (none was available to the contributor), and anything on a Jetson. Docker Desktop on
   Windows or Linux is also not verified.
 
+## Run on a hosted Jetson Orin Nano developer kit (2026-12-04)
+
+The first run on Jetson hardware. One board, one booked session, by the maintainers. The shell the host gave was
+itself a container on the device (no capabilities, no Docker daemon, 64 MiB of shared memory), so this is a record of
+what Preflight does from a tenant's view of a real Jetson, not from a Jetson host shell. Results were copied by hand
+from the console; no report file left the board. Only public material was used.
+
+- The device, as `device` read it: Jetson Orin Nano Engineering Reference Developer Kit Super, Jetson Linux 36.4.7,
+  aarch64. CUDA 12.6.68 and TensorRT 10.3.0.30 were read by hand from the package database, not by Preflight (#123).
+- Install: the board's first shell had no `venv` and no `pip`, so the published 0.3.0 wheel was fetched from its
+  GitHub release, unpacked and run as `python3 -m egrit_preflight` (Preflight has no dependencies). A later shell had
+  `pip`, and 0.4.0 (released at 14:04 UTC that day) was installed from PyPI with `pip install`, run and uninstalled.
+  Each wheel's SHA-256 was checked on the board and equalled the qualified hash in its release notes.
+- Unit tests on the board (Python 3.10, aarch64): 407 passed from the 0.3.0 source, and 419 from the commit that became
+  0.4.0, one skipped each time. Docker-dependent paths used their stand-ins.
+- `device`, in every form (`--inventory`, `--json`, `--strict`, `--container-readiness`, `--check-sudo`, `--observe`):
+  ran. The 0.4.0 execution-context summary agreed line for line with a hand check in the same shell (#115).
+  `--observe` refused the record because of the container marker, as designed (#121 asks whether that is too broad
+  when the release file is a read-only mount from the device). Jetson Linux 36.4.7 matched no bundled JetPack record
+  (#123).
+- `target` and `pack`: ran with no Docker. `pack`, given a target record in place of a pack, refused it with the
+  format reason.
+- `engine` (0.3.0): compared two TensorRT engines built on the board that day from a public model (FP16 and FP32)
+  with the inventory. Digest, module, L4T and TensorRT passed; JetPack was `UNKNOWN`, so overall `UNKNOWN`. The build
+  records were written by hand.
+- `assess` (0.3.0): gave the same decision for a bundled sample workload as it does off the board.
+- `image`: read registry manifests from the board with no Docker daemon, including
+  `nvcr.io/nvidia/l4t-jetpack:r36.4.0`, resolved to `sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673`
+  at 14:43 UTC. No layer was pulled and nothing from the image ran.
+- `--version`: printed the installed version each time.
+- `doctor`: ran and reported failure, because it looks for Docker and QEMU and the shell had neither. It gave no
+  useful answer there (#120).
+- `smoke`, `gpu-probe` and `report`: did not run anything; they need a container runtime they know. `gpu-probe`
+  printed a sentence shaped like a result although nothing ran (#119).
+- `verify`: not exercised; the session had no input prepared for it (#122).
+
+What this does not establish: any container running on the device, any GPU result from Preflight itself (the engines were built with NVIDIA's own tool, and `engine` compares records,
+it does not run anything), an observed device record, behaviour on a Jetson host shell, a second board or module, or performance.
+`jetson.gpu` is still `REQUIRES_HARDWARE` everywhere.
+
 ## Verified by CI (GitHub Actions, run 27 on `main` at `f1887df`, 2026-10-30)
 
 All 15 jobs passed: https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572. `f1887df` is the last code
@@ -123,5 +163,6 @@ change before v0.1.0; the commit the tag points at adds only this record. The fi
 - Docker Desktop on an Intel Mac, Windows or Linux, and any Docker Desktop run by the maintainers (the macOS runners
   run the unit and install jobs only, without Docker; one Apple Silicon run is reported above, by a contributor),
   rootless Docker, remote Docker contexts (the QEMU check reads the local machine).
-- Any L4T behaviour and everything on a Jetson: CUDA, TensorRT, GPU, device nodes, performance. These are
+- On a Jetson, beyond the one hosted session recorded above: a container run on the device, CUDA, TensorRT, GPU,
+  device nodes, performance, an observed device record, and anything from a Jetson host shell. These are
   `REQUIRES_HARDWARE`. The registry read of one L4T image is verified (above); nothing from that image has run anywhere.
