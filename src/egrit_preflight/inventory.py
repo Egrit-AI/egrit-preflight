@@ -55,7 +55,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     os_name = (os_match.group(1) or os_match.group(2)) if os_match else None
     facts["os"] = _fact(safe.as_str(os_name), "/etc/os-release")
     memory = _read(root, "/proc/meminfo")
-    for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable")):
+    for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable"),
+                       ("swap_total_bytes", "SwapTotal")):
         facts[key] = _fact(_memory_bytes(memory, field), "/proc/meminfo " + field)
     try:
         free = disk_usage(workspace).free
@@ -63,6 +64,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
         free = None
     facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
     facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
+    facts["cudnn"] = package_version(runner, "libcudnn[0-9]*")
+    facts["vpi"] = package_version(runner, "libnvvpi[0-9]*")
     mode = runner(["nvpmodel", "-q"], timeout=5)
     mode_value = None
     if mode.returncode == 0 and not mode.timed_out and not mode.truncated:

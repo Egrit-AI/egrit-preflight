@@ -158,10 +158,13 @@ its installation. The command reads fixed local files and bounded package/power-
 
 `device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
 from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
-Python package installs, running containers, direct GPU access, clock, shared memory and board telemetry, marked `[ok]`, `[x]` or `[!]`,
+Python package installs, running containers, direct GPU access, clock, shared memory, cameras and board telemetry, marked `[ok]`, `[x]` or `[!]`,
 with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
-(opened read-only and closed; no GPU work), `clock`, `shm_total_bytes` and `telemetry`. `telemetry` says only whether
+(opened read-only and closed; no GPU work), `clock`, `shm_total_bytes`, `cameras` (`/dev/video*` names, nothing
+opened), `usb_devices` (a count from sysfs; no ids or names), `limits` (soft open-file and process limits),
+`host_file_mounts` and `telemetry`. The inventory also reads `swap_total_bytes` from `/proc/meminfo` and the installed
+`cudnn` and `vpi` package versions, as it reads CUDA and TensorRT. `telemetry` says only whether
 Jetson telemetry is readable from this process: one `tegrastats --interval 1000` sample, stopped after a fixed 3 seconds
 (the process is killed and reaped), read from a temporary log file as well as its output so pipe buffering cannot hide
 it. It is `true` when a line parses as a tegrastats record, `false` with the reason when the binary is present but

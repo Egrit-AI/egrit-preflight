@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: more read-only facts from the list on #115, additive under the inventory: `swap_total_bytes`,
+  `cudnn` and `vpi` package versions, `cameras` (`/dev/video*` names, nothing opened, with a summary line),
+  `usb_devices` (a count only) and `limits` (soft `RLIMIT_NOFILE` and `RLIMIT_NPROC`). Tested with planted files; not
+  yet verified on hardware (#115).
+
 - `device --json` carries the installed CUDA runtime and TensorRT library package versions under `runtimes`, with each
   query's source and status under `runtime_sources`, so `image --target` compares them (report schema version 1
   unchanged). The README states that the comparison is at major version, why a release page's CUDA `12.6.10` and a

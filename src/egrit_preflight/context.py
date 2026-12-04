@@ -251,9 +251,48 @@ def _telemetry(runner, root, path_env):
     return fact
 
 
+def _cameras(root):
+    try:
+        return sorted("/dev/" + p.name for p in _under(root, "/dev").iterdir()
+                      if re.fullmatch(r"video[0-9]{1,3}", p.name))
+    except OSError:
+        return None
+
+
+def _usb_devices(root):
+    """How many USB devices sysfs lists (entries with a vendor id). Counts only; no ids or names are kept."""
+    try:
+        return sum(1 for p in _under(root, "/sys/bus/usb/devices").iterdir() if (p / "idVendor").exists())
+    except OSError:
+        return None
+
+
+def _limits(getrlimit):
+    if getrlimit is None:
+        return None
+    import resource
+    out = {}
+    for key, name in (("open_files", "RLIMIT_NOFILE"), ("processes", "RLIMIT_NPROC")):
+        number = getattr(resource, name, None)
+        if number is None:
+            out[key] = None
+            continue
+        soft, _hard = getrlimit(number)
+        out[key] = None if soft == resource.RLIM_INFINITY else soft
+    return out
+
+
+def _default_getrlimit():
+    try:
+        import resource
+    except ImportError:
+        return None
+    return resource.getrlimit
+
+
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
                     opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
-                    stat_path=os.stat):
+                    stat_path=os.stat, getrlimit=_default_getrlimit()):
     """The execution-context facts, in the inventory's fact shape."""
     root = Path(root)
     path_env = os.environ.get("PATH", DEFAULT_PATH) if path_env is None else path_env
@@ -292,6 +331,13 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     except OSError:
         shm = None
     facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
+    facts["cameras"] = _fact(_cameras(root), "/dev/video* (names only; nothing opened)")
+    facts["usb_devices"] = _fact(_usb_devices(root), "/sys/bus/usb/devices (count only)")
+    try:
+        limits = _limits(getrlimit)
+    except (OSError, ValueError):
+        limits = None
+    facts["limits"] = _fact(limits, "getrlimit RLIMIT_NOFILE, RLIMIT_NPROC (soft; null means unlimited)")
     evidence = mount_evidence(root)
     facts["host_file_mounts"] = _fact(evidence, "/proc/self/mountinfo (counts only; no path but the release file)",
                                       "/proc/self/mountinfo could not be read")
@@ -406,6 +452,15 @@ def summary(facts):
                  "(changes only if the environment is started with more shared memory)")
     else:
         add("ok", f"Shared memory: /dev/shm is {_size(shm)}")
+
+    cameras = facts.get("cameras", {}).get("value")
+    if cameras is None:
+        add("!", "Cameras: /dev could not be listed")
+    elif cameras:
+        add("ok", f"Cameras: {len(cameras)} video device{'s' if len(cameras) > 1 else ''} visible "
+                  f"({', '.join(cameras[:4])}); not opened")
+    else:
+        add("x", "Cameras: no /dev/video devices visible (changes only if cameras are passed into this environment)")
 
     telemetry = facts.get("telemetry", {})
     if telemetry.get("value") is True:
