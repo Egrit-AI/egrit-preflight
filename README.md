@@ -274,7 +274,7 @@ intended device. Supply a trusted linux/arm64 image containing Python 3 and the 
 libraries. It must already be local unless `--pull` is given. Use `--access cdi` for a configured CDI route,
 or the default `--access nvidia` for NVIDIA runtime registration. Both select device 0.
 
-The fixed probe loads `libcuda.so.1`, calls `cuInit(0)` and `cuDeviceGetCount`, and requires a positive
+When the selected Docker daemon is reachable and the trusted image runs, the fixed probe loads `libcuda.so.1`, calls `cuInit(0)` and `cuDeviceGetCount`, and requires a positive
 device count. Results describe those operations as reported by the trusted image at the selected Docker endpoint.
 Model inference, TensorRT, target identity and performance acceptance remain separate.
 `--timeout` bounds execution; owned containers are removed on timeout/interruption. The probe reuses smoke's
