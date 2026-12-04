@@ -187,7 +187,8 @@ of this repository's target records and keep your reports with a local plan; not
 | `PASS` | Checked and met. The `evidence` field says `observed` (this tool saw it) or `declared` (somebody said so). |
 | `FAIL` | Checked and not met, or a refusal such as an unpinned tag. |
 | `UNKNOWN` | Could not be established. Never treated as a pass. |
-| `REQUIRES_HARDWARE` | Cannot be decided without a physical Jetson. |
+| `NOT_AVAILABLE_HERE` | Cannot run in this environment; says what would change that. In JSON it is `UNKNOWN` with `availability` (see "The outcome vocabulary" in the report contract, linked above). |
+| `REQUIRES_HARDWARE` | Cannot be decided without a physical Jetson, and none is present. |
 
 Exit codes: `0` no FAIL, `1` at least one FAIL, `2` usage error or consent not given, `3` with `--strict`, no FAIL but
 some UNKNOWN, `4` internal error (the tool itself failed: there is no result, and it is not a failed check), `130`
@@ -202,7 +203,7 @@ interrupted.
   once), which container runtimes are on `PATH` (`docker`, `podman`, `nerdctl`, `ctr`, `runc`, `crun`, `apptainer`;
   present, not tested) and whether unprivileged user namespaces are allowed (read from
   `/proc/sys/user/max_user_namespaces` and `/proc/sys/kernel/unprivileged_userns_clone`; none is created). No Docker
-  CLI, or no daemon socket at all, is an environment limit reported as `UNKNOWN`, not `FAIL`; a daemon that is there
+  CLI, or no daemon socket at all, is an environment limit reported as `NOT_AVAILABLE_HERE` (`UNKNOWN` in JSON), not `FAIL`; a daemon that is there
   but refuses or fails stays `FAIL`. Advice never mentions `sudo` where it could not work (inside a container, without
   `sudo` on `PATH`, or with `NoNewPrivs` set). On a Jetson it never sends you to a physical Jetson. It ends with "You
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,

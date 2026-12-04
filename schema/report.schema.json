@@ -388,6 +388,18 @@
             "unknown"
           ],
           "description": "Optional (#131): what the check describes. device: the Jetson itself; environment: the process's own container or host; image: the inspected image; declared-target: a target record's stated values; unknown: not decided. Present only in reports from a live run."
+        },
+        "availability": {
+          "enum": [
+            "NOT_AVAILABLE_HERE"
+          ],
+          "description": "Optional (#135): present when the check could not run in this environment. The outcome stays UNKNOWN (or REQUIRES_HARDWARE for a check that is always that) and evidence stays none; it never accompanies PASS or FAIL. Not a fifth outcome value."
+        },
+        "available_when": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Optional (#135), with availability: the condition that would let the check run. Text for a person."
         }
       }
     }
