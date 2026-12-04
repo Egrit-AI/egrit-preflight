@@ -47,14 +47,17 @@ command you could read or run yourself, and its output can be checked that way. 
 5. **It inspects an image without running it.** `image` reads the registry manifest and reports the architecture,
    whether the reference is pinned by digest, any SBOM or provenance listed, and the L4T release the image declares,
    against a target. Nothing is pulled.
-6. **It leaves a record, not a screen.** `--json` gives a structured, versioned report that another person or tool
+6. **It leaves a record, not a screen.** `--json` gives structured, versioned output that another person or tool
    can check later. A terminal session is gone when it closes.
 7. **It is the same every time.** Two people on two machines get answers that can be compared.
 8. **It packages what it found for the next step.** `device --json` writes a target record that `image --target`
-   and `engine --target` take as they are, and every report follows a published
-   [schema](https://github.com/Egrit-AI/egrit-preflight/blob/main/schema/report.schema.json). So the next layer, a CI
-   job, a deployment tool or a reviewer, reads the same file you did, with each fact's source and status still
-   attached, and nobody retypes a version number from a screen.
+   takes as it is: a handoff from the device to the build machine. `report --json` writes a report that follows the
+   published report v1
+   [schema](https://github.com/Egrit-AI/egrit-preflight/blob/main/schema/report.schema.json). Not every `--json`
+   output is a report: a target record is its own format, and `gpu-probe --json` emits a separate `gpu-probe/1`
+   diagnostic outside report v1, so validate each against its own contract. The next layer, a CI job, a deployment
+   tool or a reviewer, reads the same file you did, with each fact's source and status still attached, and nobody
+   retypes a version number from a screen.
 
 So think of it as a careful colleague's checklist, with the judgement about what each answer does and does not prove
 built in. That judgement is the point; the commands are free to anyone.
