@@ -134,8 +134,8 @@ The report's fields and the guarantees a program reading it can rely on: [docs/r
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).
-A companion record for a vendor-customised device, one identified hardware and software configuration at a time, which
-no command reads yet: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/vendor-target-profile.md).
+A companion record for a vendor-customised device, one identified hardware and software configuration at a time,
+which `target --from-profile PROFILE` reads and turns into a declared target record: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/vendor-target-profile.md).
 Optional and separate, not publicly released yet: Egrit's developer client, which can help an AI assistant choose one
 of this repository's target records and keep your reports with a local plan; nothing here needs it. See
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md#optional-egrit-alongside-preflight).
@@ -168,6 +168,9 @@ interrupted.
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,
   starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `target --from-profile PROFILE`: reads a vendor target profile, refuses it whole with every reason if anything is
+  wrong, and otherwise prints the target record it supports for `image --target`, graded `declared`, naming the profile
+  and every source used. What the profile does and does not establish goes to standard error.
 - `target --list [--json]`: every bundled record, with JetPack, Jetson Linux, CUDA, TensorRT and the source and
   retrieval date of each. `target --nearest [--l4t X.Y.Z] [--json]`: the bundled records either side of this device's
   Jetson Linux (or the version given), with each field set against the device's. A neighbour is never this device's

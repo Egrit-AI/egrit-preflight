@@ -3,6 +3,7 @@
 130 interrupted."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import sys
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment, engine
 from . import catalogue
+from . import profile as profilemod
 from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
 from . import outcomes as o
@@ -145,6 +147,9 @@ def build_parser():
     which.add_argument("--nearest", action="store_true",
                        help="the bundled records either side of this device's Jetson Linux (or --l4t); neighbours, "
                             "never this device's release")
+    which.add_argument("--from-profile", metavar="PROFILE",
+                       help="read a vendor target profile (docs/vendor-target-profile.md) and print the target record "
+                            "it supports, graded declared; a profile with any problem is refused with every reason")
     target.add_argument("--l4t", help="with --nearest: a Jetson Linux version such as 36.4.7, instead of this device's")
     target.add_argument("--json", action="store_true", help="with --list or --nearest: print JSON")
 
@@ -263,6 +268,39 @@ def main(argv=None, out=None, err=None, **hooks):
         print(f"egrit-preflight: internal error ({type(exc).__name__}); no result was produced. "
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
+
+
+def _target_from_profile(path, out, err):
+    """A vendor target profile, read by the reference reader (#128). The record goes to standard output, so it can be
+    saved for image --target; what the profile does and does not establish goes to standard error."""
+    try:
+        raw = safe.read_small_file(path, limit=profilemod.MAX_PROFILE_BYTES + 1)
+    except OSError as exc:
+        print("Profile: " + _file_problem(exc), file=err)
+        return 2
+    doc, problems = profilemod.load_profile(raw)
+    if doc is None:
+        print(f"Profile refused: {safe.clean(path)} is not an acceptable vendor target profile. Nothing from it is "
+              "used. Every reason:", file=err)
+        for problem in problems:
+            print(safe.clean(f"  - {problem}"), file=err)
+        return 1
+    record = profilemod.to_target_record(doc)
+    record["profile"] = {"file": os.path.basename(path), "file_sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                         **{k: doc["identity"][k] for k in ("vendor", "product", "model", "profile_revision")}}
+    out.write(json.dumps(record, indent=2) + "\n")
+    assessed = profilemod.assess_profile(doc)
+    print(safe.clean(f"Vendor target profile {path}: {record['name']}. Every fact is the vendor's statement, graded "
+                     "declared; none is promoted to observed."), file=err)
+    for c in assessed["checks"]:
+        print(safe.clean(f"  [{MARK[c['outcome']]}] {c['id']}: {c['summary']}"), file=err)
+    for s in record["sources"]:
+        print(safe.clean(f"  source: {s['what']}, {s['url'] or 'observed, no URL'} (retrieved {s['retrieved']})"),
+              file=err)
+    print("A fact written \"not established\" gives UNKNOWN in image --target. Profile complete: "
+          f"{'yes' if assessed['complete'] else 'no'} (whether it is fully and consistently written; not a "
+          "compatibility result).", file=err)
+    return 0
 
 
 def _engine_record(args, out, err, hooks):
@@ -429,6 +467,8 @@ def _run(args, out, err, hooks):
         if args.l4t and not args.nearest:
             print("--l4t goes with --nearest", file=err)
             return 2
+        if args.from_profile:
+            return _target_from_profile(args.from_profile, out, err)
         if args.list:
             if args.json:
                 out.write(json.dumps({"format": "egrit-preflight.target-list/1", "records": catalogue.listing()},

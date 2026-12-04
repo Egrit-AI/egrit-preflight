@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `target --from-profile PROFILE` reads a vendor target profile (#128), the one vendor-side format of record. A
+  profile with any problem is refused whole with every reason; otherwise the command prints the declared target record
+  it supports for `image --target`, naming the profile and every source, and never promotes a fact to observed. The
+  bundled `target-reference/1` files `assess` reads are documented as maintainer-curated package data, not a vendor
+  input format.
+
 - `engine --record ENGINE [-o FILE]` writes the build record on the building machine (#127): it hashes the engine
   file (never loads or runs it) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the readers `device
   --inventory` uses, each with its source; a fact it cannot read is `null` with the reason and compares `UNKNOWN`.
