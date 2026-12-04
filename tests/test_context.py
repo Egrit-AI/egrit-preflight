@@ -224,6 +224,11 @@ class ContextTests(unittest.TestCase):
             fact = collect_context(RecordingRunner([]), Path(directory), **hooks_2026_12_04())["capabilities"]
         self.assertEqual((fact["value"], fact["status"]), (None, "unknown"))
 
+    def test_nearly_full_mask_still_reports_limited_capabilities(self):
+        caps = [name for name in context.CAPABILITIES if name != "CAP_SYS_ADMIN"]
+        caps.append("CAP_63")
+        self.assertIn("Privileged operations: limited to", "\n".join(summary({"capabilities": {"value": caps}})))
+
     def test_host_like_case(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -247,7 +252,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(facts["python_environments"]["value"], {"venv": True, "ensurepip": False, "pip": True})
         self.assertEqual(facts["gpu_device_nodes"]["value"]["/dev/nvmap"], "openable")
         text = "\n".join(summary(facts))
-        for expected in ("[!] No container marker found", "[ok] Privileged operations: this process has the full set",
+        for expected in ("[!] No container marker found", "[ok] Privileged operations: all capabilities recognised by this inventory are effective",
                          "[ok] Install Python packages: pip is available", "[ok] Run containers",
                          "[!] Reach the GPU directly: only some GPU device nodes are usable",
                          "[ok] Clock: local time is UTC", "[ok] Shared memory: /dev/shm is 4 GiB"):

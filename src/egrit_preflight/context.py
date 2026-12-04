@@ -261,8 +261,8 @@ def summary(facts):
     elif not caps:
         add("x", "Privileged operations: this process has no Linux capabilities "
                  "(changes only if whoever starts this environment grants some)")
-    elif len(caps) >= 38:
-        add("ok", "Privileged operations: this process has the full set of Linux capabilities")
+    elif set(CAPABILITIES).issubset(caps):
+        add("ok", "Privileged operations: all capabilities recognised by this inventory are effective")
     else:
         shown = ", ".join(caps[:4]) + (f" and {len(caps) - 4} more" if len(caps) > 4 else "")
         add("ok", "Privileged operations: limited to " + shown)
