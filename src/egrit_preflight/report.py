@@ -7,6 +7,7 @@ import os
 import platform
 from copy import deepcopy
 
+from .envid import scope_check
 from . import __version__
 from . import outcomes as o
 from . import safe
@@ -55,7 +56,9 @@ def _target_sha256(image, target_path):
     return file_sha256(target_path) if target_path else None
 
 
-def build_report(doctor, image=None, smoke=None, target_path=None, env=os.environ, now=None):
+def build_report(doctor, image=None, smoke=None, target_path=None, env=os.environ, now=None, environment=None):
+    """`environment` (#131), when given, adds the optional environment block and a scope on every check. A live run
+    gives it; stored fixtures and examples are built without it and stay unchanged."""
     sections = {"doctor": doctor["checks"]}
     if image:
         sections["image"] = image["checks"]
@@ -100,6 +103,10 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
             "telemetry": "none; this tool sends nothing anywhere",
         },
     }
+    if environment is not None:
+        report["environment"] = environment
+        for c in report["checks"]:
+            c["scope"] = scope_check(c)
     # Keep this evidence snapshot separate from the caller's mutable input and the standing defaults.
     return deepcopy(report)
 

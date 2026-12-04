@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -89,6 +89,13 @@ validate the JSON shape, not the reported machine or Docker installation.
 | `evidence` | `observed`, `declared` or `none`. |
 | `summary` | One sentence for a person. |
 | `detail`, `remediation`, `command` | Optional. Free text or data from the machine, the image or a registry. See the allowlist. |
+| `scope` | Optional (#131), in reports from a live run: what the check describes. `device`, `environment` (the container or host the tool ran in), `image`, `declared-target` (a target record's stated values) or `unknown`. Not in the allowlist. |
+
+A report from a live run may also carry a top-level `environment` block (#131): `kind` (`container` or `host`),
+`started_at`, `id` and `id_inputs`. `id` is a SHA-256 of the inputs named in `id_inputs` (host name, boot id, start
+time) and includes none of them. Two reports with the same `id` came from one environment; the id does not
+authenticate a host. Both additions are optional: the committed fixtures and the example carry neither, and a reader
+that does not know them is unaffected.
 
 `runtime.cuda` and `runtime.tensorrt` carry, in `detail`, where the image's version came from. `image_source` is
 `declared` (an environment variable: `declared.variable` and `declared.value`), `observed_in_image` (installed packages

@@ -3,14 +3,20 @@
 130 interrupted."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import sys
-from importlib.resources import files
+from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment, engine
+from . import capture as capturemod
+from . import catalogue
+from . import envid
+from . import profile as profilemod
+from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
 from . import outcomes as o
 from . import pack as packmod
@@ -26,7 +32,6 @@ from .image import DIGEST_RE, inspect_image, valid_reference
 from .runner import LocalDockerUnavailable, local_docker
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
 
-JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
 
 MARK = {o.PASS: "PASS", o.FAIL: "FAIL", o.UNKNOWN: "UNKNOWN", o.REQUIRES_HARDWARE: "REQUIRES_HARDWARE"}
 
@@ -91,16 +96,21 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report,capture}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
         sp.add_argument("--strict", action="store_true", help="exit 3 if any check is UNKNOWN")
 
-    eng = sub.add_parser("engine", help="compare recorded engine build facts with a target inventory")
+    eng = sub.add_parser("engine", help="compare recorded engine build facts with a target inventory, or write "
+                                        "the build record on the building machine")
     common(eng)
     for arg in ("engine", "build-record", "target"):
-        eng.add_argument("--" + arg, required=True)
+        eng.add_argument("--" + arg, help="(compare) required with the other two")
+    eng.add_argument("--record", metavar="ENGINE",
+                     help="write a build record for this engine file from the facts readable on this machine; the "
+                          "file is only hashed")
+    eng.add_argument("-o", "--output", help="with --record: write the record to this new file (never overwritten)")
 
     d = sub.add_parser("doctor", help="check Docker, Buildx and ARM64 execution support (read-only)")
     common(d)
@@ -132,8 +142,19 @@ def build_parser():
     gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
     gpu.add_argument("--json", action="store_true")
 
-    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON")
-    target.add_argument("--jetpack", required=True, choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON, list them, "
+                                           "or show the nearest ones to a Jetson Linux release")
+    which = target.add_mutually_exclusive_group(required=True)
+    which.add_argument("--jetpack", choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    which.add_argument("--list", action="store_true", help="list every bundled record with its source and date")
+    which.add_argument("--nearest", action="store_true",
+                       help="the bundled records either side of this device's Jetson Linux (or --l4t); neighbours, "
+                            "never this device's release")
+    which.add_argument("--from-profile", metavar="PROFILE",
+                       help="read a vendor target profile (docs/vendor-target-profile.md) and print the target record "
+                            "it supports, graded declared; a profile with any problem is refused with every reason")
+    target.add_argument("--l4t", help="with --nearest: a Jetson Linux version such as 36.4.7, instead of this device's")
+    target.add_argument("--json", action="store_true", help="with --list or --nearest: print JSON")
 
     pk = sub.add_parser("pack", help="check a target-record pack offline: format, digest and validity dates")
     pk.add_argument("pack", help="the pack file")
@@ -184,6 +205,21 @@ def build_parser():
     r.add_argument("--yes", action="store_true")
     r.add_argument("-o", "--output", help="write the report to this file; print a short summary instead, or the whole report as well with --json")
     common(r)
+    cap = sub.add_parser("capture", help="run the read-only commands once and write one bundle that can leave the "
+                                         "machine, with a hash line and a paste-safe form")
+    cap.add_argument("-d", "--directory", help="the new bundle directory (default preflight-capture-<UTC time>); "
+                                               "never an existing path")
+    cap.add_argument("--image", help="also inspect this digest-pinned image from the local Docker only (no registry)")
+    cap.add_argument("--engine", help="also compare this engine (with --build-record and --engine-target)")
+    cap.add_argument("--build-record", help="the engine's build record")
+    cap.add_argument("--engine-target", help="the inventory or target record to compare the engine with")
+    cap.add_argument("--workload", help="also assess this declared workload (with --assess-target)")
+    cap.add_argument("--assess-target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION),
+                     help="the target for --workload")
+    cap.add_argument("--paste", action="store_true",
+                     help="also print the bundle as narrow, numbered, checksummed lines for copying from a console")
+    cap.add_argument("--restore", metavar="FILE",
+                     help="rebuild a bundle from pasted text (FILE, or - for standard input) into -d DIRECTORY")
     return p
 
 
@@ -192,7 +228,7 @@ BARE_USAGE = {
     "image": lambda: ("usage: egrit-preflight image --image REFERENCE [--target FILE]\n"
                       "Inspects an image without pulling or running it, for example:\n"
                       "  egrit-preflight image --image ubuntu:24.04@sha256:<digest>"),
-    "target": lambda: ("usage: egrit-preflight target --jetpack VERSION\n"
+    "target": lambda: ("usage: egrit-preflight target (--jetpack VERSION | --list | --nearest [--l4t X.Y.Z]) [--json]\n"
                        "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)),
     "pack": lambda: ("usage: egrit-preflight pack PACK_FILE [--sha256 HEX] [--record ID] [--json]\n"
                      "Checks a target-record pack offline: format, digest and validity dates."),
@@ -252,11 +288,207 @@ def main(argv=None, out=None, err=None, **hooks):
         return 4
 
 
+def _environment(hooks):
+    """The environment block (#131); tests pass `environment` to fix it."""
+    if "environment" in hooks:
+        return hooks["environment"]
+    return envid.environment(Path(hooks.get("root") or "/"))
+
+
+def _environment_line(env):
+    started = f", started {env['started_at']}" if env.get("started_at") else ""
+    identity = f", id {env['id'][:19]}…" if env.get("id") else ", id not established"
+    return f"Environment: {env['kind']}{started}{identity} (compares outputs; does not authenticate the host)"
+
+
+def _capture_restore(args, out, err):
+    if not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
+                                  args.paste)):
+        print("usage: egrit-preflight capture --restore FILE -d NEW_DIRECTORY", file=err)
+        return 2
+    try:
+        text = sys.stdin.read() if args.restore == "-" else \
+            safe.read_small_file(args.restore, limit=4 * capturemod.MAX_RESTORE_BYTES).decode("utf-8", "replace")
+    except OSError as exc:
+        print("Restore: " + _file_problem(exc), file=err)
+        return 2
+    try:
+        digest = capturemod.restore(text, args.directory)
+    except capturemod.Damaged as exc:
+        print(safe.clean(f"Restore failed, nothing was written: {exc}"), file=err)
+        return 1
+    except FileExistsError:
+        print(f"Restore: {safe.clean(args.directory)} already exists; choose a new directory", file=err)
+        return 2
+    print(f"capture {digest} {safe.clean(args.directory)} (restored; every file agrees with SHA256SUMS)", file=out)
+    return 0
+
+
+def _capture(args, out, err, hooks):
+    """capture (#129): the read-only commands once, into one bundle."""
+    if args.restore:
+        return _capture_restore(args, out, err)
+    engine_inputs = (args.engine, args.build_record, args.engine_target)
+    if any(engine_inputs) and not all(engine_inputs) or bool(args.workload) != bool(args.assess_target):
+        print("capture: --engine needs --build-record and --engine-target; --workload needs --assess-target", file=err)
+        return 2
+    now = hooks.get("now")
+    directory = Path(args.directory) if args.directory else capturemod.default_directory(now)
+    if os.path.lexists(directory):
+        print(f"capture: {safe.clean(directory)} already exists; choose a new directory", file=err)
+        return 2
+    runner, root = hooks.get("runner"), Path(hooks.get("root") or "/")
+    kw = {"runner": runner} if runner else {}
+    home = Path(hooks.get("home") or os.path.expanduser("~"))
+    docker_dir_before = (home / ".docker").exists()
+    results, steps = {}, {}
+
+    results["device-inventory"] = collect_inventory(root=root, workspace=".", **kw)
+    results["device-container-readiness"] = inspect_readiness(**kw)
+
+    if not args.image:
+        steps["image"] = capturemod.not_run("not requested: give --image REF@sha256:DIGEST")
+    elif not (valid_reference(args.image) and DIGEST_RE.search(args.image)):
+        steps["image"] = capturemod.not_run("the image reference is not pinned by digest; capture inspects only a "
+                                            "digest-pinned image in the local Docker, with no registry lookup")
+    else:
+        try:
+            if runner:
+                results["image"] = inspect_image(args.image, None, True, runner=runner, local_only=True)
+            else:
+                with local_docker() as local_runner:
+                    results["image"] = inspect_image(args.image, None, True, runner=local_runner, local_only=True)
+        except LocalDockerUnavailable as exc:
+            steps["image"] = capturemod.not_run(f"the local Docker could not be used: {safe.clean(exc)}")
+
+    if not args.engine:
+        steps["engine"] = capturemod.not_run("not requested: give --engine, --build-record and --engine-target")
+    else:
+        try:
+            checks = engine.compare(args.engine, args.build_record, args.engine_target)
+            results["engine"] = {"checks": checks, "overall": o.overall(checks)}
+        except (ValueError, OSError) as exc:
+            steps["engine"] = capturemod.not_run(
+                "an input could not be read: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                  else safe.clean(str(exc))))
+
+    if not args.workload:
+        steps["assess"] = capturemod.not_run("not requested: give --workload and --assess-target")
+    else:
+        try:
+            workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
+            if not (isinstance(workload, dict) and "format" in workload):
+                raise ValueError("capture assesses a version 2 workload only")
+            results["assess"] = assessment_v2.assess(workload, args.assess_target)
+        except (ValueError, OSError) as exc:
+            steps["assess"] = capturemod.not_run(
+                "the workload could not be read or assessed: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                                   else safe.clean(str(exc))))
+
+    try:
+        digest, written = capturemod.write_bundle(directory, results, steps, _environment(hooks), now)
+    except FileExistsError:
+        print(f"capture: {safe.clean(directory)} already exists; choose a new directory", file=err)
+        return 2
+    except OSError as exc:
+        print("capture: " + _file_problem(exc), file=err)
+        return 2
+    print(f"capture {digest} {safe.clean(directory)}", file=out)
+    for name, step in sorted(steps.items()):
+        state = f"ran, {step['file']}" if step["ran"] else "not run: " + step["reason"]
+        print(safe.clean(f"  {name}: {state}"), file=out)
+    extra = []
+    if not docker_dir_before and (home / ".docker").exists():
+        extra.append((home / ".docker", "created by the Docker client during the run, not by capture"))
+    for line in capturemod.footprint(written, extra):
+        print(safe.clean(line), file=out)
+    if args.paste:
+        for line in capturemod.paste_lines(directory):
+            print(line, file=out)
+    return 0
+
+
+def _target_from_profile(path, out, err):
+    """A vendor target profile, read by the reference reader (#128). The record goes to standard output, so it can be
+    saved for image --target; what the profile does and does not establish goes to standard error."""
+    try:
+        raw = safe.read_small_file(path, limit=profilemod.MAX_PROFILE_BYTES + 1)
+    except OSError as exc:
+        print("Profile: " + _file_problem(exc), file=err)
+        return 2
+    doc, problems = profilemod.load_profile(raw)
+    if doc is None:
+        print(f"Profile refused: {safe.clean(path)} is not an acceptable vendor target profile. Nothing from it is "
+              "used. Every reason:", file=err)
+        for problem in problems:
+            print(safe.clean(f"  - {problem}"), file=err)
+        return 1
+    record = profilemod.to_target_record(doc)
+    record["profile"] = {"file": os.path.basename(path), "file_sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                         **{k: doc["identity"][k] for k in ("vendor", "product", "model", "profile_revision")}}
+    out.write(json.dumps(record, indent=2) + "\n")
+    assessed = profilemod.assess_profile(doc)
+    print(safe.clean(f"Vendor target profile {path}: {record['name']}. Every fact is the vendor's statement, graded "
+                     "declared; none is promoted to observed."), file=err)
+    for c in assessed["checks"]:
+        print(safe.clean(f"  [{MARK[c['outcome']]}] {c['id']}: {c['summary']}"), file=err)
+    for s in record["sources"]:
+        print(safe.clean(f"  source: {s['what']}, {s['url'] or 'observed, no URL'} (retrieved {s['retrieved']})"),
+              file=err)
+    print("A fact written \"not established\" gives UNKNOWN in image --target. Profile complete: "
+          f"{'yes' if assessed['complete'] else 'no'} (whether it is fully and consistently written; not a "
+          "compatibility result).", file=err)
+    return 0
+
+
+def _engine_record(args, out, err, hooks):
+    if args.engine or args.build_record or args.target:
+        print("--record writes a build record; it does not take --engine, --build-record or --target", file=err)
+        return 2
+    try:
+        built = engine.record(args.record, runner=hooks.get("runner"), root=hooks.get("root"), now=hooks.get("now"))
+    except (ValueError, OSError) as exc:
+        print("Engine record: " + (_file_problem(exc) if isinstance(exc, OSError) else safe.clean(str(exc))), file=err)
+        return 2
+    text = json.dumps(built, indent=2) + "\n"
+    if args.output:
+        try:
+            with open(args.output, "x", encoding="utf-8") as stream:
+                stream.write(text)
+        except FileExistsError:
+            print(f"Engine record: {safe.clean(args.output)} already exists; choose a new file", file=err)
+            return 2
+        except OSError as exc:
+            print("Engine record: " + _file_problem(exc), file=err)
+            return 2
+        unknown = [name for name, fact in built["facts"].items() if fact["value"] is None]
+        print(f"Build record written to {safe.clean(args.output)} for {built['engine_sha256']}", file=out)
+        for name, fact in built["facts"].items():
+            value = fact["value"] if fact["value"] is not None else "null (" + (fact["reason"] or "unavailable") + ")"
+            print(safe.clean(f"  {name}: {value}  [{fact['source']}]"), file=out)
+        print(built["scope"], file=out)
+    else:
+        out.write(text)
+        unknown = [name for name, fact in built["facts"].items() if fact["value"] is None]
+    return 3 if args.strict and unknown else 0
+
+
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
 
+    if args.command == "capture":
+        return _capture(args, out, err, hooks)
+
     if args.command == "engine":
+        if args.record:
+            return _engine_record(args, out, err, hooks)
+        missing = [f"--{a}" for a in ("engine", "build-record", "target") if not getattr(args, a.replace("-", "_"))]
+        if missing or args.output:
+            print("usage: egrit-preflight engine --engine FILE --build-record FILE --target FILE [--json] [--strict]\n"
+                  "   or: egrit-preflight engine --record ENGINE [-o FILE] [--strict]"
+                  + (f"\nMissing: {', '.join(missing)}" if missing else "\n-o goes with --record"), file=err)
+            return 2
         try:
             checks = engine.compare(args.engine, args.build_record, args.target)
         except (ValueError, OSError) as exc:
@@ -317,9 +549,11 @@ def _run(args, out, err, hooks):
                 for reason in refused.reasons:
                     print(safe.clean("  - " + reason), file=out)
             return 3
+        record["environment"] = _environment(hooks)
         if args.json:
             print(json.dumps(record, indent=2), file=out)
         else:
+            print(safe.clean(_environment_line(record["environment"])), file=out)
             if record["observation"].get("partial"):
                 print(safe.clean(f"Observed (partial, from inside a container): Jetson Linux "
                                  f"{record['software']['jetson_linux']}; JetPack and the board are not recorded"),
@@ -339,10 +573,13 @@ def _run(args, out, err, hooks):
             record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, **kw)
         else:
             record = inspect_device(**kw)
+            record["environment"] = _environment(hooks)
         if args.inventory and not args.json:
             for line in context_summary(record["inventory"]["facts"]):
                 print(safe.clean(line), file=out)
             print(file=out)
+        if not args.json:
+            print(safe.clean(_environment_line(record["environment"])), file=out)
         if args.container_readiness:
             record["container_readiness"] = inspect_readiness(**kw)
         software = record["software"]
@@ -364,6 +601,8 @@ def _run(args, out, err, hooks):
                     elif isinstance(value, (dict, list)):
                         value = json.dumps(value)
                     print(safe.clean(f"{name}: {value}"), file=out)
+                    if fact.get("scope_reason"):
+                        print(safe.clean(f"    scope: {fact['scope']} ({fact['scope_reason']})"), file=out)
                 print(record["inventory"]["scope"], file=out)
         if args.container_readiness:
             readiness = record["container_readiness"]
@@ -373,7 +612,39 @@ def _run(args, out, err, hooks):
         return 3 if args.strict and unknown else 0
 
     if args.command == "target":
-        record = files("egrit_preflight").joinpath("targets").joinpath(f"jetpack-{args.jetpack}.json").read_bytes()
+        if args.l4t and not args.nearest:
+            print("--l4t goes with --nearest", file=err)
+            return 2
+        if args.from_profile:
+            return _target_from_profile(args.from_profile, out, err)
+        if args.list:
+            if args.json:
+                out.write(json.dumps({"format": "egrit-preflight.target-list/1", "records": catalogue.listing()},
+                                     indent=2) + "\n")
+            else:
+                for line in catalogue.listing_text():
+                    print(line, file=out)
+            return 0
+        if args.nearest:
+            if args.l4t:
+                device, source = {"jetson_linux": args.l4t.strip()}, "from --l4t"
+            else:
+                found = inspect_device(**kw)
+                device = dict(found["software"], **{k: found["runtimes"].get(k) for k in ("cuda", "tensorrt")})
+                source = "read from /etc/nv_tegra_release on this machine"
+            result = catalogue.nearest(device, source)
+            if result is None:
+                print("No Jetson Linux version to compare: " + (
+                    f"{safe.clean(args.l4t)} is not a version such as 36.4.7" if args.l4t else
+                    "/etc/nv_tegra_release could not be read here; give --l4t X.Y.Z"), file=err)
+                return 2
+            if args.json:
+                out.write(json.dumps(result, indent=2) + "\n")
+            else:
+                for line in catalogue.nearest_text(result):
+                    print(safe.clean(line), file=out)
+            return 0
+        record = catalogue.record_bytes(args.jetpack)
         if hasattr(out, "buffer"):
             out.buffer.write(record)
         else:
@@ -435,7 +706,7 @@ def _run(args, out, err, hooks):
     if args.command == "doctor":
         doc = run_doctor(**kw)
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(doc)))
+            out.write(reportmod.dumps(reportmod.build_report(doc, environment=_environment(hooks))))
         else:
             _doctor_environment(doc["environment"], out)
             _human("Host: {os}/{architecture}; ARM64 mode: ".format(**doc["host"]) + doc["arm64_execution_mode"],
@@ -448,7 +719,8 @@ def _run(args, out, err, hooks):
                             pack_sha256=args.target_pack_sha256, **kw)
         checks = img["checks"]
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), image=img, target_path=args.target)))
+            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), image=img, target_path=args.target,
+                                                             environment=_environment(hooks))))
         else:
             _human(f"Image: {args.image}  digest: {img['digest'] or 'unknown'}", checks, out)
         return _exit(checks, args.strict)
@@ -458,7 +730,8 @@ def _run(args, out, err, hooks):
             return _consent_refusal(args, err)
         sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable, module=args.module, **kw)
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), smoke=sm)))
+            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), smoke=sm,
+                                                             environment=_environment(hooks))))
         else:
             title = sm.get("reason") or f"Smoke ({sm['platform']}, test: {args.test}) digest: {sm['digest'] or 'unknown'}"
             _human(title, sm["checks"], out)
@@ -490,7 +763,7 @@ def _run(args, out, err, hooks):
                             pack_sha256=args.target_pack_sha256, **kw) if args.image else None
         sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
                        module=args.module, **kw) if args.smoke else None
-    rep = reportmod.build_report(doc, img, sm, args.target)
+    rep = reportmod.build_report(doc, img, sm, args.target, environment=_environment(hooks))
     text = reportmod.dumps(rep)
     if args.output:
         try:

@@ -26,7 +26,7 @@ PERMISSION_HELP_NO_SUDO = (
 # Container runtimes doctor looks for on PATH, besides Docker (#120). Found means present, not working.
 OTHER_RUNTIMES = ("podman", "nerdctl", "ctr", "runc", "crun", "apptainer")
 L4T_RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
-ALWAYS = ("device", "target", "pack", "verify", "engine")
+ALWAYS = ("device", "target", "pack", "verify", "engine", "capture")
 
 
 def _read_text(root, path):

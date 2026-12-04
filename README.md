@@ -134,8 +134,8 @@ The report's fields and the guarantees a program reading it can rely on: [docs/r
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).
-A companion record for a vendor-customised device, one identified hardware and software configuration at a time, which
-no command reads yet: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/vendor-target-profile.md).
+A companion record for a vendor-customised device, one identified hardware and software configuration at a time,
+which `target --from-profile PROFILE` reads and turns into a declared target record: [docs/vendor-target-profile.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/vendor-target-profile.md).
 Optional and separate, not publicly released yet: Egrit's developer client, which can help an AI assistant choose one
 of this repository's target records and keep your reports with a local plan; nothing here needs it. See
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md#optional-egrit-alongside-preflight).
@@ -168,6 +168,18 @@ interrupted.
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,
   starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `target --from-profile PROFILE`: reads a vendor target profile, refuses it whole with every reason if anything is
+  wrong, and otherwise prints the target record it supports for `image --target`, graded `declared`, naming the profile
+  and every source used. What the profile does and does not establish goes to standard error.
+- `target --list [--json]`: every bundled record, with JetPack, Jetson Linux, CUDA, TensorRT and the source and
+  retrieval date of each. `target --nearest [--l4t X.Y.Z] [--json]`: the bundled records either side of this device's
+  Jetson Linux (or the version given), with each field set against the device's. A neighbour is never this device's
+  release: JetPack stays `UNKNOWN`, and no command uses a neighbour unless you export it with `--jetpack`, as a
+  declared record. For a board on Jetson Linux 36.4.7, which no bundled record covers:
+
+  ```bash
+  egrit-preflight target --nearest --l4t 36.4.7
+  ```
 - `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
   `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See
@@ -198,6 +210,21 @@ interrupted.
   ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
   output. The report itself is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary;
   `--json` prints the whole report to standard output, with or without `-o`. With neither, a text summary is printed.
+- `capture [-d DIR] [--image REF@sha256:DIGEST] [--engine FILE --build-record FILE --engine-target FILE]
+  [--workload FILE --assess-target TARGET] [--paste]`: runs `device --inventory` and `device --container-readiness`,
+  and the other steps where their inputs are given, once, and writes one new directory: a JSON file per step that ran,
+  `manifest.json` (what ran, what did not and why, and the environment: container or not, the container marker's
+  time, hashed host name and boot id) and `SHA256SUMS`. It prints one hash line, `capture sha256:<hex> DIR`, the
+  SHA-256 of `SHA256SUMS`, so a person who can copy only one line can still tie a later copy of the bundle to the run.
+  It ends with a footprint: every path it wrote, and that it installed nothing and used no network. `image` here reads
+  only the local Docker, never a registry. `--paste` also prints the bundle as numbered, checksummed lines under 80
+  characters, for consoles with no file export; `capture --restore FILE -d DIR` rebuilds a byte-identical bundle from
+  them, or fails, writes nothing and names the damaged line:
+
+  ```bash
+  egrit-preflight capture --paste
+  egrit-preflight capture --restore pasted.txt -d bundle
+  ```
 
 ### What version is my Jetson running?
 
@@ -243,9 +270,23 @@ security log); no other `sudo` command is ever run. Preflight installs, starts a
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
 
+**Scope and environment identity** (#131, optional fields). Each inventory fact that was read carries `scope`: what it
+describes, one of `device`, `environment` (this process's own container or host), `image`, `declared-target`, or
+`unknown` when that cannot be decided, with `scope_reason` where it is not obvious. Jetson Linux read through a
+read-only host mount from inside a container is `device`; the same file in the container's own filesystem is
+`environment`. Package versions are `environment`; the board name, kernel and memory, which the kernel gives every
+process alike, are `device`. A fact that was not read has no scope. The inventory, `device --json`, `device --observe`,
+JSON reports and `capture` also carry an `environment` block: `kind` (container or host), `started_at` (when process 1
+started, where readable) and `id`, a SHA-256 of the host name, boot id and start time. Two outputs from one
+environment share the id; a reconnect that lands in another container gives another. The id includes none of its
+inputs and does not authenticate a host. Report checks carry `scope` too, and text output shows the environment once.
+Not yet verified on hardware.
+
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
-module, JetPack, Jetson Linux and TensorRT fields before a device run.
+module, JetPack, Jetson Linux and TensorRT fields before a device run. Write the build record on the machine that
+built the engine with `egrit-preflight engine --record ENGINE -o build.json`, rather than typing it: it hashes the
+engine without loading it and reads the same facts as `device --inventory`.
 
 On the Jetson itself, `egrit-preflight device --observe --json > observed.json` writes a target record with
 `status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in
@@ -346,6 +387,9 @@ inputs are in [examples/kit](https://github.com/Egrit-AI/egrit-preflight/blob/ma
 discarded. `scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
 entries, owner 0:0). Still to come on #122: an arm64 root filesystem for rootless runs, a small ONNX model for
 `engine`, and publishing the kit from the release workflow. Not yet verified on hardware.
+
+On a hosted board, a lent kit or someone else's bench, read [Testing on a board you do not control](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/a-board-you-do-not-control.md)
+first: what to bring, what to expect, how to get results off the board and how to leave it clean.
 
 ## Free and open source
 

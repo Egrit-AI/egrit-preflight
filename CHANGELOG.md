@@ -5,6 +5,38 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `docs/a-board-you-do-not-control.md` (#132): a guide for a session on a hosted board, a lent kit or someone
+  else's bench, written from the first hardware session and linked from the README. It names no supplier.
+
+- Scope and environment identity (#131), optional fields on report version 1. Each inventory fact that was read
+  carries `scope` (`device`, `environment`, `image`, `declared-target` or `unknown`) and a `scope_reason` where it is
+  not obvious; a fact not read carries none. The inventory, `device --json`, `device --observe`, JSON reports from a
+  live run and `capture` carry an `environment` block whose `id` is a SHA-256 of the host name, boot id and start
+  time, naming its inputs and including none of them. Report checks from a live run carry `scope`. The schema accepts
+  both; committed fixtures and examples are unchanged. Not yet verified on hardware.
+
+- `capture` (#129) runs the read-only commands once and writes one bundle that can leave the machine: a file per
+  step, a manifest recording each step that did not run with its reason, the environment it ran in, and `SHA256SUMS`.
+  It prints a single hash line for the bundle and a footprint of every path it wrote. `--paste` prints the bundle as
+  narrow, numbered, checksummed lines, and `capture --restore` rebuilds it byte for byte or names the damaged line. No
+  network use, no install, no privileged operation; `image` reads the local Docker only.
+
+- `target --from-profile PROFILE` reads a vendor target profile (#128), the one vendor-side format of record. A
+  profile with any problem is refused whole with every reason; otherwise the command prints the declared target record
+  it supports for `image --target`, naming the profile and every source, and never promotes a fact to observed. The
+  bundled `target-reference/1` files `assess` reads are documented as maintainer-curated package data, not a vendor
+  input format.
+
+- `engine --record ENGINE [-o FILE]` writes the build record on the building machine (#127): it hashes the engine
+  file (never loads or runs it) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the readers `device
+  --inventory` uses, each with its source; a fact it cannot read is `null` with the reason and compares `UNKNOWN`.
+  The record states that it says where and when the facts were read, not where the engine was built. Hand-written
+  records still work.
+
+- `target --list` lists every bundled record with its source and retrieval date, and `target --nearest` (from this
+  device, or `--l4t X.Y.Z`) names the bundled records either side of an unlisted Jetson Linux with their differences
+  field by field (#130). Neighbours only: the device's JetPack stays `UNKNOWN` and exit statuses are unchanged.
+
 - Board kit, first part (#122): `scripts/run-kit.sh` runs every command in time-boxed blocks with one hashed results
   file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
   workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned
