@@ -56,7 +56,8 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     result["digest"] = digest.group(1)
     problem = daemon_problem(runner)
     if problem:
-        return {**result, "reason": problem["summary"], "cause": problem["id"]}
+        limit = {k: problem[k] for k in ("availability", "available_when") if k in problem}
+        return {**result, "reason": problem["summary"], "cause": problem["id"], **limit}
     if pull:
         fetched = runner(["docker", "pull", "--platform", "linux/arm64", ref], timeout)
         if fetched.returncode or fetched.timed_out:

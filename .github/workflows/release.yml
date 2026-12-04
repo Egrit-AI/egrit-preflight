@@ -31,6 +31,8 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match __version__ $version"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag $GITHUB_REF_NAME is not on main"; exit 1; }
           test -f "docs/releases/$GITHUB_REF_NAME.md" || { echo "docs/releases/$GITHUB_REF_NAME.md is missing: write the release notes first"; exit 1; }
+      - name: The release notes say how to verify the wheel
+        run: python scripts/check_release_notes.py "docs/releases/$GITHUB_REF_NAME.md"
       - name: Unit tests (mocked Docker; not hardware verification)
         run: PYTHONPATH=src python -m unittest discover -s tests -t . -q
       - name: Read the qualified build from the release notes

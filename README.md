@@ -86,6 +86,32 @@ egrit-preflight --version
 The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have neither. `verify` checks
 signatures only with the optional extra installed: `pip install "egrit-preflight[verify]"`.
 
+### Verify the wheel
+
+Each release's notes name its qualified wheel on a line that starts `- Wheel SHA-256:`. To check the wheel you are
+about to use against that line, download it without installing it and hash it (shown for 0.4.0, whose
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.4.0.md) carry the line; use the version you want and that version's notes):
+
+```sh
+pip download --no-deps egrit-preflight==0.4.0
+sha256sum egrit_preflight-0.4.0-py3-none-any.whl   # macOS: shasum -a 256 egrit_preflight-0.4.0-py3-none-any.whl
+```
+
+The 64 hex characters printed must equal the ones on the `- Wheel SHA-256:` line. If they differ, do not use the file.
+
+Where there is no `pip` or `venv` (a board image may have neither), fetch the wheel on another machine or from the
+GitHub release, check its hash in the same way, and run it unpacked. Preflight has no dependencies, so the unpacked
+wheel is the whole tool:
+
+```sh
+python3 -m zipfile -e egrit_preflight-0.4.0-py3-none-any.whl egrit-preflight-0.4.0
+PYTHONPATH=egrit-preflight-0.4.0 python3 -m egrit_preflight --version
+```
+
+Every command then runs as `PYTHONPATH=egrit-preflight-0.4.0 python3 -m egrit_preflight ...`; to remove it, delete
+the folder. This unpacked route was run once on hardware (2026-12-04), with the 0.3.0 wheel, and nothing more is
+claimed for it.
+
 To install from the current source:
 
 ```sh
@@ -96,19 +122,33 @@ pip install .
 egrit-preflight --version
 ```
 
-You also need Docker (Docker Engine on Linux, Docker Desktop on macOS). Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/linux.md),
+The image commands (`doctor`, `image`, `smoke`, `report`) also need Docker (Docker Engine on Linux, Docker Desktop on macOS); `device --inventory` does not. Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/linux.md),
 [macOS](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/macos.md), [troubleshooting](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/troubleshooting.md).
 
 ## Quickstart
 
+Start with the command that needs nothing: no Docker, no image and no network.
+
 ```sh
+egrit-preflight device --inventory            # what this machine is, and what this environment lets you do
 egrit-preflight doctor                        # can this machine run linux/arm64 containers?
-egrit-preflight image --image IMAGE_REF       # inspect an image; nothing is pulled or run
+```
+
+`doctor` looks for Docker and says which commands you can use here; without Docker it still answers, with `UNKNOWN`
+where it could not look. Then the image commands:
+
+```sh
+# inspect an image in its registry; nothing is pulled or run
+egrit-preflight image --image nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673
 egrit-preflight smoke --image IMAGE_REF --pull --yes # run one CPU-only ARM64 test (explicit consent)
 egrit-preflight report --image IMAGE_REF --smoke --pull --yes -o report.json
 ```
 
-Replace `IMAGE_REF` with your own image reference; left as it is, every command says so and runs nothing. `report`
+The `image` line is a real reference you can paste: a public NVIDIA L4T image, with the digest this repository
+records for its tag (retrieved 2026-12-04). It needs Docker's client with Buildx and a route to `nvcr.io`; without
+them it answers `UNKNOWN`, not an error. `smoke` and `report --smoke` pull an image and run code from it, so they
+are shown with the placeholder `IMAGE_REF`: replace it with your own image reference. Left as it is, every command
+names the placeholder, says to replace it, and runs nothing. `report`
 prints a text summary unless given `--json`; `-o FILE` writes the JSON report to a file. Run with no arguments,
 `image`, `target` and `pack` print a short usage with an example, and `target` lists its bundled releases.
 
@@ -121,8 +161,8 @@ content, and an L4T release stated in the tag can then still be compared with a 
 of a tag:
 
 ```sh
-docker buildx imagetools inspect ubuntu:24.04     # the top-level "Digest:" line
-egrit-preflight smoke --image ubuntu@sha256:<digest> --pull --yes
+DIGEST="$(docker buildx imagetools inspect ubuntu:24.04 --format '{{.Manifest.Digest}}')"   # sha256:...
+egrit-preflight smoke --image "ubuntu:24.04@$DIGEST" --pull --yes
 ```
 
 Expected: `[PASS] smoke.arch: linux/arm64 container ran the 'arch' test (prints 'aarch64').`, then
@@ -147,7 +187,8 @@ of this repository's target records and keep your reports with a local plan; not
 | `PASS` | Checked and met. The `evidence` field says `observed` (this tool saw it) or `declared` (somebody said so). |
 | `FAIL` | Checked and not met, or a refusal such as an unpinned tag. |
 | `UNKNOWN` | Could not be established. Never treated as a pass. |
-| `REQUIRES_HARDWARE` | Cannot be decided without a physical Jetson. |
+| `NOT_AVAILABLE_HERE` | Cannot run in this environment; says what would change that. In JSON it is `UNKNOWN` with `availability` (see "The outcome vocabulary" in the report contract, linked above). |
+| `REQUIRES_HARDWARE` | Cannot be decided without a physical Jetson, and none is present. |
 
 Exit codes: `0` no FAIL, `1` at least one FAIL, `2` usage error or consent not given, `3` with `--strict`, no FAIL but
 some UNKNOWN, `4` internal error (the tool itself failed: there is no result, and it is not a failed check), `130`
@@ -162,7 +203,7 @@ interrupted.
   once), which container runtimes are on `PATH` (`docker`, `podman`, `nerdctl`, `ctr`, `runc`, `crun`, `apptainer`;
   present, not tested) and whether unprivileged user namespaces are allowed (read from
   `/proc/sys/user/max_user_namespaces` and `/proc/sys/kernel/unprivileged_userns_clone`; none is created). No Docker
-  CLI, or no daemon socket at all, is an environment limit reported as `UNKNOWN`, not `FAIL`; a daemon that is there
+  CLI, or no daemon socket at all, is an environment limit reported as `NOT_AVAILABLE_HERE` (`UNKNOWN` in JSON), not `FAIL`; a daemon that is there
   but refuses or fails stays `FAIL`. Advice never mentions `sudo` where it could not work (inside a container, without
   `sudo` on `PATH`, or with `NoNewPrivs` set). On a Jetson it never sends you to a physical Jetson. It ends with "You
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,

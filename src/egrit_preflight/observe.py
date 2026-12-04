@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import __version__, safe
 from .runner import run
+from . import outcomes as o
 
 RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
 JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
@@ -39,6 +40,25 @@ class Refused(Exception):
     def __init__(self, reasons):
         super().__init__("; ".join(reasons))
         self.reasons = reasons
+
+    @property
+    def missing(self):
+        """Each reason with the word for it from the one vocabulary (#135), in the order of `reasons`."""
+        return [classify(reason) for reason in self.reasons]
+
+
+WHEN_ON_HOST = "the command runs on the device's host, outside a container"
+
+
+def classify(reason):
+    """Which outcome word a refusal reason is. A container is a limit of the environment; a machine that is not
+    aarch64 is not a Jetson at all; anything else is a fact that could not be established."""
+    if reason.startswith("a container marker"):
+        return {"reason": reason, "outcome": o.UNKNOWN, "availability": o.NOT_AVAILABLE_HERE,
+                "available_when": WHEN_ON_HOST}
+    if reason.startswith("the architecture is"):
+        return {"reason": reason, "outcome": o.REQUIRES_HARDWARE}
+    return {"reason": reason, "outcome": o.UNKNOWN}
 
 
 def _sha(data):
