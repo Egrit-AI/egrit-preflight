@@ -266,8 +266,14 @@ def _run(args, out, err, hooks):
         if args.json:
             print(json.dumps(record, indent=2), file=out)
         else:
-            print(safe.clean(f"Observed on {record['observation']['model']}: Jetson Linux "
-                             f"{record['software']['jetson_linux']}, JetPack {record['software']['jetpack']}"), file=out)
+            if record["observation"].get("partial"):
+                print(safe.clean(f"Observed (partial, from inside a container): Jetson Linux "
+                                 f"{record['software']['jetson_linux']}; JetPack and the board are not recorded"),
+                      file=out)
+            else:
+                print(safe.clean(f"Observed on {record['observation']['model']}: Jetson Linux "
+                                 f"{record['software']['jetson_linux']}, JetPack {record['software']['jetpack']}"),
+                      file=out)
             print(record["observation"]["scope"], file=out)
         return 0
 

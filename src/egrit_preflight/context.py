@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import safe
+from .observe import mount_evidence
 from .runner import run
 
 # Linux capability numbers to names (linux/capability.h). Bits beyond this list are reported by number.
@@ -291,6 +292,9 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     except OSError:
         shm = None
     facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
+    evidence = mount_evidence(root)
+    facts["host_file_mounts"] = _fact(evidence, "/proc/self/mountinfo (counts only; no path but the release file)",
+                                      "/proc/self/mountinfo could not be read")
     facts["telemetry"] = _telemetry(runner, root, path_env)
     return facts
 

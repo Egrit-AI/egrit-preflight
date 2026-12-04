@@ -7,7 +7,10 @@ report that reads the record still grades its `target.*` checks `declared`, beca
 The record is written only when every fact it carries was read: the architecture is aarch64, `/etc/nv_tegra_release`
 names a Jetson Linux release, the `nvidia-jetpack` package names a JetPack release, and `/proc/device-tree/model` names
 the board. A container marker refuses it, because a container's files need not be the device's. Anything missing is a
-refusal with its reason, never a partial record. Reads only; nothing on the device is changed.
+refusal with its reason, never a partial record, with one exception (#121): inside a container, when
+`/proc/self/mountinfo` shows `/etc/nv_tegra_release` as a read-only bind mount from a block device, that one file is the
+host's, so a partial record carries Jetson Linux alone. It never fills JetPack or the board from that evidence. Reads
+only; nothing on the device is changed.
 """
 
 import hashlib
@@ -21,6 +24,11 @@ from .runner import run
 
 RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
 JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
+RELEASE_FILE = "/etc/nv_tegra_release"
+# Disk filesystems a device's own root partition can carry. Overlay, tmpfs and other pseudo filesystems never qualify.
+BLOCK_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs")
+PARTIAL_SCOPE = ("Partial: only Jetson Linux was read, from a host file bind-mounted read-only from a block device into "
+                 "the container this tool ran in. JetPack and the board are not recorded. ")
 SCOPE = ("Read by egrit-preflight from this filesystem at the recorded time. The host is not authenticated, and "
          "nothing about GPU, CUDA or TensorRT behaviour is established. Keep the raw outputs with this record.")
 
@@ -44,11 +52,70 @@ def _read(root, path):
         return None
 
 
+def _unescape(field):
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def parse_mountinfo(text):
+    """Mounts from /proc/self/mountinfo text: dicts of mount_point, options, fstype and source. Malformed lines skipped."""
+    mounts = []
+    for line in text.splitlines():
+        head, sep, tail = line.partition(" - ")
+        fields, rest = head.split(), tail.split()
+        if not sep or len(fields) < 6 or len(rest) < 2:
+            continue
+        mounts.append({"root": _unescape(fields[3]), "mount_point": _unescape(fields[4]),
+                       "options": fields[5].split(","), "fstype": rest[0], "source": _unescape(rest[1])})
+    return mounts
+
+
+def _read_only_block(mount):
+    return ("ro" in mount["options"] and mount["fstype"] in BLOCK_FILESYSTEMS
+            and mount["source"].startswith("/dev/") and mount["root"] != "/")
+
+
+def mount_evidence(root=Path("/")):
+    """What mountinfo shows about host files: the release file's mount if it qualifies, and a count of the
+    read-only block-device bind mounts whose path names tegra or nvidia (the NVIDIA Container Toolkit's CSV pattern).
+    Returns None when mountinfo cannot be read. No path other than the release file is reported."""
+    raw = _read(root, "/proc/self/mountinfo")
+    if raw is None:
+        return None
+    mounts = parse_mountinfo(raw.decode("utf-8", errors="replace"))
+    on_release = [m for m in mounts if m["mount_point"] == RELEASE_FILE]
+    # The last mount on a path is the one that is visible.
+    release = on_release[-1] if on_release else None
+    pattern = sum(1 for m in mounts if _read_only_block(m)
+                  and ("tegra" in m["mount_point"].lower() or "nvidia" in m["mount_point"].lower()))
+    return {"release_file": ({"device": release["source"], "fstype": release["fstype"]}
+                             if release and _read_only_block(release) else None),
+            "nvidia_or_tegra_read_only_bind_mounts": pattern}
+
+
+def _partial(arch, l4t, release, evidence, now):
+    device = evidence["release_file"]["device"]
+    collected = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    source = f"{RELEASE_FILE}: host file, read-only bind mount from {device}, seen from inside a container"
+    return {"name": f"Observed (partial): Jetson Linux {l4t}", "status": "observed", "architecture": arch,
+            "software": {"jetpack": None, "jetson_linux": l4t},
+            "observation": {"schema_version": 1, "collected_at": collected,
+                            "tool": f"egrit-preflight {__version__}", "model": None, "partial": True,
+                            "not_recorded": ["jetpack", "model"],
+                            "context": "container; Jetson Linux read through a read-only host mount",
+                            "mount_evidence": {"release_file": evidence["release_file"],
+                                               "nvidia_or_tegra_read_only_bind_mounts":
+                                                   evidence["nvidia_or_tegra_read_only_bind_mounts"]},
+                            "sources": [{"source": source, "sha256": _sha(release)}],
+                            "scope": PARTIAL_SCOPE + SCOPE}}
+
+
 def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=None):
     """The observed target record, or Refused with every reason. Reads files under `root` and one package query."""
     reasons, sources = [], []
+    in_container = False
     for marker in (".dockerenv", "run/.containerenv"):
         if (root / marker).exists():
+            in_container = True
             reasons.append(f"a container marker (/{marker}) is present: these files need not be the device's")
     arch = machine() or None
     if arch != "aarch64":
@@ -95,6 +162,10 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
             model = model_text
 
     if reasons:
+        if in_container and arch == "aarch64" and l4t is not None:
+            evidence = mount_evidence(root)
+            if evidence and evidence["release_file"]:
+                return _partial(arch, l4t, release, evidence, now)
         raise Refused(reasons)
     collected = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"name": f"Observed: {model}", "status": "observed", "architecture": arch,

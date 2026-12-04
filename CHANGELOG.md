@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --observe` inside a container: when `/etc/nv_tegra_release` is a read-only bind mount from a block device, a
+  partial observed record carries Jetson Linux alone (`observation.partial: true`, JetPack and board not recorded).
+  Without that evidence the refusal is unchanged. `device --inventory` gains a `host_file_mounts` fact with the same
+  evidence as counts. Tested with fixture mountinfo files; not yet verified on hardware (#121).
+
 - `device --inventory`: a `telemetry` fact, additive under the inventory (report schema version 1 unchanged). It says
   only whether `tegrastats` yields a record from this process, in one sample bounded at 3 seconds; the sampled values
   are discarded and never recorded. The plain summary gains a "Read board telemetry" line. Tested with a scripted

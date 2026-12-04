@@ -178,7 +178,15 @@ On the Jetson itself, `egrit-preflight device --observe --json > observed.json` 
 `status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in
 `/etc/nv_tegra_release`, an installed `nvidia-jetpack` version and a board name in `/proc/device-tree/model`. Each
 source is recorded with its SHA-256 and the collection time. A container marker, another architecture or any missing
-fact refuses the record with every reason and exit 3; nothing partial is written. Observed means read by this tool
+fact refuses the record with every reason and exit 3. There is one narrow exception, for the hosted containers
+where the NVIDIA Container Toolkit passes host files in one by one: if `/proc/self/mountinfo` shows
+`/etc/nv_tegra_release` as a read-only bind mount from a block device (ext4 and similar, never overlay or tmpfs, never
+writable), that file is the host's and cannot be changed from inside, so a partial record is written. It carries Jetson
+Linux alone, with the source "host file, read-only bind mount from /dev/<device>, seen from inside a container",
+`observation.partial: true` and the count of such tegra or nvidia mounts. It never fills JetPack or the board, because
+those come from the container's package database and are not covered by the same evidence. Without that mount the
+refusal is unchanged. Tested with fixture mountinfo files only; not yet rerun on a board (#121). `device --inventory`
+reports the same evidence as the `host_file_mounts` fact (counts only; no path but the release file). Observed means read by this tool
 from this filesystem: the host is not authenticated, nothing about the GPU, CUDA or TensorRT is established, and
 `image --target` still grades its `target.*` checks `declared`, because they compare stated values. It has been tested
 only with planted files, not yet on a physical Jetson (#3).
