@@ -223,7 +223,9 @@ jobs:
           if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
           if grep -q "^REFUSED" kit-results/results.txt; then echo "a fetched file was not the pinned one"; exit 1; fi
           # The pinned root filesystem was fetched, matched its hash and started with no Docker and no root.
-          grep -A4 "^=== rootfs " kit-results/results.txt | grep -q "^exit 0$"
+          # The first "exit" line after the block's heading is that block's result.
+          awk '/^=== rootfs /{b=1; next} b && /^=== /{exit} b && /^exit /{print; exit}' kit-results/results.txt > rootfs.result
+          grep -qx "exit 0" rootfs.result && rm rootfs.result
           grep -q 'VERSION_ID="22.04"' kit-results/results.txt
           test -s kit-results/model.onnx
           tail -n 1 kit-results/results.txt | grep -q "^sha256 "
