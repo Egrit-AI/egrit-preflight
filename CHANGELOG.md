@@ -19,6 +19,15 @@ repository; entries after it refer to this repository.
   (`not-available-here`) and three invalid ones. `outcome` keeps its four values; making `NOT_AVAILABLE_HERE` an
   outcome value would need schema version 2 and is left to the maintainer.
 
+- First-run documents (#136). The README's quick start now begins with `device --inventory`, which needs no Docker,
+  image or network, then `doctor`, then the image commands; `image` is shown with a real pinned reference, and the
+  remaining `IMAGE_REF` placeholders are explained where they appear. Two placeholders that failed with an unrelated
+  shell error when pasted (`<digest>`, `<ref>`) are gone. The install section gains "Verify the wheel": two commands
+  to compare a downloaded wheel with the `- Wheel SHA-256:` line of its release notes, and the route for a machine
+  with no `pip`, where the wheel runs unpacked; that route was run once on hardware (2026-12-04). Release notes
+  after 0.4.0 must carry the same section: the Release workflow runs `scripts/check_release_notes.py` and fails
+  without it. No change to the tool.
+
 - `docs/a-board-you-do-not-control.md` (#132): a guide for a session on a hosted board, a lent kit or someone
   else's bench, written from the first hardware session and linked from the README. It names no supplier.
 
