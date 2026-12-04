@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `target --list` lists every bundled record with its source and retrieval date, and `target --nearest` (from this
+  device, or `--l4t X.Y.Z`) names the bundled records either side of an unlisted Jetson Linux with their differences
+  field by field (#130). Neighbours only: the device's JetPack stays `UNKNOWN` and exit statuses are unchanged.
+
 - Board kit, first part (#122): `scripts/run-kit.sh` runs every command in time-boxed blocks with one hashed results
   file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
   workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned

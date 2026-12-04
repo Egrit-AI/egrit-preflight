@@ -168,6 +168,15 @@ interrupted.
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,
   starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `target --list [--json]`: every bundled record, with JetPack, Jetson Linux, CUDA, TensorRT and the source and
+  retrieval date of each. `target --nearest [--l4t X.Y.Z] [--json]`: the bundled records either side of this device's
+  Jetson Linux (or the version given), with each field set against the device's. A neighbour is never this device's
+  release: JetPack stays `UNKNOWN`, and no command uses a neighbour unless you export it with `--jetpack`, as a
+  declared record. For a board on Jetson Linux 36.4.7, which no bundled record covers:
+
+  ```bash
+  egrit-preflight target --nearest --l4t 36.4.7
+  ```
 - `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
   `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See

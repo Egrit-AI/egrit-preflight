@@ -7,10 +7,11 @@ import json
 import math
 import os
 import sys
-from importlib.resources import files
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment, engine
+from . import catalogue
+from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
 from . import outcomes as o
 from . import pack as packmod
@@ -26,7 +27,6 @@ from .image import DIGEST_RE, inspect_image, valid_reference
 from .runner import LocalDockerUnavailable, local_docker
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
 
-JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
 
 MARK = {o.PASS: "PASS", o.FAIL: "FAIL", o.UNKNOWN: "UNKNOWN", o.REQUIRES_HARDWARE: "REQUIRES_HARDWARE"}
 
@@ -132,8 +132,16 @@ def build_parser():
     gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
     gpu.add_argument("--json", action="store_true")
 
-    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON")
-    target.add_argument("--jetpack", required=True, choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON, list them, "
+                                           "or show the nearest ones to a Jetson Linux release")
+    which = target.add_mutually_exclusive_group(required=True)
+    which.add_argument("--jetpack", choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    which.add_argument("--list", action="store_true", help="list every bundled record with its source and date")
+    which.add_argument("--nearest", action="store_true",
+                       help="the bundled records either side of this device's Jetson Linux (or --l4t); neighbours, "
+                            "never this device's release")
+    target.add_argument("--l4t", help="with --nearest: a Jetson Linux version such as 36.4.7, instead of this device's")
+    target.add_argument("--json", action="store_true", help="with --list or --nearest: print JSON")
 
     pk = sub.add_parser("pack", help="check a target-record pack offline: format, digest and validity dates")
     pk.add_argument("pack", help="the pack file")
@@ -192,7 +200,7 @@ BARE_USAGE = {
     "image": lambda: ("usage: egrit-preflight image --image REFERENCE [--target FILE]\n"
                       "Inspects an image without pulling or running it, for example:\n"
                       "  egrit-preflight image --image ubuntu:24.04@sha256:<digest>"),
-    "target": lambda: ("usage: egrit-preflight target --jetpack VERSION\n"
+    "target": lambda: ("usage: egrit-preflight target (--jetpack VERSION | --list | --nearest [--l4t X.Y.Z]) [--json]\n"
                        "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)),
     "pack": lambda: ("usage: egrit-preflight pack PACK_FILE [--sha256 HEX] [--record ID] [--json]\n"
                      "Checks a target-record pack offline: format, digest and validity dates."),
@@ -373,7 +381,37 @@ def _run(args, out, err, hooks):
         return 3 if args.strict and unknown else 0
 
     if args.command == "target":
-        record = files("egrit_preflight").joinpath("targets").joinpath(f"jetpack-{args.jetpack}.json").read_bytes()
+        if args.l4t and not args.nearest:
+            print("--l4t goes with --nearest", file=err)
+            return 2
+        if args.list:
+            if args.json:
+                out.write(json.dumps({"format": "egrit-preflight.target-list/1", "records": catalogue.listing()},
+                                     indent=2) + "\n")
+            else:
+                for line in catalogue.listing_text():
+                    print(line, file=out)
+            return 0
+        if args.nearest:
+            if args.l4t:
+                device, source = {"jetson_linux": args.l4t.strip()}, "from --l4t"
+            else:
+                found = inspect_device(**kw)
+                device = dict(found["software"], **{k: found["runtimes"].get(k) for k in ("cuda", "tensorrt")})
+                source = "read from /etc/nv_tegra_release on this machine"
+            result = catalogue.nearest(device, source)
+            if result is None:
+                print("No Jetson Linux version to compare: " + (
+                    f"{safe.clean(args.l4t)} is not a version such as 36.4.7" if args.l4t else
+                    "/etc/nv_tegra_release could not be read here; give --l4t X.Y.Z"), file=err)
+                return 2
+            if args.json:
+                out.write(json.dumps(result, indent=2) + "\n")
+            else:
+                for line in catalogue.nearest_text(result):
+                    print(safe.clean(line), file=out)
+            return 0
+        record = catalogue.record_bytes(args.jetpack)
         if hasattr(out, "buffer"):
             out.buffer.write(record)
         else:
