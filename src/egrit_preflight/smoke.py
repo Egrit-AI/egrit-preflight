@@ -7,6 +7,7 @@ This limits what Egrit-Preflight itself asks the image to do. It does not make a
 import re
 import uuid
 
+from . import host as hostmod
 from . import outcomes as o
 from . import safe
 from .image import DIGEST_RE, valid_reference
@@ -72,8 +73,15 @@ def daemon_problem(runner):
         cause, reason = "docker.daemon.permission", "permission to access the Docker daemon was denied"
     else:
         cause, reason = "docker.daemon.unreachable", "this process could not reach the Docker daemon"
+    # Only a limit of the environment is marked "not available here" (#135): no CLI, or no daemon socket at all.
+    # A daemon that refuses, times out or sits behind a configured address that does not answer is not one.
+    when = None
+    if cause == "docker.cli.missing":
+        when = o.WHEN_DOCKER_CLI
+    elif cause == "docker.daemon.unreachable" and hostmod.no_daemon_socket():
+        when = o.WHEN_DOCKER_DAEMON
     return o.check(cause, o.UNKNOWN, f"Nothing was run: {reason}. See egrit-preflight doctor.",
-                   command=result.record())
+                   command=result.record(), available_when=when)
 
 
 def declared_volumes(ref, runner):
@@ -207,7 +215,8 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     checks.append(o.check(
         "jetson.gpu", o.REQUIRES_HARDWARE,
         "A passing ARM64 CPU test is not evidence of NVIDIA CUDA, TensorRT or Jetson GPU compatibility.",
-        detail="No GPU, device node or NVIDIA runtime was used."))
+        detail="No GPU, device node or NVIDIA runtime was used.",
+        available_when=o.WHEN_GPU_PROBE if hostmod.jetson_release_readable() else None))
     return res
 
 
@@ -232,7 +241,8 @@ def _tail(text, lines=3, limit=300):
 def _docker_failure(r, cid):
     detail = (r.stderr or "").strip()[-300:]
     if r.not_found:
-        return o.check(cid, o.FAIL, "Docker CLI not found.", detail=detail,
-                       remediation="Install Docker: https://docs.docker.com/get-docker/")
+        # No Docker CLI is a limit of the environment, not a failed check (#135): nothing ran.
+        return o.check(cid, o.UNKNOWN, "Nothing was run: the Docker CLI is missing. See egrit-preflight doctor.",
+                       detail=detail, available_when=o.WHEN_DOCKER_CLI)
     return o.check(cid, o.FAIL, "Docker could not complete the request.", detail=detail, command=r.record(),
                    remediation="Run 'egrit-preflight doctor' to see what is missing.")

@@ -5,6 +5,20 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- One vocabulary for "cannot tell" (#135). `docs/report-contract.md` defines `PASS`, `FAIL`, `UNKNOWN`,
+  `NOT_AVAILABLE_HERE` and `REQUIRES_HARDWARE`, the exit status of each, and which command can say which. A check
+  that cannot run in this environment (no Docker CLI, no daemon socket, no `nvidia-ctk`, a container around
+  `device --observe`) is shown as `[NOT_AVAILABLE_HERE]` with an `available when:` line. Where a Jetson Linux release
+  file is readable, no message says "use a physical Jetson". `device --observe` labels each reason of a refusal
+  (`missing` in its JSON). **Behaviour change:** `smoke --pull` with no Docker CLI reported `image.pull` as `FAIL`
+  (exit 1); it is now `UNKNOWN`, not available here (exit 0, or 3 with `--strict`), like the same limit met without
+  `--pull`. `image` with no Docker CLI says that nothing was inspected and no longer advises `docker pull`. No other
+  exit status changes. Not verified on hardware: tested against planted environments only.
+
+  Report contract: additive. Optional `availability` and `available_when` on a check, rule 15, one valid fixture
+  (`not-available-here`) and three invalid ones. `outcome` keeps its four values; making `NOT_AVAILABLE_HERE` an
+  outcome value would need schema version 2 and is left to the maintainer.
+
 - `docs/a-board-you-do-not-control.md` (#132): a guide for a session on a hosted board, a lent kit or someone
   else's bench, written from the first hardware session and linked from the README. It names no supplier.
 

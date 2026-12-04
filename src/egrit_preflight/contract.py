@@ -148,6 +148,15 @@ def check_report(doc):
             need(isinstance(c.get("id"), str) and bool(CHECK_ID_RE.fullmatch(c["id"])), f"{where}.id is not a valid id")
             need(c.get("section") in SECTIONS, f"{where}.section must be one of {SECTIONS}")
             need(c.get("outcome") in OUTCOMES, f"{where}.outcome must be one of {OUTCOMES}")
+            # Rule 15 (#135): "not available here" is a statement that nothing ran, so it never sits on an answer.
+            if "availability" in c or "available_when" in c:
+                need(c.get("availability") == "NOT_AVAILABLE_HERE",
+                     f"{where}.availability must be 'NOT_AVAILABLE_HERE' when present")
+                need(isinstance(c.get("available_when"), str) and 0 < len(c["available_when"]) <= 400,
+                     f"{where}.available_when must say what would change it, in at most 400 characters")
+                need(c.get("outcome") in UNCERTAIN and c.get("evidence") == "none",
+                     f"{where}.availability goes only with UNKNOWN or REQUIRES_HARDWARE and evidence 'none': "
+                     "a check that could not run has no answer")
             need(c.get("evidence") in EVIDENCE, f"{where}.evidence must be one of {EVIDENCE}")
             need(isinstance(c.get("summary"), str) and len(c["summary"]) <= MAX_TEXT, f"{where}.summary must be text")
         problems += _invariants(doc, [c for c in checks[:MAX_CHECKS] if isinstance(c, dict)])
