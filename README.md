@@ -7,9 +7,14 @@ do (container, admin rights, capabilities, Python package installs, containers, 
 memory), read only and with nothing installed. The
 [release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.4.0.md) name the qualified wheel.
 
-The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
-run on a Jetson and cannot verify one: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md) and
-[what has been verified](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/verification.md). Its security review was done by an AI reviewer, not a person; a human
+The CLI works and is tested, including real linux/arm64 container runs in CI. **It has now run on Jetson hardware**:
+on 2026-12-04, the published 0.3.0 and 0.4.0 wheels ran on a hosted Jetson Orin Nano developer kit (Jetson Linux
+36.4.7). The unit tests passed there, and `device`, `target`, `pack`, `image`, `engine`, `assess` and `--version` did
+their work: `image` read NVIDIA's registry from the board, and `engine` compared two TensorRT engines built on it. That is one board, one session, inside the host's container,
+with results copied by hand. It is not yet a verified Jetson: Preflight ran no container on the device, no GPU probe ran,
+and no observed device record was written. The full record is in
+[what has been verified](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04);
+see also [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md). Its security review was done by an AI reviewer, not a person; a human
 review is welcome.
 
 Egrit-Preflight tells you, on an ordinary Linux or macOS computer, whether you can run `linux/arm64` containers,
@@ -198,8 +203,9 @@ with what would change each `[x]` line. The same facts are in the inventory as `
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
 (opened read-only and closed; no GPU work), `clock` and `shm_total_bytes`. `admin_without_password` stays unknown
 unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
-security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later;
-not yet verified on hardware (#115).
+security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later.
+Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
+agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
 
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
@@ -212,7 +218,8 @@ source is recorded with its SHA-256 and the collection time. A container marker,
 fact refuses the record with every reason and exit 3; nothing partial is written. Observed means read by this tool
 from this filesystem: the host is not authenticated, nothing about the GPU, CUDA or TensorRT is established, and
 `image --target` still grades its `target.*` checks `declared`, because they compare stated values. It has been tested
-only with planted files, not yet on a physical Jetson (#3).
+with planted files, and once on a Jetson Orin Nano developer kit from inside a container (2026-12-04), where it
+refused the record as designed. No observed record has been written on a physical Jetson host yet (#3, #121).
 
 Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit CLI and the selected Docker
 daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
@@ -237,7 +244,8 @@ device permission failure or incompatible image. If cleanup fails, keep the repo
 operator can check it on the selected endpoint. The probe exits 0 only for a valid driver response; even that
 result does not set `hardware_verified` or establish model, TensorRT or target identity acceptance.
 
-Physical Jetson evidence remains pending under #49.
+Physical Jetson evidence remains pending under #49. On the one hardware session so far (2026-12-04) the shell was
+itself a container with no Docker daemon, so `--container-readiness` reported that and the probe did not run.
 
 API basis, read 28 November 2026
 - [NVIDIA driver initialisation](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-driver-api/group__CUDA__INITIALIZE.html)
