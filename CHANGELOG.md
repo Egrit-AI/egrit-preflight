@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `docs/azure-local-thor.md`: how to run Preflight on a Jetson AGX Thor with Microsoft's Azure Local small form
+  factor image (2610, preview), from Microsoft's pages read on 2026-12-04, linked from the README. It covers the
+  target record's three unstated versions, the `render`, `video` and `docker` groups that just-in-time SSH does not
+  set, and how the inventory tells a permission limit from a missing GPU. No change to the tool. Not run on such a
+  device.
+
 - One vocabulary for "cannot tell" (#135). `docs/report-contract.md` defines `PASS`, `FAIL`, `UNKNOWN`,
   `NOT_AVAILABLE_HERE` and `REQUIRES_HARDWARE`, the exit status of each, and which command can say which. A check
   that cannot run in this environment (no Docker CLI, no daemon socket, no `nvidia-ctk`, a container around
