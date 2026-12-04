@@ -7,6 +7,7 @@ from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner, ok, bad, inspect_rule, DIGEST
 
 REF = "example/probe@" + DIGEST
+DAEMON = (("docker", "info"), ok("27.0.1"))
 SUCCESS = '{"init":0,"query":0,"device_count":1}'
 
 
@@ -17,6 +18,33 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(probe("example:latest", consent=True, runner=runner)["outcome"], "FAIL")
         self.assertEqual(main(["gpu-probe", "--image", REF], err=io.StringIO(), runner=runner), 2)
         self.assertEqual(runner.calls, [])
+
+    def test_unavailable_daemon_blocks_smoke_and_probe_before_any_image_operation(self):
+        for error, cause in (("Cannot connect to the Docker daemon", "docker.daemon.unreachable"),
+                             ("permission denied", "docker.daemon.permission")):
+            for cmd in ("gpu-probe", "smoke"):
+                for as_json in (False, True):
+                    with self.subTest(error=error, cmd=cmd, as_json=as_json):
+                        fake = FakeRunner([(("docker", "info"), bad(error))])
+                        out = io.StringIO()
+                        args = [cmd, "--yes", "--image", REF, "--pull"]
+                        main(args + (["--json"] if as_json else []), out=out, runner=fake)
+                        output = out.getvalue()
+                        self.assertNotIn("reports CUDA driver initialisation", output)
+                        self.assertEqual(fake.calls[0][:2], ["docker", "info"])
+                        self.assertFalse(any(c[1] in ("image", "run", "pull") for c in fake.calls))
+                        if not as_json:
+                            self.assertIn("Nothing was run:", output.splitlines()[0])
+                            self.assertIn("Docker daemon", output.splitlines()[0])
+                        elif cmd == "gpu-probe":
+                            result = json.loads(output)
+                            self.assertEqual(result["cause"], cause)
+                            self.assertFalse(result["command_attempted"])
+                            self.assertFalse(result["probe_reported"])
+                        else:
+                            result = json.loads(output)
+                            self.assertFalse(result["provenance"]["smoke_executed"])
+                            self.assertIn(cause, [c["id"] for c in result["checks"] if c["section"] == "smoke"])
 
     def test_cli_pull_still_requires_consent(self):
         runner, out, err = FakeRunner([]), io.StringIO(), io.StringIO()
@@ -29,7 +57,7 @@ class ProbeTests(unittest.TestCase):
     def test_cli_local_image_failure_does_not_pull_or_run(self):
         for diagnostic, reason in (("No such image", "missing"), ("permission denied", "unreadable")):
             with self.subTest(diagnostic=diagnostic):
-                runner = FakeRunner([(("docker", "image", "inspect"), bad(diagnostic))])
+                runner = FakeRunner([DAEMON, (("docker", "image", "inspect"), bad(diagnostic))])
                 out = io.StringIO()
                 status = main(["gpu-probe", "--image", REF, "--yes", "--json"], out=out, runner=runner)
                 result = json.loads(out.getvalue())
@@ -38,11 +66,11 @@ class ProbeTests(unittest.TestCase):
                 self.assertIn(reason, result["reason"])
                 self.assertFalse(result["command_attempted"])
                 self.assertFalse(result["hardware_verified"])
-                self.assertEqual([call[:3] for call in runner.calls], [["docker", "image", "inspect"]] * 2)
+                self.assertEqual([call[:3] for call in runner.calls[1:]], [["docker", "image", "inspect"]] * 2)
 
     def test_cli_explicit_pull_failure_stops_before_probe(self):
         pull_argv = ["docker", "pull", "--platform", "linux/arm64", REF]
-        runner = FakeRunner([(tuple(pull_argv), CmdResult([], 124, timed_out=True))])
+        runner = FakeRunner([DAEMON, (tuple(pull_argv), CmdResult([], 124, timed_out=True))])
         out = io.StringIO()
         status = main(["gpu-probe", "--image", REF, "--yes", "--pull", "--json"], out=out, runner=runner)
         result = json.loads(out.getvalue())
@@ -51,20 +79,20 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(result["command"]["timed_out"])
         self.assertFalse(result["command_attempted"])
         self.assertFalse(result["hardware_verified"])
-        self.assertEqual(runner.calls, [pull_argv])
+        self.assertEqual(runner.calls[1:], [pull_argv])
 
     def test_cli_cleanup_failure_keeps_diagnostic_without_claiming_hardware(self):
         for json_output in (False, True):
             with self.subTest(json_output=json_output):
-                runner = FakeRunner([inspect_rule(), (("docker", "run"), CmdResult([], 124, timed_out=True)),
+                runner = FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), CmdResult([], 124, timed_out=True)),
                                      (("docker", "rm"), bad("permission denied"))])
                 out = io.StringIO()
                 args = ["gpu-probe", "--image", REF, "--yes"]
                 if json_output:
                     args.append("--json")
                 self.assertEqual(main(args, out=out, runner=runner), 1)
-                run_argv = runner.calls[1]
-                remove_argv = runner.calls[2:]
+                run_argv = runner.calls[2]
+                remove_argv = runner.calls[3:]
                 name = run_argv[run_argv.index("--name") + 1]
                 self.assertEqual(remove_argv, [["docker", "rm", "-f", name]] * 2)
                 self.assertEqual(run_argv[run_argv.index("--pull") + 1], "never")
@@ -96,12 +124,12 @@ class ProbeTests(unittest.TestCase):
                 self.assertIn("NVIDIA_VISIBLE_DEVICES=0", argv)
 
     def test_success_is_scoped(self):
-        result = probe(REF, consent=True, runner=FakeRunner([inspect_rule(), (("docker", "run"), ok(SUCCESS))]))
+        result = probe(REF, consent=True, runner=FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), ok(SUCCESS))]))
         self.assertEqual(result["outcome"], "PASS")
         self.assertFalse(result["hardware_verified"])
 
     def test_timeout_cleanup(self):
-        runner = FakeRunner([inspect_rule(), (("docker", "run"), CmdResult([],124,timed_out=True)),
+        runner = FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), CmdResult([],124,timed_out=True)),
                              (("docker", "rm"), ok())])
         result = probe(REF, consent=True, runner=runner)
         self.assertEqual(result["outcome"], "FAIL")
@@ -112,13 +140,13 @@ class ProbeTests(unittest.TestCase):
         for response in (bad("unknown runtime"), bad("permission denied"), bad("exec format error"),
                          ok('{"init":false,"query":0,"device_count":1}'), ok("not json"),
                          ok('{"init":0,"query":0,"device_count":0}')):
-            result = probe(REF, consent=True, runner=FakeRunner([inspect_rule(), (("docker", "run"), response)]))
+            result = probe(REF, consent=True, runner=FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), response)]))
             self.assertEqual(result["outcome"], "FAIL")
 
     def test_interrupt_removes_owned_container(self):
         def interrupt(argv):
             raise KeyboardInterrupt
-        runner = FakeRunner([inspect_rule(), (("docker", "run"), interrupt), (("docker","rm"),ok())])
+        runner = FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), interrupt), (("docker","rm"),ok())])
         with self.assertRaises(KeyboardInterrupt):
             probe(REF, consent=True, runner=runner)
         self.assertEqual(runner.calls[-1][:3], ["docker","rm","-f"])

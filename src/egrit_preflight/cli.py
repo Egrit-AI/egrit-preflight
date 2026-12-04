@@ -398,8 +398,8 @@ def _run(args, out, err, hooks):
         if args.json:
             out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), smoke=sm)))
         else:
-            _human(f"Smoke ({sm['platform']}, test: {args.test}) digest: {sm['digest'] or 'unknown'}",
-                   sm["checks"], out)
+            title = sm.get("reason") or f"Smoke ({sm['platform']}, test: {args.test}) digest: {sm['digest'] or 'unknown'}"
+            _human(title, sm["checks"], out)
         return _exit(sm["checks"], args.strict)
 
     # report

@@ -12,7 +12,7 @@ def by_id(r, cid):
 
 
 def runner(run_result):
-    return FakeRunner([(("docker", "run"), run_result), (("docker", "rm"), ok()),
+    return FakeRunner([(("docker", "info"), ok("27.0.1")), (("docker", "run"), run_result), (("docker", "rm"), ok()),
                        (("docker", "pull"), ok()), inspect_rule()])
 
 

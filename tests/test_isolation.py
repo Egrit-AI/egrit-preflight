@@ -13,6 +13,7 @@ from egrit_preflight.runner import MAX_CAPTURE, CmdResult, run
 from egrit_preflight.smoke import MAX_VOLUMES, build_run_argv, declared_volumes, run_smoke
 from tests.fakes import DIGEST, FakeRunner, bad, inspect_rule, ok
 
+DAEMON = (("docker", "info"), ok("27.0.1"))
 PINNED = f"ubuntu@{DIGEST}"
 
 
@@ -21,7 +22,7 @@ def by_id(r, cid):
 
 
 def smoke_runner(run_result, volumes="null", extra=()):
-    return FakeRunner([(("docker", "run"), run_result), (("docker", "rm"), ok()), inspect_rule(volumes=volumes), *extra])
+    return FakeRunner([DAEMON, (("docker", "run"), run_result), (("docker", "rm"), ok()), inspect_rule(volumes=volumes), *extra])
 
 
 class Runner(unittest.TestCase):
@@ -151,7 +152,7 @@ class Volumes(unittest.TestCase):
         self.assertFalse(any(c[:2] == ["docker", "run"] for c in fake.calls))
 
     def test_missing_image_is_unknown_with_a_pull_hint_and_nothing_is_run(self):
-        fake = FakeRunner([(("docker", "image", "inspect"), bad("Error: No such image: x")), (("docker", "run"), ok())])
+        fake = FakeRunner([DAEMON, (("docker", "image", "inspect"), bad("Error: No such image: x")), (("docker", "run"), ok())])
         r = run_smoke(PINNED, runner=fake, name="n")
         c = by_id(r, "smoke.arch")
         self.assertEqual(c["outcome"], "UNKNOWN")
@@ -159,7 +160,7 @@ class Volumes(unittest.TestCase):
         self.assertFalse(any(c_[:2] == ["docker", "run"] for c_ in fake.calls))
 
     def test_a_failing_inspect_for_another_reason_also_blocks_the_run(self):
-        fake = FakeRunner([(("docker", "image", "inspect"), bad("permission denied")), (("docker", "run"), ok())])
+        fake = FakeRunner([DAEMON, (("docker", "image", "inspect"), bad("permission denied")), (("docker", "run"), ok())])
         r = run_smoke(PINNED, runner=fake, name="n")
         self.assertEqual(by_id(r, "smoke.volumes")["outcome"], "UNKNOWN")
         self.assertFalse(any(c_[:2] == ["docker", "run"] for c_ in fake.calls))
@@ -181,7 +182,7 @@ class Cleanup(unittest.TestCase):
         def interrupt(argv):
             raise KeyboardInterrupt
 
-        fake = FakeRunner([(("docker", "run"), interrupt), (("docker", "rm"), ok()), inspect_rule()])
+        fake = FakeRunner([DAEMON, (("docker", "run"), interrupt), (("docker", "rm"), ok()), inspect_rule()])
         with self.assertRaises(KeyboardInterrupt):
             run_smoke(PINNED, runner=fake, name="egrit-x")
         self.assertIn(["docker", "rm", "-f", "egrit-x"], fake.calls)
@@ -190,7 +191,7 @@ class Cleanup(unittest.TestCase):
         def explode(argv):
             raise RuntimeError("boom")
 
-        fake = FakeRunner([(("docker", "run"), explode), (("docker", "rm"), ok()), inspect_rule()])
+        fake = FakeRunner([DAEMON, (("docker", "run"), explode), (("docker", "rm"), ok()), inspect_rule()])
         with self.assertRaises(RuntimeError):
             run_smoke(PINNED, runner=fake, name="egrit-x")
         self.assertIn(["docker", "rm", "-f", "egrit-x"], fake.calls)
