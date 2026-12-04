@@ -113,17 +113,28 @@ def _python_environments(root, find_spec):
     return {"venv": venv, "ensurepip": ensurepip, "pip": pip}
 
 
-def _container_runtime(root, path_env, connect):
+def _stat_observation(path, stat_path):
+    try:
+        return stat_path(path), None
+    except (FileNotFoundError, NotADirectoryError):
+        return None, "absent"
+    except PermissionError:
+        return None, "metadata unreadable: permission denied"
+    except OSError as exc:
+        return None, "metadata unreadable: " + safe.as_str(exc.strerror or type(exc).__name__)
+
+
+def _container_runtime(root, path_env, connect, stat_path):
     value = {name: _find_binary(root, name, path_env) is not None for name in RUNTIME_BINARIES}
     sockets = {}
     for path in RUNTIME_SOCKETS:
         target = _under(root, path)
-        try:
-            if not stat.S_ISSOCK(os.stat(target).st_mode):
-                sockets[path] = "not a socket"
-                continue
-        except OSError:
-            sockets[path] = "absent"
+        meta, reason = _stat_observation(target, stat_path)
+        if reason is not None:
+            sockets[path] = reason
+            continue
+        if not stat.S_ISSOCK(meta.st_mode):
+            sockets[path] = "not a socket"
             continue
         try:
             connect(target)
@@ -137,12 +148,16 @@ def _container_runtime(root, path_env, connect):
     return value
 
 
-def _gpu_device_nodes(root, opener):
+def _gpu_device_nodes(root, opener, stat_path):
     nodes = {}
     for path in GPU_DEVICE_NODES:
         target = _under(root, path)
-        if not os.path.lexists(target):
-            nodes[path] = "absent"
+        meta, reason = _stat_observation(target, stat_path)
+        if reason is not None:
+            nodes[path] = reason
+            continue
+        if not stat.S_ISCHR(meta.st_mode):
+            nodes[path] = "not a character device"
             continue
         try:
             opener(target)
@@ -181,7 +196,8 @@ def _sudo(runner, root, path_env):
 
 
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
-                    opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now):
+                    opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
+                    stat_path=os.stat):
     """The execution-context facts, in the inventory's fact shape."""
     root = Path(root)
     path_env = os.environ.get("PATH", DEFAULT_PATH) if path_env is None else path_env
@@ -205,9 +221,9 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
 
     facts["python_environments"] = _fact(_python_environments(root, find_spec),
                                          "this Python's module search path (venv, ensurepip, pip); nothing run")
-    facts["container_runtime"] = _fact(_container_runtime(root, path_env, connect),
+    facts["container_runtime"] = _fact(_container_runtime(root, path_env, connect, stat_path),
                                        "PATH lookup; daemon sockets connected to and closed, nothing sent")
-    facts["gpu_device_nodes"] = _fact(_gpu_device_nodes(root, opener),
+    facts["gpu_device_nodes"] = _fact(_gpu_device_nodes(root, opener, stat_path),
                                       "device nodes opened read-only and closed; no GPU work")
     try:
         clock = _clock(now)
@@ -282,10 +298,14 @@ def summary(facts):
 
     rt = facts.get("container_runtime", {}).get("value") or {}
     installed = [name for name, label in (("docker", "Docker"), ("containerd", "containerd")) if rt.get(name)]
+    sockets = rt.get("sockets") or {}
+    unreadable = [f"{path}: {result}" for path, result in sockets.items()
+                  if result.startswith("metadata unreadable:")]
     if rt.get("daemon_reachable"):
         add("ok", "Run containers: a container daemon is reachable from this process")
+    elif unreadable:
+        add("!", "Run containers: daemon reachability not established (" + "; ".join(unreadable) + ")")
     elif installed:
-        sockets = rt.get("sockets") or {}
         why = "no daemon socket" if all(v == "absent" for v in sockets.values()) else \
             "; ".join(f"{k}: {v}" for k, v in sockets.items() if v != "absent")
         names = " and ".join("Docker" if n == "docker" else n for n in installed)
@@ -300,13 +320,13 @@ def summary(facts):
     openable = [p for p, v in nodes.items() if v == "openable"]
     present = [p for p, v in nodes.items() if v != "absent"]
     if openable and len(openable) == len(present) and "/dev/nvhost-ctrl-gpu" in openable:
-        add("ok", "Reach the GPU directly: GPU device nodes present and openable")
+        add("ok", "GPU device node access: reported character devices are openable; GPU execution not checked")
     elif present:
         blocked = [f"{p} {v}" for p, v in nodes.items() if v not in ("absent", "openable")]
         detail = "; ".join(blocked) if blocked else "the Jetson GPU node /dev/nvhost-ctrl-gpu is absent"
-        add("!", f"Reach the GPU directly: only some GPU device nodes are usable ({detail})")
+        add("!", f"GPU device node access: not established for all expected nodes ({detail})")
     else:
-        add("x", "Reach the GPU directly: no GPU device nodes visible "
+        add("x", "GPU device node access: no GPU device nodes visible "
                  "(changes only if the device nodes are passed into this environment)")
 
     clock = facts.get("clock", {}).get("value")

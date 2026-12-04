@@ -4,6 +4,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -47,8 +48,17 @@ def plant(root, files, executables=()):
         path.chmod(0o755)
 
 
+def fixture_stat(path):
+    """Model the character-device metadata for staged fixture files only."""
+    meta = path.stat()
+    if path.parent.name == "dev" and stat.S_ISREG(meta.st_mode):
+        return SimpleNamespace(st_mode=stat.S_IFCHR)
+    return meta
+
+
 def hooks_2026_12_04(**overrides):
     hooks = {"path_env": "/usr/local/bin:/usr/bin:/bin",
+             "stat_path": fixture_stat,
              "find_spec": lambda name: None,
              "statvfs": lambda path: SimpleNamespace(f_frsize=4096, f_blocks=16384),
              "now": lambda: datetime(2026, 12, 4, 18, 10, tzinfo=IST)}
@@ -112,7 +122,7 @@ class ContextTests(unittest.TestCase):
             "  [x] Privileged operations: this process has no Linux capabilities",
             "  [x] Install Python packages: no venv or pip in this Python",
             "  [x] Run containers: Docker and containerd are installed but no daemon is reachable (no daemon socket",
-            "  [ok] Reach the GPU directly: GPU device nodes present and openable",
+            "  [ok] GPU device node access: reported character devices are openable; GPU execution not checked",
             "  [!] Clock: local time is UTC+05:30 (IST), not UTC",
             "  [!] Shared memory: /dev/shm is 64 MiB",
         ):
@@ -254,9 +264,74 @@ class ContextTests(unittest.TestCase):
         text = "\n".join(summary(facts))
         for expected in ("[!] No container marker found", "[ok] Privileged operations: all capabilities recognised by this inventory are effective",
                          "[ok] Install Python packages: pip is available", "[ok] Run containers",
-                         "[!] Reach the GPU directly: only some GPU device nodes are usable",
+                         "[!] GPU device node access: not established for all expected nodes",
                          "[ok] Clock: local time is UTC", "[ok] Shared memory: /dev/shm is 4 GiB"):
             self.assertIn(expected, text)
+
+    def test_gpu_node_metadata_rejects_regular_files_and_preserves_unknowns(self):
+        root = Path("/staged")
+        states = {
+            "nvhost-ctrl-gpu": stat.S_IFREG,
+            "nvidia0": FileNotFoundError(),
+            "nvidiactl": PermissionError(13, "Permission denied"),
+            "nvmap": OSError(5, "Input/output error"),
+        }
+        attempted = []
+
+        def stat_path(path):
+            value = states[path.name]
+            if isinstance(value, OSError):
+                raise value
+            return SimpleNamespace(st_mode=value)
+
+        nodes = context._gpu_device_nodes(root, attempted.append, stat_path)
+        self.assertEqual(nodes, {
+            "/dev/nvhost-ctrl-gpu": "not a character device",
+            "/dev/nvidia0": "absent",
+            "/dev/nvidiactl": "metadata unreadable: permission denied",
+            "/dev/nvmap": "metadata unreadable: Input/output error",
+        })
+        self.assertEqual(attempted, [])
+        text = "\n".join(summary({"gpu_device_nodes": {"value": nodes}}))
+        self.assertNotIn("[ok] GPU device node access", text)
+        self.assertIn("not a character device", text)
+        self.assertIn("metadata unreadable", text)
+
+        states["nvhost-ctrl-gpu"] = stat.S_IFCHR
+        nodes = context._gpu_device_nodes(root, attempted.append, stat_path)
+        self.assertEqual(attempted, [root / "dev/nvhost-ctrl-gpu"])
+        self.assertEqual(nodes["/dev/nvhost-ctrl-gpu"], "openable")
+
+    def test_socket_metadata_separates_absence_from_failed_inspection(self):
+        root = Path("/staged")
+        attempted = []
+
+        def unknown(path):
+            if path.name == "docker.sock":
+                raise PermissionError(13, "Permission denied")
+            raise OSError(5, "Input/output error")
+
+        with patch.object(context, "_find_binary", return_value="/usr/bin/runtime"):
+            report = context._container_runtime(root, "/usr/bin", attempted.append, unknown)
+            self.assertEqual(report["sockets"], {
+                "/var/run/docker.sock": "metadata unreadable: permission denied",
+                "/run/containerd/containerd.sock": "metadata unreadable: Input/output error",
+            })
+            self.assertFalse(report["daemon_reachable"])
+            text = "\n".join(summary({"container_runtime": {"value": report}}))
+            self.assertIn("[!] Run containers: daemon reachability not established", text)
+            self.assertNotIn("no daemon socket", text)
+            self.assertEqual(attempted, [])
+
+            def partly_reachable(path):
+                if path.name == "docker.sock":
+                    raise FileNotFoundError()
+                return SimpleNamespace(st_mode=stat.S_IFSOCK)
+
+            report = context._container_runtime(root, "/usr/bin", attempted.append, partly_reachable)
+        self.assertEqual(report["sockets"]["/var/run/docker.sock"], "absent")
+        self.assertTrue(report["daemon_reachable"])
+        self.assertEqual(attempted, [root / "run/containerd/containerd.sock"])
 
     def test_unopenable_nodes_and_unreadable_sources(self):
         def refuse(path):
@@ -270,7 +345,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(set(facts["gpu_device_nodes"]["value"].values()), {"permission denied"})
         self.assertEqual(facts["shm_total_bytes"]["status"], "unknown")
         text = "\n".join(summary(facts))
-        self.assertIn("[!] Reach the GPU directly: only some GPU device nodes are usable", text)
+        self.assertIn("[!] GPU device node access: not established for all expected nodes", text)
         self.assertIn("[!] Shared memory: /dev/shm could not be read", text)
 
 
