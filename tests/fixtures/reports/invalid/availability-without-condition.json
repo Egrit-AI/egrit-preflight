@@ -1,0 +1,150 @@
+{
+  "checks": [
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "command": {
+        "argv": [
+          "docker",
+          "--version"
+        ],
+        "returncode": 127,
+        "stderr": "docker: command not found",
+        "stdout": "",
+        "timed_out": false
+      },
+      "evidence": "none",
+      "id": "docker.cli",
+      "outcome": "UNKNOWN",
+      "remediation": "Use a machine where Docker is installed, or ask whoever runs this environment for one.",
+      "section": "doctor",
+      "summary": "Docker CLI not found: container checks cannot run in this environment."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "a Docker CLI is on PATH in this environment",
+      "evidence": "none",
+      "id": "docker.daemon",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "Not checked: no Docker CLI."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "a Docker CLI is on PATH in this environment",
+      "evidence": "none",
+      "id": "docker.buildx",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "Not checked: no Docker CLI."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "a Docker CLI is on PATH in this environment",
+      "detail": "mode: linux-arm64-native",
+      "evidence": "none",
+      "id": "arm64.execution",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "ARM64 execution not assessed: Docker daemon unavailable."
+    },
+    {
+      "detail": "ARM64 user-space emulation or a native ARM64 run does not provide a Jetson GPU. Use a physical Jetson for these checks.",
+      "evidence": "none",
+      "id": "jetson.gpu",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
+    }
+  ],
+  "commands": [
+    {
+      "argv": [
+        "docker",
+        "--version"
+      ],
+      "returncode": 127,
+      "stderr": "docker: command not found",
+      "stdout": "",
+      "timed_out": false
+    }
+  ],
+  "docker": {
+    "buildx_version": null,
+    "cli_version": null,
+    "daemon_architecture": null,
+    "daemon_os": null,
+    "daemon_version": null,
+    "docker_desktop": null
+  },
+  "hardware_verified": false,
+  "host": {
+    "architecture": "arm64",
+    "binfmt_qemu_aarch64": "absent",
+    "execution_mode": "linux-arm64-native",
+    "os": "linux",
+    "python": "3.12.0"
+  },
+  "image": null,
+  "limitations": [
+    "ARM64 user-space emulation or a native ARM64 run is not a Jetson run.",
+    "CUDA, TensorRT, the NVIDIA driver, device nodes and GPU performance are not tested.",
+    "Declared versions (target records, image tags and labels) are not observed on a device.",
+    "A mocked or emulated result is never hardware verification."
+  ],
+  "overall": "UNKNOWN",
+  "provenance": {
+    "generated_by": "egrit-preflight 0.4.0",
+    "inputs": {
+      "image_reference": null,
+      "target_record_sha256": null
+    },
+    "python": "3.12.0",
+    "smoke_executed": false,
+    "telemetry": "none; this tool sends nothing anywhere"
+  },
+  "requires_hardware": [
+    "jetson.gpu"
+  ],
+  "schema_version": "1",
+  "target": {
+    "architecture": "linux/arm64",
+    "record": null
+  },
+  "timestamp": "2026-10-26T07:33:20Z",
+  "tool": {
+    "name": "egrit-preflight",
+    "version": "0.4.0"
+  },
+  "uncertainties": [
+    {
+      "id": "docker.cli",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "Docker CLI not found: container checks cannot run in this environment."
+    },
+    {
+      "id": "docker.daemon",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "Not checked: no Docker CLI."
+    },
+    {
+      "id": "docker.buildx",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "Not checked: no Docker CLI."
+    },
+    {
+      "id": "arm64.execution",
+      "outcome": "UNKNOWN",
+      "section": "doctor",
+      "summary": "ARM64 execution not assessed: Docker daemon unavailable."
+    },
+    {
+      "id": "jetson.gpu",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
+    }
+  ]
+}

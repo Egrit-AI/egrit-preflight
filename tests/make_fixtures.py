@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from egrit_preflight import cli  # noqa: E402
+from egrit_preflight.runner import CmdResult  # noqa: E402
 from tests.fakes import (INFO_ARM, INFO_X86, FakeRunner, bad, docker_ok, dpkg_status, image_archive, image_inspect,  # noqa: E402
                          inspect_rule, layer, ok, save_rule)
 
@@ -87,10 +88,21 @@ SCENARIOS = {
     "fail-arch-mismatch": (
         ["report", "--json", "--image", f"example.com/app@{D}"], "Linux", "aarch64", "absent",
         lambda: _runner(INFO_ARM, local=image_inspect("amd64"), index=None)),
+    # No Docker CLI at all: every Docker check could not run here and says so (#135).
+    "not-available-here": (
+        ["report", "--json"], "Linux", "aarch64", "absent",
+        lambda: FakeRunner([(("docker",), CmdResult(["docker"], 127, "", "docker: command not found",
+                                                     not_found=True))])),
     "mutable-tag": (
         ["report", "--json", "--image", "example.com/app:latest"], "Linux", "aarch64", "absent",
         lambda: _runner(INFO_ARM, local=image_inspect("arm64"), index=None)),
 }
+
+
+FIXED_ENVIRONMENT = {
+    "board": None, "jetson_linux": None, "release_file_readable": False, "container": False,
+    "gpu_device_nodes_openable": [], "runtimes_on_path": [], "user_namespaces": None, "sudo_may_work": False,
+    "docker_socket_present": False}
 
 
 def _run(name):
@@ -100,7 +112,11 @@ def _run(name):
                mock.patch("platform.system", return_value=system), mock.patch("platform.machine", return_value=machine),
                mock.patch("platform.python_version", return_value="3.12.0"),
                mock.patch("egrit_preflight.host.binfmt_status", return_value=binfmt),
-               mock.patch("egrit_preflight.smoke.uuid.uuid4", return_value=types.SimpleNamespace(hex="0" * 32))]
+               mock.patch("egrit_preflight.smoke.uuid.uuid4", return_value=types.SimpleNamespace(hex="0" * 32)),
+               # The machine that regenerates the fixtures must not show through: no Jetson, no sudo, no socket.
+               mock.patch("egrit_preflight.doctor.environment", return_value=dict(FIXED_ENVIRONMENT)),
+               mock.patch("egrit_preflight.host.jetson_release_readable", return_value=False),
+               mock.patch("egrit_preflight.host.no_daemon_socket", return_value=True)]
     for p in patches:
         p.start()
     try:
@@ -146,6 +162,7 @@ def invalid_fixtures(valid=None):
     """name -> (file text, a phrase the rejection must contain)."""
     valid = valid or valid_fixtures()
     p, d, f = valid["pass-observed"], valid["declared-target"], valid["fail-arch-mismatch"]
+    n = valid["not-available-here"]
 
     def drop(key):
         return lambda doc: doc.pop(key)
@@ -200,6 +217,16 @@ def invalid_fixtures(valid=None):
         "bad-digest.json": (_mutate(p, setter(["image", "digest"], "sha256:xyz")), "image.digest must be"),
         "bad-timestamp.json": (_mutate(p, setter(["timestamp"], "yesterday")), "timestamp must be"),
         "wrong-tool.json": (_mutate(p, setter(["tool", "name"], "someone-else")), "tool.name"),
+        "availability-on-a-pass.json": (
+            _mutate(p, lambda x: _check(x, "docker.cli").update(availability="NOT_AVAILABLE_HERE",
+                                                                 available_when="a Docker CLI is on PATH")),
+            "availability goes only with UNKNOWN or REQUIRES_HARDWARE"),
+        "availability-unknown-word.json": (
+            _mutate(n, lambda x: _check(x, "docker.cli").update(availability="LATER")),
+            "availability must be 'NOT_AVAILABLE_HERE'"),
+        "availability-without-condition.json": (
+            _mutate(n, lambda x: _check(x, "docker.cli").pop("available_when")),
+            "available_when must say what would change it"),
         "truncated.json": (p[:300], "not valid JSON"),
         "not-an-object.json": ("[]\n", "not a JSON object"),
         "nan-constant.json": ('{"schema_version": "1", "overall": NaN}\n', "not valid JSON"),
