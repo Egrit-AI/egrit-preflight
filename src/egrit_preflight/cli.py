@@ -14,6 +14,7 @@ from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment, engine
 from . import capture as capturemod
 from . import catalogue
+from . import envid
 from . import profile as profilemod
 from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
@@ -287,6 +288,19 @@ def main(argv=None, out=None, err=None, **hooks):
         return 4
 
 
+def _environment(hooks):
+    """The environment block (#131); tests pass `environment` to fix it."""
+    if "environment" in hooks:
+        return hooks["environment"]
+    return envid.environment(Path(hooks.get("root") or "/"))
+
+
+def _environment_line(env):
+    started = f", started {env['started_at']}" if env.get("started_at") else ""
+    identity = f", id {env['id'][:19]}…" if env.get("id") else ", id not established"
+    return f"Environment: {env['kind']}{started}{identity} (compares outputs; does not authenticate the host)"
+
+
 def _capture_restore(args, out, err):
     if not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
                                   args.paste)):
@@ -372,7 +386,7 @@ def _capture(args, out, err, hooks):
                                                                    else safe.clean(str(exc))))
 
     try:
-        digest, written = capturemod.write_bundle(directory, results, steps, capturemod.environment(root), now)
+        digest, written = capturemod.write_bundle(directory, results, steps, _environment(hooks), now)
     except FileExistsError:
         print(f"capture: {safe.clean(directory)} already exists; choose a new directory", file=err)
         return 2
@@ -535,9 +549,11 @@ def _run(args, out, err, hooks):
                 for reason in refused.reasons:
                     print(safe.clean("  - " + reason), file=out)
             return 3
+        record["environment"] = _environment(hooks)
         if args.json:
             print(json.dumps(record, indent=2), file=out)
         else:
+            print(safe.clean(_environment_line(record["environment"])), file=out)
             if record["observation"].get("partial"):
                 print(safe.clean(f"Observed (partial, from inside a container): Jetson Linux "
                                  f"{record['software']['jetson_linux']}; JetPack and the board are not recorded"),
@@ -557,10 +573,13 @@ def _run(args, out, err, hooks):
             record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, **kw)
         else:
             record = inspect_device(**kw)
+            record["environment"] = _environment(hooks)
         if args.inventory and not args.json:
             for line in context_summary(record["inventory"]["facts"]):
                 print(safe.clean(line), file=out)
             print(file=out)
+        if not args.json:
+            print(safe.clean(_environment_line(record["environment"])), file=out)
         if args.container_readiness:
             record["container_readiness"] = inspect_readiness(**kw)
         software = record["software"]
@@ -582,6 +601,8 @@ def _run(args, out, err, hooks):
                     elif isinstance(value, (dict, list)):
                         value = json.dumps(value)
                     print(safe.clean(f"{name}: {value}"), file=out)
+                    if fact.get("scope_reason"):
+                        print(safe.clean(f"    scope: {fact['scope']} ({fact['scope_reason']})"), file=out)
                 print(record["inventory"]["scope"], file=out)
         if args.container_readiness:
             readiness = record["container_readiness"]
@@ -685,7 +706,7 @@ def _run(args, out, err, hooks):
     if args.command == "doctor":
         doc = run_doctor(**kw)
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(doc)))
+            out.write(reportmod.dumps(reportmod.build_report(doc, environment=_environment(hooks))))
         else:
             _doctor_environment(doc["environment"], out)
             _human("Host: {os}/{architecture}; ARM64 mode: ".format(**doc["host"]) + doc["arm64_execution_mode"],
@@ -698,7 +719,8 @@ def _run(args, out, err, hooks):
                             pack_sha256=args.target_pack_sha256, **kw)
         checks = img["checks"]
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), image=img, target_path=args.target)))
+            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), image=img, target_path=args.target,
+                                                             environment=_environment(hooks))))
         else:
             _human(f"Image: {args.image}  digest: {img['digest'] or 'unknown'}", checks, out)
         return _exit(checks, args.strict)
@@ -708,7 +730,8 @@ def _run(args, out, err, hooks):
             return _consent_refusal(args, err)
         sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable, module=args.module, **kw)
         if args.json:
-            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), smoke=sm)))
+            out.write(reportmod.dumps(reportmod.build_report(run_doctor(**kw), smoke=sm,
+                                                             environment=_environment(hooks))))
         else:
             title = sm.get("reason") or f"Smoke ({sm['platform']}, test: {args.test}) digest: {sm['digest'] or 'unknown'}"
             _human(title, sm["checks"], out)
@@ -740,7 +763,7 @@ def _run(args, out, err, hooks):
                             pack_sha256=args.target_pack_sha256, **kw) if args.image else None
         sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
                        module=args.module, **kw) if args.smoke else None
-    rep = reportmod.build_report(doc, img, sm, args.target)
+    rep = reportmod.build_report(doc, img, sm, args.target, environment=_environment(hooks))
     text = reportmod.dumps(rep)
     if args.output:
         try:

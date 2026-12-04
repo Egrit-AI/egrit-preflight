@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Scope and environment identity (#131), optional fields on report version 1. Each inventory fact that was read
+  carries `scope` (`device`, `environment`, `image`, `declared-target` or `unknown`) and a `scope_reason` where it is
+  not obvious; a fact not read carries none. The inventory, `device --json`, `device --observe`, JSON reports from a
+  live run and `capture` carry an `environment` block whose `id` is a SHA-256 of the host name, boot id and start
+  time, naming its inputs and including none of them. Report checks from a live run carry `scope`. The schema accepts
+  both; committed fixtures and examples are unchanged. Not yet verified on hardware.
+
 - `capture` (#129) runs the read-only commands once and writes one bundle that can leave the machine: a file per
   step, a manifest recording each step that did not run with its reason, the environment it ran in, and `SHA256SUMS`.
   It prints a single hash line for the bundle and a footprint of every path it wrote. `--paste` prints the bundle as

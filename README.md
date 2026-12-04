@@ -270,6 +270,18 @@ security log); no other `sudo` command is ever run. Preflight installs, starts a
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
 
+**Scope and environment identity** (#131, optional fields). Each inventory fact that was read carries `scope`: what it
+describes, one of `device`, `environment` (this process's own container or host), `image`, `declared-target`, or
+`unknown` when that cannot be decided, with `scope_reason` where it is not obvious. Jetson Linux read through a
+read-only host mount from inside a container is `device`; the same file in the container's own filesystem is
+`environment`. Package versions are `environment`; the board name, kernel and memory, which the kernel gives every
+process alike, are `device`. A fact that was not read has no scope. The inventory, `device --json`, `device --observe`,
+JSON reports and `capture` also carry an `environment` block: `kind` (container or host), `started_at` (when process 1
+started, where readable) and `id`, a SHA-256 of the host name, boot id and start time. Two outputs from one
+environment share the id; a reconnect that lands in another container gives another. The id includes none of its
+inputs and does not authenticate a host. Report checks carry `scope` too, and text output shows the environment once.
+Not yet verified on hardware.
+
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
 module, JetPack, Jetson Linux and TensorRT fields before a device run. Write the build record on the machine that

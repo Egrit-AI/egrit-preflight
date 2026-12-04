@@ -66,8 +66,8 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256((bundle / name).read_bytes()).hexdigest(), digest)
             manifest = json.loads((bundle / "manifest.json").read_text())
         self.assertEqual(manifest["format"], capture.FORMAT)
-        self.assertEqual(manifest["environment"]["context"], "container")
-        self.assertIsNotNone(manifest["environment"]["container_marker_mtime"])
+        self.assertEqual(manifest["environment"]["kind"], "container")
+        self.assertIn("does not authenticate", manifest["environment"]["note"])
         self.assertTrue(manifest["steps"]["device-inventory"]["ran"])
         self.assertTrue(manifest["steps"]["device-container-readiness"]["ran"])
 

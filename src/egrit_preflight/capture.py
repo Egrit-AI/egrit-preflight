@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import re
-import socket
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,38 +40,6 @@ class Damaged(ValueError):
 
 def _sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_text(text):
-    return "sha256:" + _sha256(text.encode("utf-8"))
-
-
-def environment(root=Path("/")):
-    """Which environment this ran in, so a reconnect that lands in another container can be told apart.
-
-    Identifying values (host name, boot id) are kept only as SHA-256 hashes: enough to compare two bundles, not to
-    name the machine.
-    """
-    markers = [m for m in (".dockerenv", "run/.containerenv") if (root / m).exists()]
-    created = None
-    for m in markers:
-        try:
-            created = datetime.fromtimestamp((root / m).stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            break
-        except OSError:
-            pass
-    try:
-        boot_id = (root / "proc/sys/kernel/random/boot_id").read_text(encoding="ascii", errors="replace").strip()
-    except OSError:
-        boot_id = ""
-    host = socket.gethostname() if root == Path("/") else ""
-    return {"context": "container" if markers else "no container marker found",
-            "container_markers": ["/" + m for m in markers],
-            "container_marker_mtime": created,
-            "container_marker_mtime_note": None if created is None else
-            "modification time of the container marker, which container engines write at creation; not authenticated",
-            "hostname_sha256": _sha256_text(host) if host else None,
-            "boot_id_sha256": _sha256_text(boot_id) if boot_id else None}
 
 
 def not_run(reason):

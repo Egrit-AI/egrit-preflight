@@ -9,6 +9,7 @@ from pathlib import Path
 from . import safe
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
+from .envid import environment, scope_facts
 from .runner import run
 
 
@@ -79,6 +80,9 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["power_mode"] = _fact(mode_value, "nvpmodel -q", "power mode query unavailable or unrecognised")
     # Execution context (#115): additive facts, read only; sudo only with check_sudo.
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
+    # Scope and environment identity (#131): optional, additive fields.
+    scope_facts(facts, root)
+    record["environment"] = environment(root)
     container = facts["container"]["value"]
     record["inventory"] = {
         "schema_version": 1,
