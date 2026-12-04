@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: a `telemetry` fact, additive under the inventory (report schema version 1 unchanged). It says
+  only whether `tegrastats` yields a record from this process, in one sample bounded at 3 seconds; the sampled values
+  are discarded and never recorded. The plain summary gains a "Read board telemetry" line. Tested with a scripted
+  runner and a stand-in process that is killed and reaped; not yet verified on hardware (#114).
+
 ## 0.4.0 (2026-12-04)
 
 The execution-context summary for `device --inventory` (#115, first slice). See

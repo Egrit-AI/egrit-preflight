@@ -157,10 +157,15 @@ its installation. The command reads fixed local files and bounded package/power-
 
 `device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
 from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
-Python package installs, running containers, direct GPU access, clock and shared memory, marked `[ok]`, `[x]` or `[!]`,
+Python package installs, running containers, direct GPU access, clock, shared memory and board telemetry, marked `[ok]`, `[x]` or `[!]`,
 with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
-(opened read-only and closed; no GPU work), `clock` and `shm_total_bytes`. `admin_without_password` stays unknown
+(opened read-only and closed; no GPU work), `clock`, `shm_total_bytes` and `telemetry`. `telemetry` says only whether
+Jetson telemetry is readable from this process: one `tegrastats --interval 1000` sample, stopped after a fixed 3 seconds
+(the process is killed and reaped), read from a temporary log file as well as its output so pipe buffering cannot hide
+it. It is `true` when a line parses as a tegrastats record, `false` with the reason when the binary is present but
+nothing parseable came back, and unknown when there is no `tegrastats`. The sampled numbers are discarded: no load,
+temperature or power figure enters the inventory, a target record or a report. Not yet verified on hardware (#114). `admin_without_password` stays unknown
 unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
 security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later;
 not yet verified on hardware (#115).

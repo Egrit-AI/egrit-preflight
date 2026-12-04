@@ -7,8 +7,10 @@ read-only and closing it at once. Nothing is installed, started or changed. The 
 
 import importlib.util
 import os
+import re
 import socket
 import stat
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +35,12 @@ DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 SUDO_TIMEOUT = 5
 SMALL_SHM_BYTES = 512 * 1024 * 1024
 NOT_CHECKED_SUDO = "not checked (use --check-sudo)"
+# One tegrastats sample (#114): a one second interval, stopped (killed and reaped by the runner) after this bound.
+TELEMETRY_INTERVAL_MS = 1000
+TELEMETRY_SECONDS = 3
+TELEMETRY_LOCATIONS = ("/usr/bin/tegrastats",)
+# A tegrastats record names RAM use and the CPU cores; the values are matched only to recognise the line.
+TEGRASTATS_LINE = re.compile(r"\bRAM [0-9]+/[0-9]+MB\b.*\bCPU \[")
 
 
 def _fact(value, source, reason="unavailable or unreadable"):
@@ -195,6 +203,53 @@ def _sudo(runner, root, path_env):
     return _fact(result.returncode == 0, "sudo -n true")
 
 
+def _tegrastats_binary(root, path_env):
+    found = _find_binary(root, "tegrastats", path_env)
+    if found:
+        return found
+    for location in TELEMETRY_LOCATIONS:
+        candidate = _under(root, location)
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return location
+        except OSError:
+            continue
+    return None
+
+
+def _telemetry(runner, root, path_env):
+    """Whether one bounded tegrastats sample yields a record. Only readability is kept: the sample is discarded."""
+    binary = _tegrastats_binary(root, path_env)
+    source = f"tegrastats --interval {TELEMETRY_INTERVAL_MS}, one sample, stopped after {TELEMETRY_SECONDS} seconds"
+    if binary is None:
+        return _fact(None, "tegrastats (not run)", "tegrastats not found: not a Jetson, or not installed here")
+    with tempfile.TemporaryDirectory(prefix="egrit-telemetry-") as scratch:
+        # tegrastats buffers a pipe; the log file is read too, so buffering cannot hide a sample.
+        logfile = os.path.join(scratch, "sample.log")
+        result = runner([binary, "--interval", str(TELEMETRY_INTERVAL_MS), "--logfile", logfile],
+                        timeout=TELEMETRY_SECONDS)
+        try:
+            logged = safe.read_small_file(Path(logfile), limit=65536).decode("utf-8", "replace")
+        except OSError:
+            logged = ""
+    if getattr(result, "not_found", False):
+        return _fact(None, source, "tegrastats could not be started")
+    text = logged + "\n" + (result.stdout or "")
+    if any(TEGRASTATS_LINE.search(line) for line in text.splitlines()):
+        return _fact(True, source)
+    if "permission denied" in (result.stderr or "").lower():
+        reason = "permission denied"
+    elif text.strip():
+        reason = "output did not parse as a tegrastats record"
+    elif result.timed_out:
+        reason = f"no output within {TELEMETRY_SECONDS} seconds"
+    else:
+        reason = f"exited with code {result.returncode} and no output"
+    fact = _fact(False, source)
+    fact["reason"] = reason
+    return fact
+
+
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
                     opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
                     stat_path=os.stat):
@@ -236,6 +291,7 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     except OSError:
         shm = None
     facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
+    facts["telemetry"] = _telemetry(runner, root, path_env)
     return facts
 
 
@@ -346,6 +402,15 @@ def summary(facts):
                  "(changes only if the environment is started with more shared memory)")
     else:
         add("ok", f"Shared memory: /dev/shm is {_size(shm)}")
+
+    telemetry = facts.get("telemetry", {})
+    if telemetry.get("value") is True:
+        add("ok", "Read board telemetry: tegrastats readable (no values kept)")
+    elif telemetry.get("value") is False:
+        add("x", f"Read board telemetry: tegrastats is present but not readable here ({telemetry.get('reason')}; "
+                 "changes only if this environment is given access to the board's sensors)")
+    else:
+        add("!", "Read board telemetry: " + (telemetry.get("reason") or "not established"))
 
     lines.append("  Not visible from here: the host's identity, whether access is exclusive, "
                  "and what the provider keeps.")
