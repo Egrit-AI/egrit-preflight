@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-04)
+
+Target-record packs, an open offline verifier for signed packs and receipts, a report that names the pack entry it
+checked, and `device --observe`. Prepared on 2026-12-01 and requalified on 2026-12-04 at a later commit before any tag;
+the entries that were `Unreleased` are part of this version. See [the release notes](docs/releases/v0.3.0.md).
+
 - Examples: `examples/target-agx-orin-64gb-jetpack-6.2.3.json`, JetPack 6.2.3 (Jetson Linux 36.5.2, CUDA 12.6.10,
   TensorRT 10.3.0) named for the Jetson AGX Orin 64GB module, `module_id` `jetson-agx-orin-64gb`. Declared from
   NVIDIA's pages read on 2026-12-03, not read from a device. No code, schema or report change.
@@ -28,11 +34,22 @@ repository; entries after it refer to this repository.
   files, with each source's SHA-256 and the collection time. A container marker, a non-aarch64 host or any missing
   fact refuses it with every reason and exit 3. `image --target` reads it and still grades `target.*` checks
   `declared`; report schema version 1 is unchanged. Tested with planted files only, not on a physical Jetson (#3).
-
-## 0.3.0 (2026-12-01)
-
-Target-record packs, an open offline verifier for signed packs and receipts, and a report that names the pack entry
-it checked. See [the release notes](docs/releases/v0.3.0.md).
+- Device reading refuses what it cannot read cleanly: a malformed observed board name (#86), a JetPack package
+  record whose status calls for reinstallation or whose output is incomplete (#108, and in `device --observe`, #109),
+  conflicting or malformed `nvpmodel -q` output (#110) and invalid `/proc/meminfo` records (#112) all stay unknown or
+  refuse, never a guessed value.
+- `report --local-only` (#85): Linux and a digest-pinned image only, the system Docker socket, no Buildx, registry
+  lookup or image save. Its Linux metadata must be explicit (#88), and an ambiguous local image inspection stays
+  unconfirmed (#106). Default reports are unchanged.
+- `egrit-preflight engine` compares recorded engine build facts with a device inventory, offline, with a streamed
+  SHA-256 binding (#94; [docs/engine-comparison.md](docs/engine-comparison.md)).
+- Declared EDGX Sterna and Morus references, assessed offline (#90). Saved version 2 assessments must name their
+  target and configuration (#111).
+- A built report keeps a detached copy of its evidence, so later changes to its inputs cannot rewrite it (#107).
+- Smaller hardening: ARM64 Docker readiness stays unknown for a non-Linux daemon (#78); a malformed
+  `SOURCE_DATE_EPOCH` is refused before any report is made (#79); the report reader refuses non-array attestations
+  and matches the existing schema for provenance status (#81, #96); every applicable vendor equivalence statement is
+  checked (#87); `device --strict` help says a zero exit is not hardware verification (#104).
 
 - An open, offline verifier: `egrit-preflight verify pack|receipt FILE --trust-roots FILE`. A pack is ES256
   (DER, unpadded base64url) over its canonical body; a receipt is Ed25519 (standard base64) over its body without
