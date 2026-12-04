@@ -44,6 +44,28 @@ def _human(title, checks, out):
     print(f"Overall: {o.overall(checks)}", file=out)
 
 
+def _doctor_environment(env, out):
+    """What doctor read before any runtime check (#120). Read from this process; the host is not authenticated."""
+    def yes_no(value, yes, no, unknown="not established"):
+        return unknown if value is None else (yes if value else no)
+    lines = ["Environment (read from this process):",
+             f"  Board: {env['board'] or 'not readable'}; Jetson Linux: "
+             f"{env['jetson_linux'] or ('not recognised' if env['release_file_readable'] else 'no release file')}",
+             "  Container: " + yes_no(env["container"], "yes (a container marker is present)", "no marker found"),
+             "  GPU device nodes openable: " + (", ".join(env["gpu_device_nodes_openable"]) or "none"),
+             "  Container runtimes on PATH: " + (", ".join(env["runtimes_on_path"]) or "none"),
+             "  Unprivileged user namespaces: " + (env["user_namespaces"] or "not established")]
+    for line in lines:
+        print(safe.clean(line), file=out)
+
+
+def _doctor_usable(usable, out):
+    print(safe.clean("You can use here: " + ", ".join(usable["available"])), file=out)
+    if usable["unavailable"]:
+        print(safe.clean("Not available here: " + "; ".join(f"{u['command']} ({u['why']})"
+                                                           for u in usable["unavailable"])), file=out)
+
+
 def _seconds(text):
     try:
         value = float(text)
@@ -383,8 +405,10 @@ def _run(args, out, err, hooks):
         if args.json:
             out.write(reportmod.dumps(reportmod.build_report(doc)))
         else:
+            _doctor_environment(doc["environment"], out)
             _human("Host: {os}/{architecture}; ARM64 mode: ".format(**doc["host"]) + doc["arm64_execution_mode"],
                    doc["checks"], out)
+            _doctor_usable(doc["usable_here"], out)
         return _exit(doc["checks"], args.strict)
 
     if args.command == "image":

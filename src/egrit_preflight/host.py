@@ -52,6 +52,9 @@ def execution_mode(host, daemon_arch, binfmt):
         return "macos-intel-docker-desktop-emulation"
     if os_ == "linux" and arch == "x86_64":
         return "linux-x86_64-qemu"
+    if os_ == "linux" and arch == "arm64" and daemon_arch is None:
+        # No daemon answered, but the host itself is arm64 Linux, such as a Jetson (#120).
+        return "linux-arm64-native"
     return "unsupported-host"
 
 

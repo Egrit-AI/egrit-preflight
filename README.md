@@ -98,7 +98,16 @@ interrupted.
 
 - `doctor`: host OS/architecture, Docker CLI, daemon, Buildx and the ARM64 route: Linux x86_64 with QEMU, native Linux
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
-  is missing it prints the manual recipe and runs nothing.
+  is missing it prints the manual recipe and runs nothing. It first prints what it can always read: the board and
+  Jetson Linux release, whether a container marker is present, which GPU device nodes open (read-only, closed at
+  once), which container runtimes are on `PATH` (`docker`, `podman`, `nerdctl`, `ctr`, `runc`, `crun`, `apptainer`;
+  present, not tested) and whether unprivileged user namespaces are allowed (read from
+  `/proc/sys/user/max_user_namespaces` and `/proc/sys/kernel/unprivileged_userns_clone`; none is created). No Docker
+  CLI, or no daemon socket at all, is an environment limit reported as `UNKNOWN`, not `FAIL`; a daemon that is there
+  but refuses or fails stays `FAIL`. Advice never mentions `sudo` where it could not work (inside a container, without
+  `sudo` on `PATH`, or with `NoNewPrivs` set). On a Jetson it never sends you to a physical Jetson. It ends with "You
+  can use here" and "Not available here", naming the commands that can work in this context. It never installs,
+  starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
 - `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,

@@ -152,9 +152,10 @@ class Cli(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PATH="/nonexistent")
         p = subprocess.run([sys.executable, "-m", "egrit_preflight", "doctor", "--json"], capture_output=True,
                            text=True, env=env)
-        self.assertEqual(p.returncode, 1)
+        # No Docker is an environment limit (#120): UNKNOWN, exit 0 without --strict.
+        self.assertEqual(p.returncode, 0)
         rep = json.loads(p.stdout)
-        self.assertEqual(next(c for c in rep["checks"] if c["id"] == "docker.cli")["outcome"], "FAIL")
+        self.assertEqual(next(c for c in rep["checks"] if c["id"] == "docker.cli")["outcome"], "UNKNOWN")
         self.assertEqual(validate(rep, SCHEMA), [])
 
     def test_python_import_cli(self):

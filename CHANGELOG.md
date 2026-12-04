@@ -5,6 +5,15 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `doctor` gives a useful answer in every environment (#120). It opens with the environment it can always read (board,
+  Jetson Linux, container marker, openable GPU device nodes, container runtimes on `PATH`, unprivileged user
+  namespaces) and ends with the commands usable here. **Behaviour change:** a missing Docker CLI, or no daemon socket at
+  all, is now `UNKNOWN` (an environment limit), not `FAIL`, so `doctor` exits 0 there without `--strict` and 3 with
+  it; a daemon that refuses (permission denied) or fails stays `FAIL`. Advice no longer mentions `sudo` where it cannot
+  work. A native arm64 Linux host with no daemon reports `linux-arm64-native` instead of `unsupported-host`, and on a
+  Jetson `jetson.gpu` points to `gpu-probe` instead of "use a physical Jetson". Check ids and report schema version 1
+  are unchanged; the environment and the usable-commands list are in the text output only.
+
 - `device --inventory`: more read-only facts from the list on #115, additive under the inventory: `swap_total_bytes`,
   `cudnn` and `vpi` package versions, `cameras` (`/dev/video*` names, nothing opened, with a summary line),
   `usb_devices` (a count only) and `limits` (soft `RLIMIT_NOFILE` and `RLIMIT_NPROC`). Tested with planted files; not
