@@ -12,6 +12,8 @@ def inspect_readiness(runner=run):
         "nvidia.toolkit", o.PASS if usable else o.UNKNOWN,
         "NVIDIA Container Toolkit CLI responded." if usable else "NVIDIA Container Toolkit CLI unavailable.",
         evidence=o.OBSERVED if usable else o.NONE,
+        available_when="the NVIDIA Container Toolkit CLI (nvidia-ctk) is on PATH in this environment"
+        if toolkit.not_found else None,
     ))
     result = runner(["docker", "info", "--format", "{{json .Runtimes}}"], timeout=5)
     runtimes = safe.loads(result.stdout) if result.returncode == 0 and not result.timed_out and not result.truncated else None
@@ -29,7 +31,8 @@ def inspect_readiness(runner=run):
                    "GPU device nodes passed into this environment are a separate fact: see device --inventory.")
     else:
         summary = "NVIDIA runtime registration was not established; CDI configurations need their own check."
-    checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE))
+    checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE,
+                          available_when=o.WHEN_DOCKER_CLI if result.not_found and not configured else None))
     checks.append(o.check(
         "nvidia.gpu", o.REQUIRES_HARDWARE,
         "GPU visibility and execution require an explicit probe on the intended device.",

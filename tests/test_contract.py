@@ -20,7 +20,8 @@ SCHEMA = json.loads((ROOT / "schema" / "report.schema.json").read_text())
 REGENERATE = "Run `python3 -m tests.make_fixtures` and review the diff: the report changed, so the contract did."
 
 # Rejections JSON Schema alone cannot express: the schema accepts these, check_report must not.
-BEYOND_SCHEMA = {"gpu-check-pass.json", "gpu-check-observed.json", "checks-empty.json", "gpu-check-missing.json",
+BEYOND_SCHEMA = {"availability-on-a-pass.json", "availability-without-condition.json",
+                 "gpu-check-pass.json", "gpu-check-observed.json", "checks-empty.json", "gpu-check-missing.json",
                  "requires-hardware-without-gpu.json", "requires-hardware-emptied.json", "overall-pass-over-a-fail.json",
                  "declared-claimed-observed.json", "sbom-claimed-observed.json",
                  "uncertainty-outcome-verified.json", "uncertainties-emptied.json", "architecture-control-chars.json"}

@@ -1,5 +1,6 @@
 """Host and Docker environment detection. Read-only: nothing here changes the machine."""
 
+import os
 import platform
 from pathlib import Path
 
@@ -22,6 +23,29 @@ def normalise_arch(machine):
     if m in ("aarch64", "arm64"):
         return "arm64"
     return m or "unknown"
+
+
+JETSON_RELEASE = Path("/etc/nv_tegra_release")
+
+
+def jetson_release_readable(path=None):
+    """True when a Jetson Linux release file can be read here: then no message may send the user to "a physical
+    Jetson" (#135). A readable file says a Jetson's files are visible to this process, not that this is its host."""
+    try:
+        with open(path or JETSON_RELEASE, "rb") as stream:
+            return bool(stream.read(1))
+    except OSError:
+        return False
+
+
+DOCKER_SOCKET = Path("/var/run/docker.sock")
+
+
+def no_daemon_socket(environ=None):
+    """True when no Docker daemon could be reached at all: no default socket and no DOCKER_HOST. An environment
+    limit, as distinct from a daemon that is configured and does not answer."""
+    environ = os.environ if environ is None else environ
+    return not environ.get("DOCKER_HOST") and not DOCKER_SOCKET.exists()
 
 
 def detect_host(system=None, machine=None):

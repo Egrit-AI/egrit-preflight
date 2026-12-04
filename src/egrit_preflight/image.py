@@ -3,6 +3,7 @@
 import hashlib
 import re
 
+from . import host as hostmod
 from . import outcomes as o
 from . import pack as packmod
 from . import safe
@@ -192,10 +193,19 @@ def inspect_image(ref, target_path=None, require_digest=False, runner=default_ru
                     for k in ("cuda", "tensorrt")}
     _compare_target(ref, target, bool(target_path) and not terr, result, checks, packages, supplied=bool(target_path),
                     local_only=local_only)
-    checks.append(o.check(
-        "jetson.gpu", o.REQUIRES_HARDWARE,
-        "Whether this image's CUDA/TensorRT user space works on a Jetson GPU needs a physical device.",
-        detail="An inspected manifest or an ARM64 smoke test is not Jetson, CUDA or TensorRT compatibility."))
+    if hostmod.jetson_release_readable():
+        # A Jetson's release file is readable here, so do not send the user to "a physical device" (#135).
+        checks.append(o.check(
+            "jetson.gpu", o.REQUIRES_HARDWARE,
+            "Whether this image's CUDA/TensorRT user space works on this Jetson's GPU is not checked by image: it "
+            "reads a manifest and runs nothing.",
+            detail="An inspected manifest or an ARM64 smoke test is not Jetson, CUDA or TensorRT compatibility.",
+            available_when=o.WHEN_GPU_PROBE))
+    else:
+        checks.append(o.check(
+            "jetson.gpu", o.REQUIRES_HARDWARE,
+            "Whether this image's CUDA/TensorRT user space works on a Jetson GPU needs a physical device.",
+            detail="An inspected manifest or an ARM64 smoke test is not Jetson, CUDA or TensorRT compatibility."))
     result["checks"] = checks
     return result
 
@@ -256,6 +266,13 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     r2 = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
+    if r2.not_found:
+        # No Docker CLI: nothing was inspected, and advice to pull would be advice nobody here can follow (#135).
+        checks.append(o.check("image.manifest", o.UNKNOWN, "Nothing was inspected: the Docker CLI is missing.",
+                              available_when=o.WHEN_DOCKER_CLI))
+        checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established: nothing was "
+                              "inspected.", available_when=o.WHEN_DOCKER_CLI))
+        return None
     if r2.returncode != 0:
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, "Image could not be inspected locally or in its registry.",
@@ -665,7 +682,7 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
         elif not detail["observed_in_image"]:
             checks.append(o.check(cid, o.REQUIRES_HARDWARE,
                                   f"Declared {label} versions agree at major version; whether the device libraries "
-                                  "satisfy the image needs a physical Jetson.", evidence=grade, detail=detail))
+                                  f"satisfy the image {_needs_device()}.", evidence=grade, detail=detail))
         else:
             seen, dec = detail["observed_in_image"], detail["declared"]
             pkg = ", ".join(f"{p['name']} {p['version']}" for p in seen["packages"]) or "a recognised package"
@@ -673,8 +690,16 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
             checks.append(o.check(cid, o.REQUIRES_HARDWARE,
                                   f"{label} {seen['value']} observed in the image's package database ({pkg}){also} "
                                   f"and the target's declared {label} {'.'.join(map(str, want))} agree at major "
-                                  "version; whether the device libraries satisfy the image needs a physical Jetson.",
+                                  f"version; whether the device libraries satisfy the image {_needs_device()}.",
                                   evidence=grade, detail=detail))
+
+
+def _needs_device():
+    """How a comparison of declared versions ends. Where a Jetson's release file is readable, never "a physical
+    Jetson" (#135): the device is here, and what is missing is a run on it."""
+    if hostmod.jetson_release_readable():
+        return "needs a run on the device itself, which image does not do"
+    return "needs a physical Jetson"
 
 
 def _not_read(result, ref, what, *, local_only=False):
