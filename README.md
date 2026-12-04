@@ -86,6 +86,25 @@ egrit-preflight --version
 The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have neither. `verify` checks
 signatures only with the optional extra installed: `pip install "egrit-preflight[verify]"`.
 
+### Verify the wheel
+
+In an empty directory, download the published wheel and check it against the qualified SHA-256 for 0.4.0.
+On a machine without pip, copy the wheel from the release assets and start with the checksum command.
+
+```sh
+python3 -m pip download --no-deps --only-binary=:all: egrit-preflight==0.4.0
+printf '%s  %s\n' 'fe8542de07bb80cb24f36124271e15881ea9a73250651ee9a21ced3f52d3573f' 'egrit_preflight-0.4.0-py3-none-any.whl' | sha256sum --check -
+```
+
+After the check prints `OK`, you can run the wheel without pip or a virtual environment:
+
+```sh
+python3 -m zipfile -e egrit_preflight-0.4.0-py3-none-any.whl unpacked
+PYTHONPATH=unpacked python3 -m egrit_preflight device --inventory
+```
+
+The unpacked-wheel route ran once with version 0.3.0 inside the hosted Orin Nano container on 4 December 2026.
+
 To install from the current source:
 
 ```sh
@@ -96,12 +115,13 @@ pip install .
 egrit-preflight --version
 ```
 
-You also need Docker (Docker Engine on Linux, Docker Desktop on macOS). Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/linux.md),
+The container checks need Docker (Docker Engine on Linux, Docker Desktop on macOS). Setup: [Linux](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/linux.md),
 [macOS](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/macos.md), [troubleshooting](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/troubleshooting.md).
 
 ## Quickstart
 
 ```sh
+egrit-preflight device --inventory            # read this environment without Docker, an image or network access
 egrit-preflight doctor                        # can this machine run linux/arm64 containers?
 egrit-preflight image --image IMAGE_REF       # inspect an image; nothing is pulled or run
 egrit-preflight smoke --image IMAGE_REF --pull --yes # run one CPU-only ARM64 test (explicit consent)
