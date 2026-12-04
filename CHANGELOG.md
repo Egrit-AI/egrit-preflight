@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Board kit, first part (#122): `scripts/run-kit.sh` runs every command in time-boxed blocks with one hashed results
+  file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
+  workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned
+  image references, each read by a test; `scripts/build_kit.py` builds a reproducible kit tarball. A new CI job runs
+  the kit and ShellCheck on a native arm64 runner. The root filesystem, an ONNX model and release publishing remain.
+
 - `device --container-readiness`: when no Docker daemon answers, `nvidia.runtime` says so (no daemon reachable,
   permission denied, timed out, or no Docker CLI) instead of describing a daemon that is not there, and points to
   `device --inventory` for GPU device nodes passed in directly (#49). Still `UNKNOWN`; check ids unchanged.

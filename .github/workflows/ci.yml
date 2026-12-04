@@ -192,3 +192,33 @@ jobs:
           path: |
             report.json
             python-import.json
+
+  board-kit:
+    # The board kit's script (#122), off a Jetson: Jetson-only blocks must be reported as skipped, not failed.
+    name: board kit (native arm64, off a Jetson)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: ShellCheck and syntax
+        run: |
+          bash -n scripts/run-kit.sh
+          shellcheck scripts/run-kit.sh
+      - name: Run the kit, then clean up after it
+        env:
+          KIT_INPUTS: examples/kit
+          EGRIT_PREFLIGHT: python -m egrit_preflight
+          PYTHONPATH: src
+        run: |
+          bash scripts/run-kit.sh
+          cat kit-results/results.txt
+          grep -q "=== observe" kit-results/results.txt
+          grep -q "SKIPPED: needs a Jetson" kit-results/results.txt
+          if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
+          tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+          bash scripts/run-kit.sh --clean
+          test ! -e kit-results

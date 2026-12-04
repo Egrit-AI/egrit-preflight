@@ -278,6 +278,21 @@ The export preserves the template bytes and its sources; it is not a reading fro
 The [Jetson AGX Thor example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/examples/target-agx-thor-jetpack-7.2.json) names one module for JetPack 7.2. It is a
 declaration from NVIDIA's release page read on 2026-11-26, not evidence of an installed device or Azure Local image.
 
+### Board kit
+
+`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,
+`device --inventory`, `device --observe`, `--container-readiness`, `target`, `assess`, `pack`, `verify`, `engine`, and
+`image` and `gpu-probe` where a Docker daemon answers), writes every result to `kit-results/results.txt` and ends that
+file with a SHA-256 line over its contents. Run it again after an interruption and it resumes at the first block not
+yet done. `run-kit.sh --clean` removes exactly the paths the run created, which it lists in `kit-results/created.txt`,
+including `~/.docker` only if the run created it; nothing else is touched. It never asks for a credential, never logs
+in to anything, never uses `sudo` and installs nothing. Off a Jetson, Jetson-only blocks are reported as `SKIPPED`;
+`gpu-probe` runs only on a Jetson with a reachable daemon, so its large image is never pulled elsewhere. The sample
+inputs are in [examples/kit](https://github.com/Egrit-AI/egrit-preflight/blob/main/examples/kit/README.md), including a pack signed with a test key whose private half was
+discarded. `scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
+entries, owner 0:0). Still to come on #122: an arm64 root filesystem for rootless runs, a small ONNX model for
+`engine`, and publishing the kit from the release workflow. Not yet verified on hardware.
+
 ## Free and open source
 
 Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it

@@ -1,0 +1,15 @@
+# Board kit inputs
+
+Sample inputs for every command, so the kit (#122) can try each one on a board without bringing anything of your own.
+Everything here is public, made for this purpose and safe to leave on a machine someone else controls.
+
+- `workload.json`: a version 2 workload for `assess` (the same as `tests/fixtures/serval-v2/eurosat-cpu.workload.json`).
+- `sample-pack.json` and `test-trust-roots.json`: a target-record pack holding the bundled JetPack 6.2.1 record, signed
+  on 2026-12-04 with a **test key**. The private half of that key was discarded when the pack was signed. The trust
+  roots name only that test key: never add them to a trust-roots file you use for anything real.
+- `build-record.template.json`: an engine build record with every field unknown, for `engine`; fill it in when you
+  build an engine on the board.
+- `pinned-references.json`: the image digests the kit uses, with the date they were read. Recheck them when the kit is
+  built.
+
+Each file is used by `tests/test_kit.py`, so it cannot drift from the formats the commands read.
