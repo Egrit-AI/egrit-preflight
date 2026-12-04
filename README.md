@@ -415,6 +415,10 @@ The export preserves the template bytes and its sources; it is not a reading fro
 The [Jetson AGX Thor example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/examples/target-agx-thor-jetpack-7.2.json) names one module for JetPack 7.2. It is a
 declaration from NVIDIA's release page read on 2026-11-26, not evidence of an installed device or Azure Local image.
 
+For a Thor running Microsoft's Azure Local small form factor image, read [Jetson AGX Thor on Azure Local](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/azure-local-thor.md):
+its target record, the group memberships just-in-time SSH leaves out, and how to tell a permission limit from a
+missing GPU.
+
 ### Board kit
 
 `scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,

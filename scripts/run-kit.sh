@@ -11,7 +11,7 @@
 # The network: Preflight's own blocks make no connection of their own. Three kit blocks do, and say so in the results:
 # `reach` asks whether the hosts the kit names answer, and `fetch-rootfs` and `fetch-model` download one public file
 # each from the address in inputs/pinned-references.json, keep it only if its SHA-256 equals the one recorded there,
-# and write it under kit-results/. Set KIT_OFFLINE=1 to skip all three.
+# and write it under kit-results/. Set KIT_OFFLINE=1 to skip these blocks and the registry image and GPU checks.
 #
 # The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
@@ -257,9 +257,9 @@ block engine-built 30 file:"$OUT/build-record.json" -- "${P[@]}" engine --engine
   --build-record "$OUT/build-record.json" --target "$OUT/device.json"
 if [ -n "$REF" ]; then
   # `image` reads registry manifests through the docker command; it needs no daemon and pulls nothing.
-  block image 120 docker-cli,network -- "${P[@]}" image --image "$REF" --target "$OUT/device.json"
+  block image 120 network,docker-cli -- "${P[@]}" image --image "$REF" --target "$OUT/device.json"
   # The probe image is large and needs a Jetson GPU, so it is never pulled off a Jetson.
-  block gpu-probe 600 docker,jetson -- "${P[@]}" gpu-probe --image "$REF" --pull --yes
+  block gpu-probe 600 network,jetson,docker -- "${P[@]}" gpu-probe --image "$REF" --pull --yes
 fi
 
 # One bundle of the read-only results that can leave the board, where this Preflight has `capture`.

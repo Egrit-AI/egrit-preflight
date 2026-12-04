@@ -107,13 +107,14 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(lines[-1].split()[1], hashlib.sha256(body.encode()).hexdigest())
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
-        self.assertIn("SKIPPED: no reachable Docker daemon", results)
         for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
                       "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc",
                       "fetch-model", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture"):
             self.assertIn(f"=== {block} ", results)
         # Offline, nothing is fetched and no host is asked anything.
-        self.assertEqual(results.count("SKIPPED: KIT_OFFLINE is set, so nothing is fetched"), 4, results)
+        for name in ("reach", "fetch-model", "fetch-rootfs", "image", "gpu-probe"):
+            record = results.split(f"=== {name} (", 1)[1].split("=== ", 1)[0]
+            self.assertIn("SKIPPED: KIT_OFFLINE is set, so nothing is fetched", record)
         self.assertNotIn("fetching ", results)
         self.assertNotRegex(results, r"(?m)^\S+: (NOT )?reachable")
         self.assertNotIn("TIMED OUT", results)
