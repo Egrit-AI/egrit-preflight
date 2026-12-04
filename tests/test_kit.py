@@ -60,6 +60,14 @@ class KitInputTests(unittest.TestCase):
         for ref in pins["images"].values():
             self.assertRegex(ref, r"@sha256:[0-9a-f]{64}$")
 
+    def test_every_fetched_file_is_pinned_by_address_and_hash(self):
+        pins = json.loads((KIT / "pinned-references.json").read_text())
+        self.assertEqual(sorted(pins["fetched_files"]), ["model", "rootfs-amd64", "rootfs-arm64"])
+        for name, pin in pins["fetched_files"].items():
+            self.assertRegex(pin["url"], r"^https://[a-z0-9.-]+/", name)
+            self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$", name)
+            self.assertTrue(pin["source"], name)
+
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash") and shutil.which("timeout")
                      and shutil.which("tac"), "run-kit.sh is for Linux boards")
@@ -75,7 +83,7 @@ class RunKitTests(unittest.TestCase):
         self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "KIT_INPUTS": str(KIT),
                     "DOCKER_HOST": "unix://" + str(Path(self.scratch.name) / "no-such.sock"),
                     "EGRIT_PREFLIGHT": f"{sys.executable} -m egrit_preflight",
-                    "PYTHONPATH": str(ROOT / "src"), "LANG": "C.UTF-8"}
+                    "PYTHONPATH": str(ROOT / "src"), "LANG": "C.UTF-8", "KIT_OFFLINE": "1"}
 
     def tearDown(self):
         self.scratch.cleanup()
@@ -100,8 +108,14 @@ class RunKitTests(unittest.TestCase):
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
         self.assertIn("SKIPPED: no reachable Docker daemon", results)
-        for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine"):
+        for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
+                      "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc",
+                      "fetch-model", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture"):
             self.assertIn(f"=== {block} ", results)
+        # Offline, nothing is fetched and no host is asked anything.
+        self.assertEqual(results.count("SKIPPED: KIT_OFFLINE is set, so nothing is fetched"), 4, results)
+        self.assertNotIn("fetching ", results)
+        self.assertNotRegex(results, r"(?m)^\S+: (NOT )?reachable")
         self.assertNotIn("TIMED OUT", results)
 
         again = self.kit()
@@ -125,6 +139,46 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(self.kit("--clean").returncode, 0)
         self.assertTrue((self.home / ".docker/config.json").exists())
 
+    def fetching_kit(self, model_sha256):
+        """Run only the fetch blocks, against a local file in place of the public addresses."""
+        payload = Path(self.scratch.name) / "payload.bin"
+        payload.write_bytes(b"a small public file\n")
+        inputs = Path(self.scratch.name) / "inputs"
+        shutil.copytree(KIT, inputs)
+        pins = json.loads((inputs / "pinned-references.json").read_text())
+        for name, pin in pins["fetched_files"].items():
+            pin["url"] = payload.as_uri()
+            pin["sha256"] = "0" * 64
+        pins["fetched_files"]["model"]["sha256"] = model_sha256 or hashlib.sha256(payload.read_bytes()).hexdigest()
+        (inputs / "pinned-references.json").write_text(json.dumps(pins))
+        out = self.work / "kit-results"
+        out.mkdir()
+        # Every block but the two fetches is marked done, so nothing else runs and no host is contacted.
+        (out / "done.txt").write_text("".join(name + "\n" for name in (
+            "doctor", "device", "inventory", "observe", "container-readiness", "target", "assess", "pack", "verify",
+            "save-device-record", "engine", "reach", "userns", "preflight-in-userns", "unpack-rootfs", "rootfs",
+            "runc", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture")))
+        env = dict(self.env, KIT_INPUTS=str(inputs))
+        del env["KIT_OFFLINE"]
+        done = subprocess.run(["bash", str(SCRIPT)], cwd=self.work, env=env, capture_output=True, text=True,
+                              timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return out, (out / "results.txt").read_text()
+
+    def test_a_fetched_file_is_kept_only_when_its_hash_is_the_recorded_one(self):
+        out, results = self.fetching_kit(model_sha256=None)
+        self.assertIn(f"kept {out / 'model.onnx'}", results)
+        self.assertEqual((out / "model.onnx").read_bytes(), b"a small public file\n")
+        # The root filesystem's pin does not match the bytes served: refused, deleted, and said so.
+        self.assertIn("REFUSED:", results)
+        self.assertFalse((out / "rootfs.tar.gz").exists())
+        self.assertEqual([p.name for p in out.iterdir() if p.name.endswith(".part")], [])
+
+    def test_a_wrong_hash_never_leaves_the_model_behind(self):
+        out, results = self.fetching_kit(model_sha256="f" * 64)
+        self.assertEqual(results.count("REFUSED:"), 2, results)
+        self.assertFalse((out / "model.onnx").exists())
+
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()
         for word in ("sudo ", "docker login", "read -s", "password"):
@@ -144,7 +198,14 @@ class BuildKitTests(unittest.TestCase):
             first = build_kit.build(wheel, 1796001683, "egrit-preflight-kit")
             os.utime(SCRIPT)  # a newer file time must not change the bytes
             second = build_kit.build(wheel, 1796001683, "egrit-preflight-kit")
+            # The release form is uncompressed, so its bytes do not depend on the machine's compression library.
+            plain = build_kit.build(wheel, 1796001683, "egrit-preflight-kit", compress=False)
+            again = build_kit.build(wheel, 1796001683, "egrit-preflight-kit", compress=False)
         self.assertEqual(first, second)
+        self.assertEqual(plain, again)
+        self.assertEqual(plain[257:262], b"ustar")
+        with tarfile.open(fileobj=io.BytesIO(plain)) as tar:
+            self.assertIn("egrit-preflight-kit/inputs/pinned-references.json", tar.getnames())
         with tarfile.open(fileobj=io.BytesIO(first)) as tar:
             members = tar.getmembers()
         names = [m.name for m in members]

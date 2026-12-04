@@ -28,11 +28,15 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
    ```text
    - Build epoch: `1796001683`
    - Wheel SHA-256: `<64 lower-case hex characters>`
+   - Kit SHA-256: `<64 lower-case hex characters>`
    ```
 
    Get both from a rebuild of the commit you will tag, with `scripts/verify_candidate_wheel.py` or `python -m build`
    with `SOURCE_DATE_EPOCH` set and the pinned backend. The workflow builds at that epoch and publishes nothing if
-   the wheel's SHA-256 differs. The release notes are not in the wheel, so writing the two lines does not change it.
+   the wheel's SHA-256 differs. The release notes are not in the wheel, so writing these lines does not change it.
+   The kit line is the hash `scripts/build_kit.py --wheel <that wheel> --epoch <that epoch> -o
+   egrit-preflight-kit-X.Y.Z.tar` prints. The workflow rebuilds the board kit the same way and publishes nothing if
+   it differs; the kit goes on the GitHub release only, never to PyPI.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the
    tag and the version differ.
 4. Merge that pull request, then from an up-to-date `main`:

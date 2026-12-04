@@ -1,8 +1,27 @@
 {
   "retrieved": "2026-12-04",
-  "note": "Recheck every digest when the kit is built. An image is used only by digest; a tag here is for people to read.",
+  "note": "Recheck every digest and hash when the kit is built. An image is used only by digest; a tag here is for people to read. A fetched file is used only if its SHA-256 equals the one here; otherwise it is deleted.",
   "images": {
     "l4t-jetpack": "nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673"
   },
-  "fetched_files": {}
+  "fetched_files": {
+    "rootfs-arm64": {
+      "url": "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-arm64.tar.gz",
+      "sha256": "075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f",
+      "bytes": 27671306,
+      "source": "Canonical's SHA256SUMS beside the file, read 2026-12-04"
+    },
+    "rootfs-amd64": {
+      "url": "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04.5-base-amd64.tar.gz",
+      "sha256": "242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a",
+      "bytes": null,
+      "source": "Canonical's SHA256SUMS beside the file, read 2026-12-04; for rehearsing the kit off a board"
+    },
+    "model": {
+      "url": "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/mnist/model/mnist-12.onnx",
+      "sha256": "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd",
+      "bytes": 26143,
+      "source": "The ONNX Model Zoo's Git LFS pointer for mnist-12.onnx (oid and size), read 2026-12-04, and the file hashed after download"
+    }
+  }
 }

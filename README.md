@@ -336,16 +336,47 @@ declaration from NVIDIA's release page read on 2026-11-26, not evidence of an in
 
 `scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,
 `device --inventory`, `device --observe`, `--container-readiness`, `target`, `assess`, `pack`, `verify`, `engine`, and
-`image` and `gpu-probe` where a Docker daemon answers), writes every result to `kit-results/results.txt` and ends that
-file with a SHA-256 line over its contents. Run it again after an interruption and it resumes at the first block not
+`image` and `gpu-probe` where Docker answers), writes every result to `kit-results/results.txt` and ends that
+file with a SHA-256 line over its contents. It does not assume Docker: a block whose need is not met is written as
+`SKIPPED` with the reason, and the blocks below run without it. Run it again after an interruption and it resumes at the first block not
 yet done. `run-kit.sh --clean` removes exactly the paths the run created, which it lists in `kit-results/created.txt`,
 including `~/.docker` only if the run created it; nothing else is touched. It never asks for a credential, never logs
 in to anything, never uses `sudo` and installs nothing. Off a Jetson, Jetson-only blocks are reported as `SKIPPED`;
 `gpu-probe` runs only on a Jetson with a reachable daemon, so its large image is never pulled elsewhere. The sample
 inputs are in [examples/kit](https://github.com/Egrit-AI/egrit-preflight/blob/main/examples/kit/README.md), including a pack signed with a test key whose private half was
-discarded. `scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
-entries, owner 0:0). Still to come on #122: an arm64 root filesystem for rootless runs, a small ONNX model for
-`engine`, and publishing the kit from the release workflow. Not yet verified on hardware.
+discarded.
+
+Three blocks use the network, and each says so in the results. `reach` asks the registries and download hosts the kit
+names for a response, so a blocked host is known before anything depends on it. `fetch-rootfs` fetches Canonical's
+Ubuntu Base 22.04.5 for the machine's architecture (about 28 MB) and `fetch-model` fetches a 26 kB public ONNX model.
+Both come from the public address recorded in `pinned-references.json`, and a file is kept only if its SHA-256 is the
+one recorded there; anything else is deleted and reported as `REFUSED`. Set `KIT_OFFLINE=1` and none of the three
+runs. With the root filesystem unpacked the kit uses about 110 MB, all under `kit-results`.
+
+With those files the kit tries what a board allows with no Docker and no root: a user namespace, Preflight inside
+one, the Ubuntu base started with `unshare` and `chroot`, and the same base started by rootless `runc` where `runc`
+is installed. On a Jetson with `trtexec` it builds a TensorRT engine from the model, and where the installed
+Preflight has `engine --record` and `capture` it writes the build record, compares it and bundles the results that
+can leave the board.
+
+`scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
+entries, owner 0:0). A release publishes that tarball beside the wheel as `egrit-preflight-kit-X.Y.Z.tar`: the
+release notes carry its SHA-256, and the release workflow rebuilds it from the qualified wheel and publishes nothing
+if the hash differs. On a board:
+
+```bash
+tar -xf egrit-preflight-kit-X.Y.Z.tar && cd egrit-preflight-kit
+python3 -m venv venv && venv/bin/pip install --no-deps --no-index egrit_preflight-X.Y.Z-py3-none-any.whl
+EGRIT_PREFLIGHT=venv/bin/egrit-preflight bash run-kit.sh
+```
+
+Those three lines install Preflight alone, so the `verify` block reports that it cannot check a signature without the
+`cryptography` package; that is a result, not a fault in the kit.
+
+Run off a board (2026-12-04, x86_64 Linux): the kit fetched both files with matching hashes, started the Ubuntu base
+under `unshare` and under rootless `runc`, and `--clean` removed everything. CI repeats the fetch and the `unshare`
+start on a native arm64 runner, and runs the kit in a container with every capability dropped. The Jetson blocks and
+the engine build are not yet verified on hardware, and no release has published a kit yet.
 
 ## Free and open source
 
