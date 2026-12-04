@@ -74,11 +74,6 @@ command you could read or run yourself, and its output can be checked that way. 
 So think of it as a careful colleague's checklist, with the judgement about what each answer does and does not prove
 built in. That judgement is the point; the commands are free to anyone.
 
-Where it does not yet meet that standard, the issues say so: `doctor` reports a failure where it should describe an
-environment without Docker ([#120](https://github.com/Egrit-AI/egrit-preflight/issues/120)), and `gpu-probe` and
-`smoke` print scope text that can read as a result when nothing ran
-([#119](https://github.com/Egrit-AI/egrit-preflight/issues/119)).
-
 ## Install
 
 Needs Python 3.9 or later and no other Python packages. Install it from PyPI:
@@ -112,6 +107,14 @@ egrit-preflight image --image IMAGE_REF       # inspect an image; nothing is pul
 egrit-preflight smoke --image IMAGE_REF --pull --yes # run one CPU-only ARM64 test (explicit consent)
 egrit-preflight report --image IMAGE_REF --smoke --pull --yes -o report.json
 ```
+
+Replace `IMAGE_REF` with your own image reference; left as it is, every command says so and runs nothing. `report`
+prints a text summary unless given `--json`; `-o FILE` writes the JSON report to a file. Run with no arguments,
+`image`, `target` and `pack` print a short usage with an example, and `target` lists its bundled releases.
+
+`image` and `report` use Docker's command-line client, which keeps its state (Buildx builders and the client
+configuration) in `~/.docker` in your home folder. Preflight writes nothing else there, but on a shared machine that
+folder is a trace of your use; remove it afterwards if that matters.
 
 Use an immutable reference, and keep the tag beside the digest (`name:tag@sha256:<digest>`): the digest fixes the
 content, and an L4T release stated in the tag can then still be compared with a target record. To find the digest
@@ -154,7 +157,16 @@ interrupted.
 
 - `doctor`: host OS/architecture, Docker CLI, daemon, Buildx and the ARM64 route: Linux x86_64 with QEMU, native Linux
   ARM64, Intel Mac with Docker Desktop emulation, Apple Silicon (ARM64 containers in Docker's VM). Read-only. If QEMU
-  is missing it prints the manual recipe and runs nothing.
+  is missing it prints the manual recipe and runs nothing. It first prints what it can always read: the board and
+  Jetson Linux release, whether a container marker is present, which GPU device nodes open (read-only, closed at
+  once), which container runtimes are on `PATH` (`docker`, `podman`, `nerdctl`, `ctr`, `runc`, `crun`, `apptainer`;
+  present, not tested) and whether unprivileged user namespaces are allowed (read from
+  `/proc/sys/user/max_user_namespaces` and `/proc/sys/kernel/unprivileged_userns_clone`; none is created). No Docker
+  CLI, or no daemon socket at all, is an environment limit reported as `UNKNOWN`, not `FAIL`; a daemon that is there
+  but refuses or fails stays `FAIL`. Advice never mentions `sudo` where it could not work (inside a container, without
+  `sudo` on `PATH`, or with `NoNewPrivs` set). On a Jetson it never sends you to a physical Jetson. It ends with "You
+  can use here" and "Not available here", naming the commands that can work in this context. It never installs,
+  starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
 - `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
@@ -182,10 +194,10 @@ interrupted.
   allowlisted command in a locked-down container ([security](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/security.md)). `python-import --module numpy` checks
   that the image's `python3` imports a module on ARM64 CPU (no network, no GPU). Refuses an unpinned tag unless
   `--allow-mutable`.
-- `report [--image REF] [--smoke --yes] [--pull] [--json] [-o FILE]`: the above as one JSON document
+- `report [--image REF] [--smoke --yes] [--pull] [--json] [-o FILE]`: the above as one JSON document (printed with `--json`, written with `-o`; otherwise a text summary)
   ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
-  output. The report is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary; add
-  `--json` to print the whole report to standard output as well.
+  output. The report itself is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary;
+  `--json` prints the whole report to standard output, with or without `-o`. With neither, a text summary is printed.
 
 ### What version is my Jetson running?
 
@@ -194,8 +206,9 @@ from `/etc/nv_tegra_release` and JetPack from the installed `nvidia-jetpack` pac
 prints as `UNKNOWN`. A minimal installation can have a known L4T version without the JetPack metapackage.
 A laptop or container reads its own filesystem. No Docker, network or sudo is needed.
 
-Save a target record with `egrit-preflight device --json > my-jetson.json`. Copy it to your build machine
-and pass it to `image --target my-jetson.json` alongside your usual `--image` argument. Missing versions
+Save a target record with `egrit-preflight device --json > my-jetson.json`. It also carries the installed CUDA runtime
+and TensorRT library package versions under `runtimes`, with each query's source in `runtime_sources`. Copy it to your
+build machine and pass it to `image --target my-jetson.json` alongside your usual `--image` argument. Missing versions
 are JSON null. Image comparisons treat the saved values as declared. Add `--strict` to the device command
 for exit code 3 when either version is unknown.
 
@@ -213,10 +226,18 @@ its installation. The command reads fixed local files and bounded package/power-
 
 `device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
 from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
-Python package installs, running containers, direct GPU access, clock and shared memory, marked `[ok]`, `[x]` or `[!]`,
+Python package installs, running containers, direct GPU access, clock, shared memory, cameras and board telemetry, marked `[ok]`, `[x]` or `[!]`,
 with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
-(opened read-only and closed; no GPU work), `clock` and `shm_total_bytes`. `admin_without_password` stays unknown
+(opened read-only and closed; no GPU work), `clock`, `shm_total_bytes`, `cameras` (`/dev/video*` names, nothing
+opened), `usb_devices` (a count from sysfs; no ids or names), `limits` (soft open-file and process limits),
+`host_file_mounts` and `telemetry`. The inventory also reads `swap_total_bytes` from `/proc/meminfo` and the installed
+`cudnn` and `vpi` package versions, as it reads CUDA and TensorRT. `telemetry` says only whether
+Jetson telemetry is readable from this process: one `tegrastats --interval 1000` sample, stopped after a fixed 3 seconds
+(the process is killed and reaped), read from a temporary log file as well as its output so pipe buffering cannot hide
+it. It is `true` when a line parses as a tegrastats record, `false` with the reason when the binary is present but
+nothing parseable came back, and unknown when there is no `tegrastats`. The sampled numbers are discarded: no load,
+temperature or power figure enters the inventory, a target record or a report. Not yet verified on hardware (#114). `admin_without_password` stays unknown
 unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
 security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later.
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
@@ -230,7 +251,15 @@ On the Jetson itself, `egrit-preflight device --observe --json > observed.json` 
 `status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in
 `/etc/nv_tegra_release`, an installed `nvidia-jetpack` version and a board name in `/proc/device-tree/model`. Each
 source is recorded with its SHA-256 and the collection time. A container marker, another architecture or any missing
-fact refuses the record with every reason and exit 3; nothing partial is written. Observed means read by this tool
+fact refuses the record with every reason and exit 3. There is one narrow exception, for the hosted containers
+where the NVIDIA Container Toolkit passes host files in one by one: if `/proc/self/mountinfo` shows
+`/etc/nv_tegra_release` as a read-only bind mount from a block device (ext4 and similar, never overlay or tmpfs, never
+writable), that file is the host's and cannot be changed from inside, so a partial record is written. It carries Jetson
+Linux alone, with the source "host file, read-only bind mount from /dev/<device>, seen from inside a container",
+`observation.partial: true` and the count of such tegra or nvidia mounts. It never fills JetPack or the board, because
+those come from the container's package database and are not covered by the same evidence. Without that mount the
+refusal is unchanged. Tested with fixture mountinfo files only; not yet rerun on a board (#121). `device --inventory`
+reports the same evidence as the `host_file_mounts` fact (counts only; no path but the release file). Observed means read by this tool
 from this filesystem: the host is not authenticated, nothing about the GPU, CUDA or TensorRT is established, and
 `image --target` still grades its `target.*` checks `declared`, because they compare stated values. It has been tested
 with planted files, and once on a Jetson Orin Nano developer kit from inside a container (2026-12-04), where it
@@ -274,6 +303,16 @@ API basis, read 28 November 2026
 `FAIL`, because the report is about linux/arm64 only; an absent one adds no check. Versions you copy from NVIDIA release notes are declarations; the tool does not
 embed a JetPack compatibility table, because one it cannot keep verified would be worse than none.
 
+CUDA and TensorRT are compared at major version only. That matters because the two sides number CUDA differently: a
+release page names the toolkit release (JetPack 6.2.1 gives CUDA `12.6.10`) while a device's `cuda-cudart` package
+names its own build (`12.6.68` on a JetPack 6.2.x board). Both read as CUDA 12, so they agree; a finer comparison
+would need a mapping between the two schemes that this tool does not hold.
+
+Jetson Linux 36.4.7 has no bundled record. NVIDIA's Jetson Linux and JetPack archive pages, read on 2026-12-04, list
+36.4.4 (JetPack 6.2.1), 36.5.0 (JetPack 6.2.2) and 36.5.2 (JetPack 6.2.3), and not 36.4.7, so which JetPack ships it
+is not established here. A board on 36.4.7 can still use its own `device --json` record, whose `jetpack` is whatever
+its `nvidia-jetpack` package says, or null.
+
 An optional `module_id` names the Jetson module the record is for, such as `jetson-orin-nano-8gb-devkit`: lowercase
 letters and digits joined by hyphens, at most 64 characters. It adds no check. The report carries it in
 `target.record.module_id` so that a program comparing a later device result with this report can tell one module from
@@ -292,6 +331,21 @@ The export preserves the template bytes and its sources; it is not a reading fro
 
 The [Jetson AGX Thor example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/examples/target-agx-thor-jetpack-7.2.json) names one module for JetPack 7.2. It is a
 declaration from NVIDIA's release page read on 2026-11-26, not evidence of an installed device or Azure Local image.
+
+### Board kit
+
+`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,
+`device --inventory`, `device --observe`, `--container-readiness`, `target`, `assess`, `pack`, `verify`, `engine`, and
+`image` and `gpu-probe` where a Docker daemon answers), writes every result to `kit-results/results.txt` and ends that
+file with a SHA-256 line over its contents. Run it again after an interruption and it resumes at the first block not
+yet done. `run-kit.sh --clean` removes exactly the paths the run created, which it lists in `kit-results/created.txt`,
+including `~/.docker` only if the run created it; nothing else is touched. It never asks for a credential, never logs
+in to anything, never uses `sudo` and installs nothing. Off a Jetson, Jetson-only blocks are reported as `SKIPPED`;
+`gpu-probe` runs only on a Jetson with a reachable daemon, so its large image is never pulled elsewhere. The sample
+inputs are in [examples/kit](https://github.com/Egrit-AI/egrit-preflight/blob/main/examples/kit/README.md), including a pack signed with a test key whose private half was
+discarded. `scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
+entries, owner 0:0). Still to come on #122: an arm64 root filesystem for rootless runs, a small ONNX model for
+`engine`, and publishing the kit from the release workflow. Not yet verified on hardware.
 
 ## Free and open source
 

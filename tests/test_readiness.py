@@ -45,3 +45,18 @@ class ReadinessTests(unittest.TestCase):
         readiness = json.loads(out.getvalue())["container_readiness"]
         self.assertFalse(readiness["hardware_verified"])
         self.assertIn("REQUIRES_HARDWARE", [check["outcome"] for check in readiness["checks"]])
+
+
+class NoDaemonReadiness(unittest.TestCase):
+    def test_no_daemon_is_named_rather_than_described(self):
+        from egrit_preflight.readiness import inspect_readiness
+        from egrit_preflight.runner import CmdResult
+        from tests.fakes import FakeRunner, bad
+        cases = ((bad("Cannot connect to the Docker daemon"), "no daemon reachable"),
+                 (bad("permission denied while trying to connect"), "permission denied"),
+                 (CmdResult([], 127, "", "not found", not_found=True), "No Docker CLI here"))
+        for answer, expected in cases:
+            result = inspect_readiness(FakeRunner([(("docker", "info"), answer)]))
+            check = next(c for c in result["checks"] if c["id"] == "nvidia.runtime")
+            self.assertEqual(check["outcome"], "UNKNOWN")
+            self.assertIn(expected, check["summary"])

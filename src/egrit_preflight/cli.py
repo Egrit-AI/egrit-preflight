@@ -44,6 +44,28 @@ def _human(title, checks, out):
     print(f"Overall: {o.overall(checks)}", file=out)
 
 
+def _doctor_environment(env, out):
+    """What doctor read before any runtime check (#120). Read from this process; the host is not authenticated."""
+    def yes_no(value, yes, no, unknown="not established"):
+        return unknown if value is None else (yes if value else no)
+    lines = ["Environment (read from this process):",
+             f"  Board: {env['board'] or 'not readable'}; Jetson Linux: "
+             f"{env['jetson_linux'] or ('not recognised' if env['release_file_readable'] else 'no release file')}",
+             "  Container: " + yes_no(env["container"], "yes (a container marker is present)", "no marker found"),
+             "  GPU device nodes openable: " + (", ".join(env["gpu_device_nodes_openable"]) or "none"),
+             "  Container runtimes on PATH: " + (", ".join(env["runtimes_on_path"]) or "none"),
+             "  Unprivileged user namespaces: " + (env["user_namespaces"] or "not established")]
+    for line in lines:
+        print(safe.clean(line), file=out)
+
+
+def _doctor_usable(usable, out):
+    print(safe.clean("You can use here: " + ", ".join(usable["available"])), file=out)
+    if usable["unavailable"]:
+        print(safe.clean("Not available here: " + "; ".join(f"{u['command']} ({u['why']})"
+                                                           for u in usable["unavailable"])), file=out)
+
+
 def _seconds(text):
     try:
         value = float(text)
@@ -165,6 +187,29 @@ def build_parser():
     return p
 
 
+PLACEHOLDER = "IMAGE_REF"
+BARE_USAGE = {
+    "image": lambda: ("usage: egrit-preflight image --image REFERENCE [--target FILE]\n"
+                      "Inspects an image without pulling or running it, for example:\n"
+                      "  egrit-preflight image --image ubuntu:24.04@sha256:<digest>"),
+    "target": lambda: ("usage: egrit-preflight target --jetpack VERSION\n"
+                       "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)),
+    "pack": lambda: ("usage: egrit-preflight pack PACK_FILE [--sha256 HEX] [--record ID] [--json]\n"
+                     "Checks a target-record pack offline: format, digest and validity dates."),
+}
+
+
+def _file_problem(exc):
+    """One plain sentence for a file that could not be read, instead of a bare [Errno 2]."""
+    if isinstance(exc, FileNotFoundError):
+        return f"File not found: {safe.clean(exc.filename)}"
+    if isinstance(exc, PermissionError):
+        return f"Permission denied reading {safe.clean(exc.filename)}"
+    if isinstance(exc, IsADirectoryError):
+        return f"Expected a file, found a directory: {safe.clean(exc.filename)}"
+    return safe.clean(exc)
+
+
 def _consent_refusal(args, err):
     print("Refusing to run: smoke executes code from the image inside a container.\n"
           "Containers isolate processes; they are not a security boundary against a hostile image. "
@@ -177,7 +222,15 @@ def _consent_refusal(args, err):
 def main(argv=None, out=None, err=None, **hooks):
     """hooks (runner=...) let tests replace the subprocess runner."""
     out, err = out or sys.stdout, err or sys.stderr
+    words = list(sys.argv[1:] if argv is None else argv)
+    if len(words) == 1 and words[0] in BARE_USAGE:
+        print(BARE_USAGE[words[0]](), file=err)
+        return 2
     args = build_parser().parse_args(argv)
+    if getattr(args, "image", None) and PLACEHOLDER in args.image:
+        print(f"Replace {PLACEHOLDER} with your image reference, for example "
+              "ubuntu:24.04@sha256:<digest> (see the README for how to find a digest).", file=err)
+        return 2
     try:
         makes_report = args.command == "report" or (
             args.command in {"doctor", "image", "smoke"} and args.json)
@@ -207,7 +260,8 @@ def _run(args, out, err, hooks):
         try:
             checks = engine.compare(args.engine, args.build_record, args.target)
         except (ValueError, OSError) as exc:
-            print("Engine comparison: " + safe.clean(str(exc)), file=err)
+            print("Engine comparison: " + (_file_problem(exc) if isinstance(exc, OSError) else safe.clean(str(exc))),
+                  file=err)
             return 2
         if args.json:
             print(json.dumps({"checks": checks, "overall": o.overall(checks)}), file=out)
@@ -227,7 +281,7 @@ def _run(args, out, err, hooks):
             else:
                 result = assessment.assess(workload)
         except (ValueError, OSError) as exc:
-            print(safe.clean(exc), file=err)
+            print(_file_problem(exc) if isinstance(exc, OSError) else safe.clean(exc), file=err)
             return 2
         print(json.dumps(result, indent=2), file=out)
         return 1 if result["decision"] == "reject" else 0
@@ -266,8 +320,14 @@ def _run(args, out, err, hooks):
         if args.json:
             print(json.dumps(record, indent=2), file=out)
         else:
-            print(safe.clean(f"Observed on {record['observation']['model']}: Jetson Linux "
-                             f"{record['software']['jetson_linux']}, JetPack {record['software']['jetpack']}"), file=out)
+            if record["observation"].get("partial"):
+                print(safe.clean(f"Observed (partial, from inside a container): Jetson Linux "
+                                 f"{record['software']['jetson_linux']}; JetPack and the board are not recorded"),
+                      file=out)
+            else:
+                print(safe.clean(f"Observed on {record['observation']['model']}: Jetson Linux "
+                                 f"{record['software']['jetson_linux']}, JetPack {record['software']['jetpack']}"),
+                      file=out)
             print(record["observation"]["scope"], file=out)
         return 0
 
@@ -377,8 +437,10 @@ def _run(args, out, err, hooks):
         if args.json:
             out.write(reportmod.dumps(reportmod.build_report(doc)))
         else:
+            _doctor_environment(doc["environment"], out)
             _human("Host: {os}/{architecture}; ARM64 mode: ".format(**doc["host"]) + doc["arm64_execution_mode"],
                    doc["checks"], out)
+            _doctor_usable(doc["usable_here"], out)
         return _exit(doc["checks"], args.strict)
 
     if args.command == "image":
@@ -437,8 +499,11 @@ def _run(args, out, err, hooks):
             print(f"egrit-preflight: cannot write the report: {safe.clean(exc)}", file=err)
             out.write(text)  # the run is not lost
             return 2
-    if args.json or not args.output:
+    if args.json:
         out.write(text)
-    else:
+    elif args.output:
         _human("Report written to " + args.output, rep["checks"], out)
+    else:
+        # Text unless --json (#120); the JSON report is printed with --json, or written with -o.
+        _human("Report (use --json for the machine-readable report, or -o FILE to write it)", rep["checks"], out)
     return _exit(rep["checks"], args.strict)

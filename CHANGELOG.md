@@ -5,8 +5,52 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
-- README: a section on what the tool adds over typing the commands yourself, with its two known gaps (#119, #120):
-  twelve points, each checked against the tool as released.
+- Board kit, first part (#122): `scripts/run-kit.sh` runs every command in time-boxed blocks with one hashed results
+  file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
+  workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned
+  image references, each read by a test; `scripts/build_kit.py` builds a reproducible kit tarball. A new CI job runs
+  the kit and ShellCheck on a native arm64 runner. The root filesystem, an ONNX model and release publishing remain.
+
+- `device --container-readiness`: when no Docker daemon answers, `nvidia.runtime` says so (no daemon reachable,
+  permission denied, timed out, or no Docker CLI) instead of describing a daemon that is not there, and points to
+  `device --inventory` for GPU device nodes passed in directly (#49). Still `UNKNOWN`; check ids unchanged.
+
+- First-run fixes (#120). **Behaviour change:** `report` prints a text summary unless given `--json`; before, it
+  printed the JSON report to standard output by default. `-o FILE` still writes the JSON report. The quick-start
+  placeholder `IMAGE_REF` is named and nothing runs; `image`, `target` and `pack` with no arguments print a short usage
+  (`target` lists its releases); a missing input file in `assess`, `engine` and `verify` is one plain sentence instead
+  of `[Errno 2]`. The README says that `image` and `report` leave Docker's `~/.docker` state behind.
+
+- `doctor` gives a useful answer in every environment (#120). It opens with the environment it can always read (board,
+  Jetson Linux, container marker, openable GPU device nodes, container runtimes on `PATH`, unprivileged user
+  namespaces) and ends with the commands usable here. **Behaviour change:** a missing Docker CLI, or no daemon socket at
+  all, is now `UNKNOWN` (an environment limit), not `FAIL`, so `doctor` exits 0 there without `--strict` and 3 with
+  it; a daemon that refuses (permission denied) or fails stays `FAIL`. Advice no longer mentions `sudo` where it cannot
+  work. A native arm64 Linux host with no daemon reports `linux-arm64-native` instead of `unsupported-host`, and on a
+  Jetson `jetson.gpu` points to `gpu-probe` instead of "use a physical Jetson". Check ids and report schema version 1
+  are unchanged; the environment and the usable-commands list are in the text output only.
+
+- `device --inventory`: more read-only facts from the list on #115, additive under the inventory: `swap_total_bytes`,
+  `cudnn` and `vpi` package versions, `cameras` (`/dev/video*` names, nothing opened, with a summary line),
+  `usb_devices` (a count only) and `limits` (soft `RLIMIT_NOFILE` and `RLIMIT_NPROC`). Tested with planted files; not
+  yet verified on hardware (#115).
+
+- `device --json` carries the installed CUDA runtime and TensorRT library package versions under `runtimes`, with each
+  query's source and status under `runtime_sources`, so `image --target` compares them (report schema version 1
+  unchanged). The README states that the comparison is at major version, why a release page's CUDA `12.6.10` and a
+  board's `12.6.68` agree, and that no public NVIDIA page lists Jetson Linux 36.4.7 (#123).
+
+- `device --observe` inside a container: when `/etc/nv_tegra_release` is a read-only bind mount from a block device, a
+  partial observed record carries Jetson Linux alone (`observation.partial: true`, JetPack and board not recorded).
+  Without that evidence the refusal is unchanged. `device --inventory` gains a `host_file_mounts` fact with the same
+  evidence as counts. Tested with fixture mountinfo files; not yet verified on hardware (#121).
+
+- `device --inventory`: a `telemetry` fact, additive under the inventory (report schema version 1 unchanged). It says
+  only whether `tegrastats` yields a record from this process, in one sample bounded at 3 seconds; the sampled values
+  are discarded and never recorded. The plain summary gains a "Read board telemetry" line. Tested with a scripted
+  runner and a stand-in process that is killed and reaped; not yet verified on hardware (#114).
+- README: a section on what the tool adds over typing the commands yourself: twelve points, each checked against the
+  tool as released. Its note of two known gaps (#119, #120) is gone now that both are fixed.
 - README and `docs/verification.md`: the first run on Jetson hardware (2026-12-04, a hosted Orin Nano developer kit),
   with what ran, what did not, and what it does not establish.
 

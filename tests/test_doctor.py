@@ -86,14 +86,22 @@ class Doctor(unittest.TestCase):
 
     def test_missing_docker_cli(self):
         fake = FakeRunner([(("docker",), CmdResult(["docker"], 127, "", "not found", not_found=True))])
-        r = run_doctor(fake, "Linux", "x86_64")
-        self.assertEqual(by_id(r, "docker.cli")["outcome"], "FAIL")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "usr/bin").mkdir(parents=True)
+            sudo = Path(d) / "usr/bin/sudo"
+            sudo.write_text("#!/bin/sh\n")
+            sudo.chmod(0o755)
+            r = run_doctor(fake, "Linux", "x86_64", root=d, env_hooks={"path_env": "/usr/bin"})
+        self.assertEqual(by_id(r, "docker.cli")["outcome"], "UNKNOWN")
         self.assertEqual(by_id(r, "docker.daemon")["outcome"], "UNKNOWN")
         self.assertIn("docs.docker.com", by_id(r, "docker.cli")["remediation"])
 
     def test_daemon_not_running(self):
         rules = [(("docker", "info"), bad("Cannot connect to the Docker daemon at unix:///var/run/docker.sock"))]
-        r = run_doctor(FakeRunner(rules + docker_ok()), "Linux", "x86_64", Path("/nonexistent"))
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "var/run").mkdir(parents=True)
+            (Path(d) / "var/run/docker.sock").write_text("")
+            r = run_doctor(FakeRunner(rules + docker_ok()), "Linux", "x86_64", Path("/nonexistent"), root=d)
         c = by_id(r, "docker.daemon")
         self.assertEqual(c["outcome"], "FAIL")
         self.assertIn("Cannot connect", c["detail"])

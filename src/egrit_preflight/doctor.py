@@ -1,9 +1,13 @@
 """doctor: can this machine run linux/arm64 containers, and if not, what should the developer do?"""
 
+import os
 import re
+from pathlib import Path
 
+from . import context as ctx
 from . import host as hostmod
 from . import outcomes as o
+from . import safe
 from .runner import run as default_run
 
 DOCKER_INSTALL = "Install Docker Engine (Linux) or Docker Desktop (macOS): https://docs.docker.com/get-docker/"
@@ -13,15 +17,105 @@ DAEMON_HELP = (
 )
 
 
-def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64, *, local_only=False):
+DAEMON_HELP_NO_SUDO = (
+    "Nothing in this environment can start a Docker daemon. Ask whoever runs it to make a running daemon's socket "
+    "available to this process, or use a machine where Docker runs.")
+PERMISSION_HELP_NO_SUDO = (
+    "Ask whoever runs this machine to give this account access to the Docker socket (the 'docker' group), "
+    "or to set up rootless Docker for it.")
+# Container runtimes doctor looks for on PATH, besides Docker (#120). Found means present, not working.
+OTHER_RUNTIMES = ("podman", "nerdctl", "ctr", "runc", "crun", "apptainer")
+L4T_RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
+ALWAYS = ("device", "target", "pack", "verify", "engine")
+
+
+def _read_text(root, path):
+    try:
+        return safe.read_small_file(Path(root) / path.lstrip("/"), limit=65536).decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def _user_namespaces(root):
+    """'allowed', 'not allowed' or None, from the two sysctls; no namespace is created."""
+    limit = _read_text(root, "/proc/sys/user/max_user_namespaces")
+    clone = _read_text(root, "/proc/sys/kernel/unprivileged_userns_clone")
+    if limit is None:
+        return None
+    try:
+        if int(limit.strip()) <= 0:
+            return "not allowed"
+    except ValueError:
+        return None
+    if clone is not None and clone.strip() == "0":
+        return "not allowed"
+    return "allowed"
+
+
+def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_path=os.stat):
+    """What doctor can always read, before any runtime check: board, L4T, container, GPU nodes, runtimes."""
+    root = Path(root)
+    path_env = os.environ.get("PATH", ctx.DEFAULT_PATH) if path_env is None else path_env
+    release = _read_text(root, "/etc/nv_tegra_release")
+    match = L4T_RELEASE.match(release.splitlines()[0]) if release else None
+    model = (_read_text(root, "/proc/device-tree/model") or "").strip("\x00\n ") or None
+    markers = [m for m in ctx.CONTAINER_MARKERS if (root / m).exists()]
+    status = _read_text(root, "/proc/self/status") or ""
+    no_new_privs = any(line.split(":", 1)[1].strip() == "1" for line in status.splitlines()
+                       if line.startswith("NoNewPrivs:"))
+    sudo = ctx._find_binary(root, "sudo", path_env) is not None
+    nodes = ctx._gpu_device_nodes(root, opener, stat_path)
+    return {
+        "board": safe.as_str(model) if model else None,
+        "jetson_linux": ".".join(match.groups()) if match else None,
+        "release_file_readable": release is not None,
+        "container": bool(markers),
+        "gpu_device_nodes_openable": sorted(p for p, v in nodes.items() if v == "openable"),
+        "runtimes_on_path": [name for name in ("docker",) + OTHER_RUNTIMES
+                             if ctx._find_binary(root, name, path_env)],
+        "user_namespaces": _user_namespaces(root),
+        # sudo advice only where sudo could work: on PATH, outside a container, without no_new_privs.
+        "sudo_may_work": sudo and not markers and not no_new_privs,
+        "docker_socket_present": any((root / s.lstrip("/")).exists() for s in ctx.RUNTIME_SOCKETS[:1]),
+    }
+
+
+def usable_here(env, docker_cli, daemon):
+    """The commands that can work in this context, and why the others cannot."""
+    available, unavailable = list(ALWAYS), []
+    if docker_cli:
+        available.append("image")
+    else:
+        unavailable.append(("image", "no Docker CLI to inspect images or registries"))
+    if daemon:
+        available += ["smoke", "report"]
+        if env["gpu_device_nodes_openable"]:
+            available.append("gpu-probe")
+        else:
+            unavailable.append(("gpu-probe", "no openable GPU device nodes"))
+    else:
+        for name in ("smoke", "gpu-probe", "report --smoke"):
+            unavailable.append((name, "no reachable Docker daemon"))
+        if docker_cli:
+            available.append("report")
+    return {"available": available, "unavailable": [{"command": c, "why": w} for c, w in unavailable]}
+
+
+def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64, *, local_only=False,
+               root=Path("/"), env_hooks=None):
     host = hostmod.detect_host(system, machine)
+    env = environment(root, **(env_hooks or {}))
     checks = []
     docker = {"cli_version": None, "daemon_version": None, "buildx_version": None,
               "daemon_architecture": None, "daemon_os": None, "docker_desktop": None}
 
     r = runner(["docker", "--version"], 10)
     if r.not_found or r.returncode != 0:
-        checks.append(o.check("docker.cli", o.FAIL, "Docker CLI not found.", remediation=DOCKER_INSTALL,
+        # An environment without Docker is a limit of the environment, not a fault (#120).
+        checks.append(o.check("docker.cli", o.UNKNOWN,
+                              "Docker CLI not found: container checks cannot run in this environment.",
+                              remediation=DOCKER_INSTALL if env["sudo_may_work"] else
+                              "Use a machine where Docker is installed, or ask whoever runs this environment for one.",
                               command=r.record()))
         cli_ok = False
     else:
@@ -37,8 +131,22 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
         info = hostmod.parse_docker_info(r.stdout) if r.returncode == 0 else None
         if info is None:
             detail = hostmod.first_line(r.stderr) or "no output from 'docker info'"
-            checks.append(o.check("docker.daemon", o.FAIL, "Docker daemon is not reachable.", detail=detail,
-                                  remediation=DAEMON_HELP, command=r.record(output=False)))
+            denied = "permission denied" in (r.stderr or "").lower()
+            if denied:
+                checks.append(o.check("docker.daemon", o.FAIL, "Docker daemon refused this user: permission denied.",
+                                      detail=detail,
+                                      remediation=DAEMON_HELP if env["sudo_may_work"] else PERMISSION_HELP_NO_SUDO,
+                                      command=r.record(output=False)))
+            elif not env["docker_socket_present"] and not os.environ.get("DOCKER_HOST"):
+                checks.append(o.check("docker.daemon", o.UNKNOWN,
+                                      "No Docker daemon is reachable from this process (no daemon socket): "
+                                      "an environment limit.", detail=detail,
+                                      remediation=DAEMON_HELP if env["sudo_may_work"] else DAEMON_HELP_NO_SUDO,
+                                      command=r.record(output=False)))
+            else:
+                checks.append(o.check("docker.daemon", o.FAIL, "Docker daemon is not reachable.", detail=detail,
+                                      remediation=DAEMON_HELP if env["sudo_may_work"] else DAEMON_HELP_NO_SUDO,
+                                      command=r.record(output=False)))
         else:
             docker["daemon_version"] = info.get("ServerVersion")
             docker["daemon_architecture"] = hostmod.normalise_arch(info.get("Architecture"))
@@ -70,14 +178,24 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     binfmt = hostmod.binfmt_status(binfmt_path) if host["os"] == "linux" else None
     mode = hostmod.execution_mode(host, docker["daemon_architecture"], binfmt)
     checks.append(_arm64_check(mode, host, docker, binfmt, info is not None))
-    checks.append(o.check(
-        "jetson.gpu", o.REQUIRES_HARDWARE,
-        "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here.",
-        detail="ARM64 user-space emulation or a native ARM64 run does not provide a Jetson GPU. "
-               "Use a physical Jetson for these checks."))
+    if env["jetson_linux"]:
+        # On a Jetson, never send the user to "a physical Jetson" (#120).
+        checks.append(o.check(
+            "jetson.gpu", o.REQUIRES_HARDWARE,
+            f"Jetson Linux {env['jetson_linux']} read from /etc/nv_tegra_release. doctor runs no GPU work, so CUDA, "
+            "TensorRT and the NVIDIA driver are not checked by it.",
+            detail="Run 'egrit-preflight gpu-probe' for a bounded CUDA driver probe where a container runtime is "
+                   "reachable, and 'egrit-preflight device --inventory' to see whether the GPU device nodes open."))
+    else:
+        checks.append(o.check(
+            "jetson.gpu", o.REQUIRES_HARDWARE,
+            "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here.",
+            detail="ARM64 user-space emulation or a native ARM64 run does not provide a Jetson GPU. "
+                   "Use a physical Jetson for these checks."))
 
+    daemon = info is not None
     return {"host": host, "docker": docker, "arm64_execution_mode": mode, "binfmt_qemu_aarch64": binfmt,
-            "checks": checks}
+            "checks": checks, "environment": env, "usable_here": usable_here(env, cli_ok, daemon)}
 
 
 def _arm64_check(mode, host, docker, binfmt, daemon_ok):

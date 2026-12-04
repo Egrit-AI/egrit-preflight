@@ -1,0 +1,8 @@
+{
+  "retrieved": "2026-12-04",
+  "note": "Recheck every digest when the kit is built. An image is used only by digest; a tag here is for people to read.",
+  "images": {
+    "l4t-jetpack": "nvcr.io/nvidia/l4t-jetpack:r36.4.0@sha256:34ccf0f3b63c6da9eee45f2e79de9bf7fdf3beda9abfd72bbf285ae9d40bb673"
+  },
+  "fetched_files": {}
+}

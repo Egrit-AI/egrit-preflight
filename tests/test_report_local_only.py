@@ -90,7 +90,7 @@ class LocalReport(unittest.TestCase):
                  patch.object(runner, "tempfile", SimpleNamespace(TemporaryDirectory=lambda **_: contextlib.nullcontext(CONFIG))), \
                  patch.object(runner, "run", side_effect=subprocess_stub):
                 out, err = io.StringIO(), io.StringIO()
-                self.assertEqual(main(["report", "--local-only", "--image", REF, "--strict"], out, err), 3,
+                self.assertEqual(main(["report", "--json", "--local-only", "--image", REF, "--strict"], out, err), 3,
                                  err.getvalue())
                 report = json.loads(out.getvalue())
                 checks = {c["id"]: c["outcome"] for c in report["checks"]}
