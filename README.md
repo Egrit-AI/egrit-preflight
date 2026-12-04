@@ -210,6 +210,21 @@ interrupted.
   ([schema](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/schema/report.schema.json), [example](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/example-report.json)). Set `SOURCE_DATE_EPOCH` for byte-identical
   output. The report itself is always JSON. With `-o FILE` it goes to the file and the terminal gets a short summary;
   `--json` prints the whole report to standard output, with or without `-o`. With neither, a text summary is printed.
+- `capture [-d DIR] [--image REF@sha256:DIGEST] [--engine FILE --build-record FILE --engine-target FILE]
+  [--workload FILE --assess-target TARGET] [--paste]`: runs `device --inventory` and `device --container-readiness`,
+  and the other steps where their inputs are given, once, and writes one new directory: a JSON file per step that ran,
+  `manifest.json` (what ran, what did not and why, and the environment: container or not, the container marker's
+  time, hashed host name and boot id) and `SHA256SUMS`. It prints one hash line, `capture sha256:<hex> DIR`, the
+  SHA-256 of `SHA256SUMS`, so a person who can copy only one line can still tie a later copy of the bundle to the run.
+  It ends with a footprint: every path it wrote, and that it installed nothing and used no network. `image` here reads
+  only the local Docker, never a registry. `--paste` also prints the bundle as numbered, checksummed lines under 80
+  characters, for consoles with no file export; `capture --restore FILE -d DIR` rebuilds a byte-identical bundle from
+  them, or fails, writes nothing and names the damaged line:
+
+  ```bash
+  egrit-preflight capture --paste
+  egrit-preflight capture --restore pasted.txt -d bundle
+  ```
 
 ### What version is my Jetson running?
 

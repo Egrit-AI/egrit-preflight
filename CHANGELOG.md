@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `capture` (#129) runs the read-only commands once and writes one bundle that can leave the machine: a file per
+  step, a manifest recording each step that did not run with its reason, the environment it ran in, and `SHA256SUMS`.
+  It prints a single hash line for the bundle and a footprint of every path it wrote. `--paste` prints the bundle as
+  narrow, numbered, checksummed lines, and `capture --restore` rebuilds it byte for byte or names the damaged line. No
+  network use, no install, no privileged operation; `image` reads the local Docker only.
+
 - `target --from-profile PROFILE` reads a vendor target profile (#128), the one vendor-side format of record. A
   profile with any problem is refused whole with every reason; otherwise the command prints the declared target record
   it supports for `image --target`, naming the profile and every source, and never promotes a fact to observed. The

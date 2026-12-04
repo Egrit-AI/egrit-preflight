@@ -8,9 +8,11 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
 from . import assessment, engine
+from . import capture as capturemod
 from . import catalogue
 from . import profile as profilemod
 from .catalogue import JETPACK_TEMPLATES
@@ -93,7 +95,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report,capture}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -202,6 +204,21 @@ def build_parser():
     r.add_argument("--yes", action="store_true")
     r.add_argument("-o", "--output", help="write the report to this file; print a short summary instead, or the whole report as well with --json")
     common(r)
+    cap = sub.add_parser("capture", help="run the read-only commands once and write one bundle that can leave the "
+                                         "machine, with a hash line and a paste-safe form")
+    cap.add_argument("-d", "--directory", help="the new bundle directory (default preflight-capture-<UTC time>); "
+                                               "never an existing path")
+    cap.add_argument("--image", help="also inspect this digest-pinned image from the local Docker only (no registry)")
+    cap.add_argument("--engine", help="also compare this engine (with --build-record and --engine-target)")
+    cap.add_argument("--build-record", help="the engine's build record")
+    cap.add_argument("--engine-target", help="the inventory or target record to compare the engine with")
+    cap.add_argument("--workload", help="also assess this declared workload (with --assess-target)")
+    cap.add_argument("--assess-target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION),
+                     help="the target for --workload")
+    cap.add_argument("--paste", action="store_true",
+                     help="also print the bundle as narrow, numbered, checksummed lines for copying from a console")
+    cap.add_argument("--restore", metavar="FILE",
+                     help="rebuild a bundle from pasted text (FILE, or - for standard input) into -d DIRECTORY")
     return p
 
 
@@ -268,6 +285,113 @@ def main(argv=None, out=None, err=None, **hooks):
         print(f"egrit-preflight: internal error ({type(exc).__name__}); no result was produced. "
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
+
+
+def _capture_restore(args, out, err):
+    if not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
+                                  args.paste)):
+        print("usage: egrit-preflight capture --restore FILE -d NEW_DIRECTORY", file=err)
+        return 2
+    try:
+        text = sys.stdin.read() if args.restore == "-" else \
+            safe.read_small_file(args.restore, limit=4 * capturemod.MAX_RESTORE_BYTES).decode("utf-8", "replace")
+    except OSError as exc:
+        print("Restore: " + _file_problem(exc), file=err)
+        return 2
+    try:
+        digest = capturemod.restore(text, args.directory)
+    except capturemod.Damaged as exc:
+        print(safe.clean(f"Restore failed, nothing was written: {exc}"), file=err)
+        return 1
+    except FileExistsError:
+        print(f"Restore: {safe.clean(args.directory)} already exists; choose a new directory", file=err)
+        return 2
+    print(f"capture {digest} {safe.clean(args.directory)} (restored; every file agrees with SHA256SUMS)", file=out)
+    return 0
+
+
+def _capture(args, out, err, hooks):
+    """capture (#129): the read-only commands once, into one bundle."""
+    if args.restore:
+        return _capture_restore(args, out, err)
+    engine_inputs = (args.engine, args.build_record, args.engine_target)
+    if any(engine_inputs) and not all(engine_inputs) or bool(args.workload) != bool(args.assess_target):
+        print("capture: --engine needs --build-record and --engine-target; --workload needs --assess-target", file=err)
+        return 2
+    now = hooks.get("now")
+    directory = Path(args.directory) if args.directory else capturemod.default_directory(now)
+    if os.path.lexists(directory):
+        print(f"capture: {safe.clean(directory)} already exists; choose a new directory", file=err)
+        return 2
+    runner, root = hooks.get("runner"), Path(hooks.get("root") or "/")
+    kw = {"runner": runner} if runner else {}
+    home = Path(hooks.get("home") or os.path.expanduser("~"))
+    docker_dir_before = (home / ".docker").exists()
+    results, steps = {}, {}
+
+    results["device-inventory"] = collect_inventory(root=root, workspace=".", **kw)
+    results["device-container-readiness"] = inspect_readiness(**kw)
+
+    if not args.image:
+        steps["image"] = capturemod.not_run("not requested: give --image REF@sha256:DIGEST")
+    elif not (valid_reference(args.image) and DIGEST_RE.search(args.image)):
+        steps["image"] = capturemod.not_run("the image reference is not pinned by digest; capture inspects only a "
+                                            "digest-pinned image in the local Docker, with no registry lookup")
+    else:
+        try:
+            if runner:
+                results["image"] = inspect_image(args.image, None, True, runner=runner, local_only=True)
+            else:
+                with local_docker() as local_runner:
+                    results["image"] = inspect_image(args.image, None, True, runner=local_runner, local_only=True)
+        except LocalDockerUnavailable as exc:
+            steps["image"] = capturemod.not_run(f"the local Docker could not be used: {safe.clean(exc)}")
+
+    if not args.engine:
+        steps["engine"] = capturemod.not_run("not requested: give --engine, --build-record and --engine-target")
+    else:
+        try:
+            checks = engine.compare(args.engine, args.build_record, args.engine_target)
+            results["engine"] = {"checks": checks, "overall": o.overall(checks)}
+        except (ValueError, OSError) as exc:
+            steps["engine"] = capturemod.not_run(
+                "an input could not be read: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                  else safe.clean(str(exc))))
+
+    if not args.workload:
+        steps["assess"] = capturemod.not_run("not requested: give --workload and --assess-target")
+    else:
+        try:
+            workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
+            if not (isinstance(workload, dict) and "format" in workload):
+                raise ValueError("capture assesses a version 2 workload only")
+            results["assess"] = assessment_v2.assess(workload, args.assess_target)
+        except (ValueError, OSError) as exc:
+            steps["assess"] = capturemod.not_run(
+                "the workload could not be read or assessed: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                                   else safe.clean(str(exc))))
+
+    try:
+        digest, written = capturemod.write_bundle(directory, results, steps, capturemod.environment(root), now)
+    except FileExistsError:
+        print(f"capture: {safe.clean(directory)} already exists; choose a new directory", file=err)
+        return 2
+    except OSError as exc:
+        print("capture: " + _file_problem(exc), file=err)
+        return 2
+    print(f"capture {digest} {safe.clean(directory)}", file=out)
+    for name, step in sorted(steps.items()):
+        state = f"ran, {step['file']}" if step["ran"] else "not run: " + step["reason"]
+        print(safe.clean(f"  {name}: {state}"), file=out)
+    extra = []
+    if not docker_dir_before and (home / ".docker").exists():
+        extra.append((home / ".docker", "created by the Docker client during the run, not by capture"))
+    for line in capturemod.footprint(written, extra):
+        print(safe.clean(line), file=out)
+    if args.paste:
+        for line in capturemod.paste_lines(directory):
+            print(line, file=out)
+    return 0
 
 
 def _target_from_profile(path, out, err):
@@ -338,6 +462,9 @@ def _engine_record(args, out, err, hooks):
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
+
+    if args.command == "capture":
+        return _capture(args, out, err, hooks)
 
     if args.command == "engine":
         if args.record:
