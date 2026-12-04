@@ -40,6 +40,8 @@ def display(value):
 
 def compare(engine_path, build_path, target_path):
     build, target = document(build_path), document(target_path)
+    if target.get("format") in ("egrit-preflight.target-list/1", "egrit-preflight.target-nearest/1"):
+        raise ValueError("navigation output is not a target record; select one with target --jetpack VERSION")
     actual = digest(engine_path)
     expected = field(build, "engine_sha256")
     bound = actual == expected
