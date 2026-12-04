@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-04)
+
+The execution-context summary for `device --inventory` (#115, first slice). See
+[the release notes](docs/releases/v0.4.0.md).
+
 - `device --inventory`: execution-context facts, additive under the inventory (report schema version 1 unchanged):
   `container`, `capabilities`, `admin_without_password` (only with the new `--check-sudo`, which runs `sudo -n true`
   and nothing else), `python_environments`, `container_runtime`, `gpu_device_nodes`, `clock` and `shm_total_bytes`.
@@ -12,6 +17,10 @@ repository; entries after it refer to this repository.
   installed, started or changed. Tested with planted files and a scripted runner, including the hosted container case
   of 2026-12-04; not yet verified on hardware (#115). With `--strict`, `admin_without_password` left unchecked counts as
   unknown, like every other unknown fact.
+- `device --inventory`: a path that cannot be read stays uncertain rather than absent, and a GPU device path that is
+  not a character device is reported as such and never opened (#117).
+- The package and report producer version is 0.4.0; synthetic report fixtures are regenerated with it. Their check
+  values are unchanged.
 
 ## 0.3.0 (2026-12-04)
 

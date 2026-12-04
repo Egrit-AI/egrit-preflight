@@ -2,9 +2,10 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Version 0.3.0.** Target records travel as dated packs that stop being used once they expire, `verify` checks a
-signed pack or receipt offline against your own trust roots, and a report names the pack entry it checked. The
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.3.0.md) name the qualified wheel.
+**Version 0.4.0.** `device --inventory` now opens with a plain summary of what the environment it runs in lets you
+do (container, admin rights, capabilities, Python package installs, containers, direct GPU access, clock and shared
+memory), read only and with nothing installed. The
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.4.0.md) name the qualified wheel.
 
 The CLI works and is tested, including real linux/arm64 container runs in CI. It has never
 run on a Jetson and cannot verify one: see [what it cannot verify](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/limitations.md) and
@@ -161,8 +162,8 @@ with what would change each `[x]` line. The same facts are in the inventory as `
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
 (opened read-only and closed; no GPU work), `clock` and `shm_total_bytes`. `admin_without_password` stays unknown
 unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
-security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. Not yet verified on
-hardware (#115).
+security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later;
+not yet verified on hardware (#115).
 
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded

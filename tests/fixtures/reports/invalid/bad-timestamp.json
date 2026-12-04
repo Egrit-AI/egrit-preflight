@@ -415,7 +415,7 @@
   ],
   "overall": "UNKNOWN",
   "provenance": {
-    "generated_by": "egrit-preflight 0.3.0",
+    "generated_by": "egrit-preflight 0.4.0",
     "inputs": {
       "image_reference": "example.com/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "target_record_sha256": null
@@ -435,7 +435,7 @@
   "timestamp": "yesterday",
   "tool": {
     "name": "egrit-preflight",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "uncertainties": [
     {
