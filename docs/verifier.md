@@ -11,9 +11,9 @@ receipt is no more a measurement on hardware than an unsigned one.
 
 ## Install
 
-The `verify` command requires 0.3.0 or later and uses the optional `cryptography` package. Version 0.3.0 is
-[prepared, not published](releases/v0.3.0.md) as of 2 December 2026. The published 0.2.1 package has neither
-the command nor the `verify` extra.
+The `verify` command requires 0.3.0 or later and uses the optional `cryptography` package. Version 0.3.0 was
+[published](releases/v0.3.0.md) on 4 December 2026. 0.2.1 and earlier have neither the command nor the `verify`
+extra.
 
 For qualification, use the approved local 0.3.0 wheel. Replace the example path with the absolute file URI for that wheel:
 
