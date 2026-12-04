@@ -154,6 +154,16 @@ labelled `container`; otherwise the context is `unestablished`. Run directly on 
 its installation. The command reads fixed local files and bounded package/power-mode queries. With
 `--inventory --strict`, any unavailable inventory fact gives exit 3. Physical acceptance is tracked in #3.
 
+`device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
+from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
+Python package installs, running containers, direct GPU access, clock and shared memory, marked `[ok]`, `[x]` or `[!]`,
+with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
+(`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
+(opened read-only and closed; no GPU work), `clock` and `shm_total_bytes`. `admin_without_password` stays unknown
+unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
+security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. Not yet verified on
+hardware (#115).
+
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
 module, JetPack, Jetson Linux and TensorRT fields before a device run.

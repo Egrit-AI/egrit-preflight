@@ -1,0 +1,332 @@
+"""What this process is allowed to do, read without changing anything (#115).
+
+Every fact here is read from files, the process's own status, the module search path or by opening a device node
+read-only and closing it at once. Nothing is installed, started or changed. The only external command is
+`sudo -n true`, and only when the caller asks for it explicitly (it can write a line to the host's security log).
+"""
+
+import importlib.util
+import os
+import socket
+import stat
+from datetime import datetime
+from pathlib import Path
+
+from . import safe
+from .runner import run
+
+# Linux capability numbers to names (linux/capability.h). Bits beyond this list are reported by number.
+CAPABILITIES = (
+    "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL", "CAP_SETGID",
+    "CAP_SETUID", "CAP_SETPCAP", "CAP_LINUX_IMMUTABLE", "CAP_NET_BIND_SERVICE", "CAP_NET_BROADCAST",
+    "CAP_NET_ADMIN", "CAP_NET_RAW", "CAP_IPC_LOCK", "CAP_IPC_OWNER", "CAP_SYS_MODULE", "CAP_SYS_RAWIO",
+    "CAP_SYS_CHROOT", "CAP_SYS_PTRACE", "CAP_SYS_PACCT", "CAP_SYS_ADMIN", "CAP_SYS_BOOT", "CAP_SYS_NICE",
+    "CAP_SYS_RESOURCE", "CAP_SYS_TIME", "CAP_SYS_TTY_CONFIG", "CAP_MKNOD", "CAP_LEASE", "CAP_AUDIT_WRITE",
+    "CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE", "CAP_MAC_ADMIN", "CAP_SYSLOG", "CAP_WAKE_ALARM",
+    "CAP_BLOCK_SUSPEND", "CAP_AUDIT_READ", "CAP_PERFMON", "CAP_BPF", "CAP_CHECKPOINT_RESTORE",
+)
+CONTAINER_MARKERS = (".dockerenv", "run/.containerenv")
+GPU_DEVICE_NODES = ("/dev/nvhost-ctrl-gpu", "/dev/nvidia0", "/dev/nvidiactl", "/dev/nvmap")
+RUNTIME_BINARIES = ("docker", "dockerd", "containerd")
+RUNTIME_SOCKETS = ("/var/run/docker.sock", "/run/containerd/containerd.sock")
+DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+SUDO_TIMEOUT = 5
+SMALL_SHM_BYTES = 512 * 1024 * 1024
+NOT_CHECKED_SUDO = "not checked (use --check-sudo)"
+
+
+def _fact(value, source, reason="unavailable or unreadable"):
+    return {"value": value, "source": source,
+            "status": "observed" if value is not None else "unknown",
+            "reason": None if value is not None else reason}
+
+
+def _under(root, path):
+    return Path(root) / path.lstrip("/")
+
+
+def _find_binary(root, name, path_env):
+    for directory in (path_env or DEFAULT_PATH).split(os.pathsep):
+        if not directory.startswith("/"):
+            continue
+        candidate = _under(root, directory) / name
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return "/" + str(Path(directory.lstrip("/")) / name)
+        except OSError:
+            continue
+    return None
+
+
+def decode_capabilities(text):
+    """Names of the effective capabilities in /proc/self/status text, or None when CapEff is missing or malformed."""
+    lines = [line for line in text.splitlines() if line.startswith("CapEff:")]
+    if len(lines) != 1:
+        return None
+    raw = lines[0][len("CapEff:"):].strip()
+    if not raw or len(raw) > 16 or any(c not in "0123456789abcdefABCDEF" for c in raw):
+        return None
+    mask = int(raw, 16)
+    return [CAPABILITIES[bit] if bit < len(CAPABILITIES) else f"CAP_{bit}"
+            for bit in range(64) if mask >> bit & 1]
+
+
+def _open_read_only(path):
+    """Open a device node read-only without blocking and close it at once. Never reads, writes or issues an ioctl."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    os.close(fd)
+
+
+def _connect(path, timeout=1.0):
+    """Connect to a Unix socket and close it without sending anything."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect(str(path))
+    finally:
+        sock.close()
+
+
+def _python_environments(root, find_spec):
+    def present(name):
+        try:
+            return find_spec(name) is not None
+        except (ImportError, ValueError):
+            return False
+
+    venv, pip = present("venv"), present("pip")
+    ensurepip = False
+    if present("ensurepip"):
+        # Debian and Ubuntu ship the module but remove the wheels it installs from, unless python3-venv is present.
+        try:
+            spec = find_spec("ensurepip")
+            origin = Path(spec.origin).parent if spec and spec.origin else None
+        except (ImportError, ValueError):
+            origin = None
+        wheels = []
+        for directory in ([origin / "_bundled"] if origin else []) + [_under(root, "/usr/share/python-wheels")]:
+            try:
+                wheels += [p for p in directory.iterdir() if p.name.startswith("pip-") and p.suffix == ".whl"]
+            except OSError:
+                pass
+        ensurepip = bool(wheels)
+    return {"venv": venv, "ensurepip": ensurepip, "pip": pip}
+
+
+def _container_runtime(root, path_env, connect):
+    value = {name: _find_binary(root, name, path_env) is not None for name in RUNTIME_BINARIES}
+    sockets = {}
+    for path in RUNTIME_SOCKETS:
+        target = _under(root, path)
+        try:
+            if not stat.S_ISSOCK(os.stat(target).st_mode):
+                sockets[path] = "not a socket"
+                continue
+        except OSError:
+            sockets[path] = "absent"
+            continue
+        try:
+            connect(target)
+            sockets[path] = "reachable"
+        except PermissionError:
+            sockets[path] = "permission denied"
+        except OSError as exc:
+            sockets[path] = "connection failed: " + safe.as_str(exc.strerror or type(exc).__name__)
+    value["sockets"] = sockets
+    value["daemon_reachable"] = "reachable" in sockets.values()
+    return value
+
+
+def _gpu_device_nodes(root, opener):
+    nodes = {}
+    for path in GPU_DEVICE_NODES:
+        target = _under(root, path)
+        if not os.path.lexists(target):
+            nodes[path] = "absent"
+            continue
+        try:
+            opener(target)
+            nodes[path] = "openable"
+        except PermissionError:
+            nodes[path] = "permission denied"
+        except OSError as exc:
+            nodes[path] = "not openable: " + safe.as_str(exc.strerror or type(exc).__name__)
+    return nodes
+
+
+def _local_now():
+    return datetime.now().astimezone()
+
+
+def _clock(now):
+    local = now()
+    offset = local.utcoffset()
+    if offset is None:
+        return None
+    minutes = int(offset.total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    text = f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+    return {"utc_offset": text, "time_zone": safe.as_str(local.tzname() or "") or None}
+
+
+def _sudo(runner, root, path_env):
+    if _find_binary(root, "sudo", path_env) is None:
+        return _fact(False, "sudo -n true (not run: no sudo on PATH)")
+    result = runner(["sudo", "-n", "true"], timeout=SUDO_TIMEOUT)
+    if result.timed_out:
+        return _fact(None, "sudo -n true", f"sudo did not answer within {SUDO_TIMEOUT} seconds")
+    if getattr(result, "not_found", False):
+        return _fact(False, "sudo -n true (sudo not found)")
+    return _fact(result.returncode == 0, "sudo -n true")
+
+
+def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
+                    opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now):
+    """The execution-context facts, in the inventory's fact shape."""
+    root = Path(root)
+    path_env = os.environ.get("PATH", DEFAULT_PATH) if path_env is None else path_env
+    facts = {}
+    markers = [m for m in CONTAINER_MARKERS if _under(root, m).exists()]
+    facts["container"] = _fact(bool(markers), "container markers /.dockerenv, /run/.containerenv")
+    if markers:
+        facts["container"]["source"] += " (present: " + ", ".join("/" + m for m in markers) + ")"
+
+    try:
+        status = safe.read_small_file(_under(root, "/proc/self/status"), limit=65536).decode("utf-8", "replace")
+    except OSError:
+        status = ""
+    facts["capabilities"] = _fact(decode_capabilities(status), "/proc/self/status CapEff",
+                                  "CapEff missing or unrecognised")
+
+    if check_sudo:
+        facts["admin_without_password"] = _sudo(runner, root, path_env)
+    else:
+        facts["admin_without_password"] = _fact(None, "sudo -n true (not run)", NOT_CHECKED_SUDO)
+
+    facts["python_environments"] = _fact(_python_environments(root, find_spec),
+                                         "this Python's module search path (venv, ensurepip, pip); nothing run")
+    facts["container_runtime"] = _fact(_container_runtime(root, path_env, connect),
+                                       "PATH lookup; daemon sockets connected to and closed, nothing sent")
+    facts["gpu_device_nodes"] = _fact(_gpu_device_nodes(root, opener),
+                                      "device nodes opened read-only and closed; no GPU work")
+    try:
+        clock = _clock(now)
+    except (OSError, ValueError, OverflowError):
+        clock = None
+    facts["clock"] = _fact(clock, "system local time zone")
+    try:
+        vfs = statvfs(_under(root, "/dev/shm"))
+        shm = vfs.f_frsize * vfs.f_blocks
+    except OSError:
+        shm = None
+    facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
+    return facts
+
+
+def _size(n):
+    for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
+        n /= 1024
+
+
+def summary(facts):
+    """Plain lines, each a mark ([ok], [x] or [!]) and everyday words. Says what would change an [x]; never does it."""
+    lines = ["What this environment lets you do (read from this process, not verified about the host)"]
+
+    def add(mark, text):
+        lines.append(f"  [{mark}] {text}")
+
+    container = facts.get("container", {}).get("value")
+    if container:
+        add("!", "This is a container: these facts describe it, not necessarily the device")
+    else:
+        add("!", "No container marker found: that alone does not prove this is the host")
+
+    sudo = facts.get("admin_without_password", {})
+    if sudo.get("value") is True:
+        add("ok", "Admin rights: sudo works without a password")
+    elif sudo.get("value") is False:
+        add("x", "Admin rights: sudo is not available without a password "
+                 "(changes only if the machine's owner grants this account sudo)")
+    else:
+        reason = sudo.get("reason") or "not checked"
+        if reason == NOT_CHECKED_SUDO:
+            reason = "not checked (run with --check-sudo to check)"
+        add("x", "Admin rights: " + reason)
+
+    caps = facts.get("capabilities", {}).get("value")
+    if caps is None:
+        add("!", "Privileged operations: could not read this process's capabilities")
+    elif not caps:
+        add("x", "Privileged operations: this process has no Linux capabilities "
+                 "(changes only if whoever starts this environment grants some)")
+    elif set(CAPABILITIES).issubset(caps):
+        add("ok", "Privileged operations: all capabilities recognised by this inventory are effective")
+    else:
+        shown = ", ".join(caps[:4]) + (f" and {len(caps) - 4} more" if len(caps) > 4 else "")
+        add("ok", "Privileged operations: limited to " + shown)
+
+    py = facts.get("python_environments", {}).get("value") or {}
+    can_venv = py.get("venv") and py.get("ensurepip")
+    if can_venv and py.get("pip"):
+        add("ok", "Install Python packages: venv and pip are available in this Python")
+    elif can_venv:
+        add("ok", "Install Python packages: venv with ensurepip is available (pip only inside a new venv)")
+    elif py.get("pip"):
+        add("ok", "Install Python packages: pip is available, venv with ensurepip is not")
+    else:
+        missing = "venv without ensurepip and no pip" if py.get("venv") else "no venv or pip"
+        add("x", f"Install Python packages: {missing} in this Python "
+                 "(changes if this Python is given venv with ensurepip, or pip)")
+
+    rt = facts.get("container_runtime", {}).get("value") or {}
+    installed = [name for name, label in (("docker", "Docker"), ("containerd", "containerd")) if rt.get(name)]
+    if rt.get("daemon_reachable"):
+        add("ok", "Run containers: a container daemon is reachable from this process")
+    elif installed:
+        sockets = rt.get("sockets") or {}
+        why = "no daemon socket" if all(v == "absent" for v in sockets.values()) else \
+            "; ".join(f"{k}: {v}" for k, v in sockets.items() if v != "absent")
+        names = " and ".join("Docker" if n == "docker" else n for n in installed)
+        verb = "are" if len(installed) > 1 else "is"
+        add("x", f"Run containers: {names} {verb} installed but no daemon is reachable ({why}; "
+                 "changes only if a running daemon's socket is made available to this process)")
+    else:
+        add("x", "Run containers: no Docker or containerd found "
+                 "(changes only if whoever runs this environment provides a container runtime)")
+
+    nodes = facts.get("gpu_device_nodes", {}).get("value") or {}
+    openable = [p for p, v in nodes.items() if v == "openable"]
+    present = [p for p, v in nodes.items() if v != "absent"]
+    if openable and len(openable) == len(present) and "/dev/nvhost-ctrl-gpu" in openable:
+        add("ok", "Reach the GPU directly: GPU device nodes present and openable")
+    elif present:
+        blocked = [f"{p} {v}" for p, v in nodes.items() if v not in ("absent", "openable")]
+        detail = "; ".join(blocked) if blocked else "the Jetson GPU node /dev/nvhost-ctrl-gpu is absent"
+        add("!", f"Reach the GPU directly: only some GPU device nodes are usable ({detail})")
+    else:
+        add("x", "Reach the GPU directly: no GPU device nodes visible "
+                 "(changes only if the device nodes are passed into this environment)")
+
+    clock = facts.get("clock", {}).get("value")
+    if clock is None:
+        add("!", "Clock: time zone could not be read")
+    elif clock["utc_offset"] == "UTC+00:00":
+        add("ok", "Clock: local time is UTC")
+    else:
+        zone = f" ({clock['time_zone']})" if clock.get("time_zone") else ""
+        add("!", f"Clock: local time is {clock['utc_offset']}{zone}, not UTC; compare timestamps with care")
+
+    shm = facts.get("shm_total_bytes", {}).get("value")
+    if shm is None:
+        add("!", "Shared memory: /dev/shm could not be read")
+    elif shm < SMALL_SHM_BYTES:
+        add("!", f"Shared memory: /dev/shm is {_size(shm)}, small enough to break some data loaders "
+                 "(changes only if the environment is started with more shared memory)")
+    else:
+        add("ok", f"Shared memory: /dev/shm is {_size(shm)}")
+
+    lines.append("  Not visible from here: the host's identity, whether access is exclusive, "
+                 "and what the provider keeps.")
+    return lines

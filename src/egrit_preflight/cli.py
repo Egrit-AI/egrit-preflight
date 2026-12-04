@@ -17,6 +17,7 @@ from . import pack as packmod
 from . import verify as verifymod
 from .device import inspect_device
 from .observe import Refused, observe_device
+from .context import summary as context_summary
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
 from .gpu_probe import probe
@@ -94,6 +95,9 @@ def build_parser():
     device.add_argument("--observe", action="store_true",
                         help="write a target record graded observed, read from this device's own files; refused, "
                              "with every reason, unless each fact is read on an aarch64 host outside a container")
+    device.add_argument("--check-sudo", action="store_true",
+                        help="with --inventory: run 'sudo -n true' once to see whether admin rights need a password "
+                             "(it can write a line to the host's security log; no other sudo command is ever run)")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
@@ -246,7 +250,7 @@ def _run(args, out, err, hooks):
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
-        if args.inventory or args.container_readiness or args.strict:
+        if args.inventory or args.container_readiness or args.strict or args.check_sudo:
             print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
             return 2
         try:
@@ -268,7 +272,17 @@ def _run(args, out, err, hooks):
         return 0
 
     if args.command == "device":
-        record = collect_inventory(workspace=args.workspace, **kw) if args.inventory else inspect_device(**kw)
+        if args.check_sudo and not args.inventory:
+            print("--check-sudo needs --inventory", file=err or out)
+            return 2
+        if args.inventory:
+            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, **kw)
+        else:
+            record = inspect_device(**kw)
+        if args.inventory and not args.json:
+            for line in context_summary(record["inventory"]["facts"]):
+                print(safe.clean(line), file=out)
+            print(file=out)
         if args.container_readiness:
             record["container_readiness"] = inspect_readiness(**kw)
         software = record["software"]
@@ -283,7 +297,13 @@ def _run(args, out, err, hooks):
             unknown = any(fact["status"] == "unknown" for fact in facts.values())
             if not args.json:
                 for name, fact in facts.items():
-                    print(safe.clean(f"{name}: {fact['value'] if fact['value'] is not None else 'UNKNOWN'}"), file=out)
+                    value = fact["value"]
+                    if value is None:
+                        value = "UNKNOWN, " + (fact.get("reason") or "unavailable") \
+                            if name == "admin_without_password" else "UNKNOWN"
+                    elif isinstance(value, (dict, list)):
+                        value = json.dumps(value)
+                    print(safe.clean(f"{name}: {value}"), file=out)
                 print(record["inventory"]["scope"], file=out)
         if args.container_readiness:
             readiness = record["container_readiness"]
