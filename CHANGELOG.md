@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --container-readiness`: when no Docker daemon answers, `nvidia.runtime` says so (no daemon reachable,
+  permission denied, timed out, or no Docker CLI) instead of describing a daemon that is not there, and points to
+  `device --inventory` for GPU device nodes passed in directly (#49). Still `UNKNOWN`; check ids unchanged.
+
 - First-run fixes (#120). **Behaviour change:** `report` prints a text summary unless given `--json`; before, it
   printed the JSON report to standard output by default. `-o FILE` still writes the JSON report. The quick-start
   placeholder `IMAGE_REF` is named and nothing runs; `image`, `target` and `pack` with no arguments print a short usage

@@ -17,12 +17,19 @@ def inspect_readiness(runner=run):
     runtimes = safe.loads(result.stdout) if result.returncode == 0 and not result.timed_out and not result.truncated else None
     configured = isinstance(runtimes, dict) and isinstance(runtimes.get("nvidia"), dict)
     outcome = o.PASS if configured else o.UNKNOWN
-    checks.append(o.check(
-        "nvidia.runtime", outcome,
-        "Selected Docker daemon lists the NVIDIA runtime." if configured else
-        "NVIDIA runtime registration was not established; CDI configurations need their own check.",
-        evidence=o.DECLARED if configured else o.NONE,
-    ))
+    if configured:
+        summary = "Selected Docker daemon lists the NVIDIA runtime."
+    elif result.not_found:
+        summary = "No Docker CLI here, so no daemon's NVIDIA runtime registration can be read."
+    elif result.returncode or result.timed_out:
+        # #49: say that nothing answered, rather than describe a daemon that is not there.
+        why = "permission denied" if "permission denied" in (result.stderr or "").lower() else \
+            "timed out" if result.timed_out else "no daemon reachable"
+        summary = (f"No Docker daemon answered ({why}), so NVIDIA runtime registration was not read. "
+                   "GPU device nodes passed into this environment are a separate fact: see device --inventory.")
+    else:
+        summary = "NVIDIA runtime registration was not established; CDI configurations need their own check."
+    checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE))
     checks.append(o.check(
         "nvidia.gpu", o.REQUIRES_HARDWARE,
         "GPU visibility and execution require an explicit probe on the intended device.",
