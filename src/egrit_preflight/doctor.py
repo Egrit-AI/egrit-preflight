@@ -116,7 +116,7 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
                               "Docker CLI not found: container checks cannot run in this environment.",
                               remediation=DOCKER_INSTALL if env["sudo_may_work"] else
                               "Use a machine where Docker is installed, or ask whoever runs this environment for one.",
-                              command=r.record()))
+                              command=r.record(), available_when=o.WHEN_DOCKER_CLI))
         cli_ok = False
     else:
         m = re.search(r"version ([^\s,]+)", r.stdout)
@@ -142,7 +142,7 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
                                       "No Docker daemon is reachable from this process (no daemon socket): "
                                       "an environment limit.", detail=detail,
                                       remediation=DAEMON_HELP if env["sudo_may_work"] else DAEMON_HELP_NO_SUDO,
-                                      command=r.record(output=False)))
+                                      command=r.record(output=False), available_when=o.WHEN_DOCKER_DAEMON))
             else:
                 checks.append(o.check("docker.daemon", o.FAIL, "Docker daemon is not reachable.", detail=detail,
                                       remediation=DAEMON_HELP if env["sudo_may_work"] else DAEMON_HELP_NO_SUDO,
@@ -155,7 +155,8 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
             checks.append(o.check("docker.daemon", o.PASS, f"Docker daemon {docker['daemon_version']} reachable.",
                                   evidence=o.OBSERVED, command=r.record(output=False)))
     else:
-        checks.append(o.check("docker.daemon", o.UNKNOWN, "Not checked: no Docker CLI."))
+        checks.append(o.check("docker.daemon", o.UNKNOWN, "Not checked: no Docker CLI.",
+                              available_when=o.WHEN_DOCKER_CLI))
 
     if local_only:
         checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked in local-only mode."))
@@ -173,11 +174,18 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
                 remediation="Install the docker-buildx plugin: https://docs.docker.com/build/install-buildx/",
                 command=r.record()))
     else:
-        checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked: no Docker CLI."))
+        checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked: no Docker CLI.",
+                              available_when=o.WHEN_DOCKER_CLI))
 
     binfmt = hostmod.binfmt_status(binfmt_path) if host["os"] == "linux" else None
     mode = hostmod.execution_mode(host, docker["daemon_architecture"], binfmt)
-    checks.append(_arm64_check(mode, host, docker, binfmt, info is not None))
+    arm64 = _arm64_check(mode, host, docker, binfmt, info is not None)
+    limits = [c for c in checks if c["id"] in ("docker.cli", "docker.daemon") and c.get("availability")]
+    if info is None and limits:
+        # Not assessed because of the same environment limit as the Docker check above it, so it says the same.
+        arm64 = o.check(arm64["id"], arm64["outcome"], arm64["summary"], detail=arm64.get("detail"),
+                        available_when=limits[-1]["available_when"])
+    checks.append(arm64)
     if env["jetson_linux"]:
         # On a Jetson, never send the user to "a physical Jetson" (#120).
         checks.append(o.check(
@@ -185,7 +193,8 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
             f"Jetson Linux {env['jetson_linux']} read from /etc/nv_tegra_release. doctor runs no GPU work, so CUDA, "
             "TensorRT and the NVIDIA driver are not checked by it.",
             detail="Run 'egrit-preflight gpu-probe' for a bounded CUDA driver probe where a container runtime is "
-                   "reachable, and 'egrit-preflight device --inventory' to see whether the GPU device nodes open."))
+                   "reachable, and 'egrit-preflight device --inventory' to see whether the GPU device nodes open.",
+            available_when=o.WHEN_GPU_PROBE))
     else:
         checks.append(o.check(
             "jetson.gpu", o.REQUIRES_HARDWARE,

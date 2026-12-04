@@ -118,7 +118,10 @@ class ObserveTests(unittest.TestCase):
             code = cli.main(["device", "--observe", "--json"], out=out)
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(out.getvalue()), {"observed": False,
-                                                     "reasons": ["the architecture is x86_64, not aarch64"]})
+                                                     "reasons": ["the architecture is x86_64, not aarch64"],
+                                                     # #135: each reason also carries its outcome word.
+                                                     "missing": [{"reason": "the architecture is x86_64, not aarch64",
+                                                                  "outcome": "REQUIRES_HARDWARE"}]})
         out = io.StringIO()
         with patch.object(cli, "observe_device", return_value=record):
             self.assertEqual(cli.main(["device", "--observe", "--json"], out=out), 0)

@@ -33,16 +33,19 @@ from .runner import LocalDockerUnavailable, local_docker
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
 
 
-MARK = {o.PASS: "PASS", o.FAIL: "FAIL", o.UNKNOWN: "UNKNOWN", o.REQUIRES_HARDWARE: "REQUIRES_HARDWARE"}
+MARK = {o.PASS: "PASS", o.FAIL: "FAIL", o.UNKNOWN: "UNKNOWN", o.REQUIRES_HARDWARE: "REQUIRES_HARDWARE",
+        o.NOT_AVAILABLE_HERE: "NOT_AVAILABLE_HERE"}
 
 
 def _human(title, checks, out):
     """Terminal output. Text that came from a container or a registry is scrubbed of control characters first."""
     print(safe.clean(title), file=out)
     for c in checks:
-        print(safe.clean(f"  [{MARK[c['outcome']]}] {c['id']}: {c['summary']}"), file=out)
+        print(safe.clean(f"  [{MARK[o.label(c)]}] {c['id']}: {c['summary']}"), file=out)
         if c.get("detail") and isinstance(c["detail"], str):
             print(safe.clean(f"      {c['detail']}"), file=out)
+        if c.get("available_when"):
+            print(safe.clean(f"      available when: {c['available_when']}"), file=out)
         if c.get("remediation"):
             for line in c["remediation"].splitlines():
                 print(safe.clean(f"      -> {line}"), file=out)
@@ -526,7 +529,9 @@ def _run(args, out, err, hooks):
         if args.json:
             print(json.dumps(result, indent=2), file=out)
         else:
-            print(safe.clean(result["outcome"] + ": " + result["reason"]), file=out)
+            print(safe.clean(o.label(result) + ": " + result["reason"]), file=out)
+            if result.get("available_when"):
+                print(safe.clean("available when: " + result["available_when"]), file=out)
             if result.get("command"):
                 print(safe.clean(result["command"].get("stderr", "")), file=out)
                 print(safe.clean(result["command"].get("stdout", "")), file=out)
@@ -543,11 +548,14 @@ def _run(args, out, err, hooks):
             record = observe_device(**kw)
         except Refused as refused:
             if args.json:
-                print(json.dumps({"observed": False, "reasons": refused.reasons}, indent=2), file=out)
+                print(json.dumps({"observed": False, "reasons": refused.reasons, "missing": refused.missing},
+                                 indent=2), file=out)
             else:
                 print("No observed record was written:", file=out)
-                for reason in refused.reasons:
-                    print(safe.clean("  - " + reason), file=out)
+                for item in refused.missing:
+                    print(safe.clean(f"  - [{MARK[o.label(item)]}] {item['reason']}"), file=out)
+                    if item.get("available_when"):
+                        print(safe.clean("      available when: " + item["available_when"]), file=out)
             return 3
         record["environment"] = _environment(hooks)
         if args.json:
