@@ -59,6 +59,23 @@ def build_run_argv(ref, test, name, module=None, volumes=()):
             "--entrypoint", argv_in_image[0], ref, *argv_in_image[1:]]
 
 
+def daemon_problem(runner):
+    """Check the selected Docker endpoint before pulling or inspecting an image."""
+    result = runner(["docker", "info", "--format", "{{.ServerVersion}}"], 20)
+    if result.returncode == 0 and not result.timed_out:
+        return None
+    if result.not_found:
+        cause, reason = "docker.cli.missing", "the Docker CLI is missing"
+    elif result.timed_out:
+        cause, reason = "docker.daemon.timeout", "the Docker daemon did not respond in time"
+    elif "permission denied" in result.stderr.lower():
+        cause, reason = "docker.daemon.permission", "permission to access the Docker daemon was denied"
+    else:
+        cause, reason = "docker.daemon.unreachable", "this process could not reach the Docker daemon"
+    return o.check(cause, o.UNKNOWN, f"Nothing was run: {reason}. See egrit-preflight doctor.",
+                   command=result.record())
+
+
 def declared_volumes(ref, runner):
     """The VOLUME paths the image declares, as (paths, None); or (None, check-ready reason) if they cannot be read."""
     out = None
@@ -117,6 +134,11 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
                           "Reference is pinned by digest." if m else "Running a mutable tag (--allow-mutable).",
                           evidence=o.OBSERVED if m else o.NONE))
 
+    problem = daemon_problem(runner)
+    if problem:
+        checks.append(problem)
+        res["reason"] = problem["summary"]
+        return res
     if pull:
         p = runner(["docker", "pull", "--platform", PLATFORM, ref], 900)
         if p.returncode != 0:

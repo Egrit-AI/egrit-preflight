@@ -6,7 +6,7 @@ import uuid
 from . import outcomes as o, safe
 from .image import DIGEST_RE, valid_reference
 from .runner import run
-from .smoke import build_run_argv, declared_volumes, _remove
+from .smoke import build_run_argv, daemon_problem, declared_volumes, _remove
 
 PROBE_CODE = """import ctypes,json,sys
 try:
@@ -45,7 +45,7 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     result = {"schema_version": "gpu-probe/1", "reference": ref, "digest": None,
               "platform": "linux/arm64", "access": access, "command_attempted": False, "probe_reported": False,
               "outcome": o.UNKNOWN, "hardware_verified": False,
-              "scope": "The trusted image reports CUDA driver initialisation and device enumeration on the selected Docker endpoint. Model, TensorRT and Jetson identity acceptance remain separate."}
+              "scope": "A successful probe can establish CUDA driver initialisation and device enumeration on the selected Docker endpoint. Model, TensorRT and Jetson identity acceptance remain separate."}
     if not consent:
         return {**result, "outcome": o.FAIL, "reason": "Explicit --yes consent is required."}
     digest = DIGEST_RE.search(ref) if isinstance(ref, str) else None
@@ -54,6 +54,9 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     if access not in ("nvidia", "cdi") or not math.isfinite(timeout) or not 1 <= timeout <= 3600:
         return {**result, "outcome": o.FAIL, "reason": "Unsupported access route or timeout."}
     result["digest"] = digest.group(1)
+    problem = daemon_problem(runner)
+    if problem:
+        return {**result, "reason": problem["summary"], "cause": problem["id"]}
     if pull:
         fetched = runner(["docker", "pull", "--platform", "linux/arm64", ref], timeout)
         if fetched.returncode or fetched.timed_out:
