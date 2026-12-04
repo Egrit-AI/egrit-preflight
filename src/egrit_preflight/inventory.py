@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import safe
+from .context import collect_context
 from .device import inspect_device
 from .runner import run
 
@@ -50,7 +51,8 @@ def _memory_bytes(text, field):
     return value if value < 2**64 else None
 
 
-def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage):
+def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
+                      check_sudo=False, context_hooks=None):
     record = inspect_device(runner, root / "etc/nv_tegra_release")
     facts = {
         "architecture": _fact(record["architecture"], "platform.machine"),
@@ -85,7 +87,9 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
             if mode_name:
                 mode_value = {"name": mode_name, "id": int(mode_match.group(2))}
     facts["power_mode"] = _fact(mode_value, "nvpmodel -q", "power mode query unavailable or unrecognised")
-    container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
+    # Execution context (#115): additive facts, read only; sudo only with check_sudo.
+    facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
+    container = facts["container"]["value"]
     record["runtimes"] = {key: facts[key]["value"] for key in ("cuda", "tensorrt")}
     record["inventory"] = {
         "schema_version": 1,

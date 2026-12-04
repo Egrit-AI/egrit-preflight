@@ -5,6 +5,14 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: execution-context facts, additive under the inventory (report schema version 1 unchanged):
+  `container`, `capabilities`, `admin_without_password` (only with the new `--check-sudo`, which runs `sudo -n true`
+  and nothing else), `python_environments`, `container_runtime`, `gpu_device_nodes`, `clock` and `shm_total_bytes`.
+  Without `--json` a plain summary of what this environment lets you do is printed first. All read only; nothing is
+  installed, started or changed. Tested with planted files and a scripted runner, including the hosted container case
+  of 2026-12-04; not yet verified on hardware (#115). With `--strict`, `admin_without_password` left unchecked counts as
+  unknown, like every other unknown fact.
+
 ## 0.3.0 (2026-12-04)
 
 Target-record packs, an open offline verifier for signed packs and receipts, a report that names the pack entry it
