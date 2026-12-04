@@ -388,6 +388,9 @@ discarded. `scripts/build_kit.py` packs the script, inputs and a wheel into a re
 entries, owner 0:0). Still to come on #122: an arm64 root filesystem for rootless runs, a small ONNX model for
 `engine`, and publishing the kit from the release workflow. Not yet verified on hardware.
 
+On a hosted board, a lent kit or someone else's bench, read [Testing on a board you do not control](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/a-board-you-do-not-control.md)
+first: what to bring, what to expect, how to get results off the board and how to leave it clean.
+
 ## Free and open source
 
 Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it

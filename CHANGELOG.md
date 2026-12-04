@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `docs/a-board-you-do-not-control.md` (#132): a guide for a session on a hosted board, a lent kit or someone
+  else's bench, written from the first hardware session and linked from the README. It names no supplier.
+
 - Scope and environment identity (#131), optional fields on report version 1. Each inventory fact that was read
   carries `scope` (`device`, `environment`, `image`, `declared-target` or `unknown`) and a `scope_reason` where it is
   not obvious; a fact not read carries none. The inventory, `device --json`, `device --observe`, JSON reports from a
