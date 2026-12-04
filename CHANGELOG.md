@@ -5,6 +5,14 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-04)
+
+What the first run on hardware asked for: commands that describe where they are before they judge, a record that
+can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
+
+- The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
+  values are unchanged.
+
 - One vocabulary for "cannot tell" (#135). `docs/report-contract.md` defines `PASS`, `FAIL`, `UNKNOWN`,
   `NOT_AVAILABLE_HERE` and `REQUIRES_HARDWARE`, the exit status of each, and which command can say which. A check
   that cannot run in this environment (no Docker CLI, no daemon socket, no `nvidia-ctk`, a container around
