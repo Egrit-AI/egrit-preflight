@@ -5,7 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
-- README: a section on what the tool adds over typing the commands yourself, with its two known gaps (#119, #120).
+- README: a section on what the tool adds over typing the commands yourself, with its two known gaps (#119, #120):
+  twelve points, each checked against the tool as released.
 - README and `docs/verification.md`: the first run on Jetson hardware (2026-12-04, a hosted Orin Nano developer kit),
   with what ran, what did not, and what it does not establish.
 

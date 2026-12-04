@@ -58,6 +58,18 @@ command you could read or run yourself, and its output can be checked that way. 
    diagnostic outside report v1, so validate each against its own contract. The next layer, a CI job, a deployment
    tool or a reviewer, reads the same file you did, with each fact's source and status still attached, and nobody
    retypes a version number from a screen.
+9. **It is safe to run on a machine that is not yours.** It installs nothing, starts nothing, needs no account and
+   sends no telemetry, and it makes no network connections of its own (Docker may, when you ask it to pull or
+   inspect a registry). On a borrowed board or a hosted one, that is the difference between looking and leaving a
+   mark.
+10. **It tells you what would change the answer.** Every `[x]` line in the `device --inventory` summary carries its
+    condition: a container runtime is unavailable, and "changes only if a running daemon's socket is made available
+    to this process". A dead end becomes a request you can make to whoever runs the environment.
+11. **It says what it cannot see.** The same summary ends with what is not visible from where it runs: the host's
+    identity, whether access is exclusive, and what the provider keeps. A terminal never volunteers its blind spots.
+12. **Its evidence ages.** A target record carries its source and retrieval date, and a pack of records past its
+    expiry makes every target comparison `UNKNOWN`, not a stale pass. A version number you remembered from last year
+    does not expire by itself.
 
 So think of it as a careful colleague's checklist, with the judgement about what each answer does and does not prove
 built in. That judgement is the point; the commands are free to anyone.
