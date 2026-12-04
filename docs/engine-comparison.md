@@ -1,8 +1,16 @@
 # Compare a TensorRT engine build with a saved device inventory
 
-Export a target record with `device --inventory --json`. Alongside the engine, record the build machine's exact device-tree model and runtime versions. Example build record (replace the placeholders):
+Export a target record with `device --inventory --json`. On the machine that built the engine, write its build record with:
+
+    egrit-preflight engine --record detector.engine -o build.json
+
+It hashes the engine file (the engine is never loaded or run) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the same readers `device --inventory` uses, each under `facts` with its source. A fact it cannot read is `null` with the reason, and the comparison grades it `UNKNOWN`. The record carries `recorded_at` and a `scope` saying that the facts were read on that machine at that time; it does not prove the engine was built there. It never overwrites an existing file; without `-o` it prints the record. `--strict` exits 3 if any fact is `null`.
+
+A record written by hand still works. Its form, with the placeholders replaced:
 
     {"engine_sha256":"sha256:<64 hex digits>","module":"<device-tree model>","jetpack":"6.2","l4t":"36.4.3","tensorrt":"10.3.0.30"}
+
+A hand-written record is a declared one: a typing slip gives a false mismatch or, worse, a false match. Prefer `--record`.
 
     egrit-preflight engine --engine detector.engine --build-record build.json --target inventory.json --strict --json
 

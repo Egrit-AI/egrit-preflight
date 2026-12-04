@@ -97,10 +97,15 @@ def build_parser():
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
         sp.add_argument("--strict", action="store_true", help="exit 3 if any check is UNKNOWN")
 
-    eng = sub.add_parser("engine", help="compare recorded engine build facts with a target inventory")
+    eng = sub.add_parser("engine", help="compare recorded engine build facts with a target inventory, or write "
+                                        "the build record on the building machine")
     common(eng)
     for arg in ("engine", "build-record", "target"):
-        eng.add_argument("--" + arg, required=True)
+        eng.add_argument("--" + arg, help="(compare) required with the other two")
+    eng.add_argument("--record", metavar="ENGINE",
+                     help="write a build record for this engine file from the facts readable on this machine; the "
+                          "file is only hashed")
+    eng.add_argument("-o", "--output", help="with --record: write the record to this new file (never overwritten)")
 
     d = sub.add_parser("doctor", help="check Docker, Buildx and ARM64 execution support (read-only)")
     common(d)
@@ -260,11 +265,51 @@ def main(argv=None, out=None, err=None, **hooks):
         return 4
 
 
+def _engine_record(args, out, err, hooks):
+    if args.engine or args.build_record or args.target:
+        print("--record writes a build record; it does not take --engine, --build-record or --target", file=err)
+        return 2
+    try:
+        built = engine.record(args.record, runner=hooks.get("runner"), root=hooks.get("root"), now=hooks.get("now"))
+    except (ValueError, OSError) as exc:
+        print("Engine record: " + (_file_problem(exc) if isinstance(exc, OSError) else safe.clean(str(exc))), file=err)
+        return 2
+    text = json.dumps(built, indent=2) + "\n"
+    if args.output:
+        try:
+            with open(args.output, "x", encoding="utf-8") as stream:
+                stream.write(text)
+        except FileExistsError:
+            print(f"Engine record: {safe.clean(args.output)} already exists; choose a new file", file=err)
+            return 2
+        except OSError as exc:
+            print("Engine record: " + _file_problem(exc), file=err)
+            return 2
+        unknown = [name for name, fact in built["facts"].items() if fact["value"] is None]
+        print(f"Build record written to {safe.clean(args.output)} for {built['engine_sha256']}", file=out)
+        for name, fact in built["facts"].items():
+            value = fact["value"] if fact["value"] is not None else "null (" + (fact["reason"] or "unavailable") + ")"
+            print(safe.clean(f"  {name}: {value}  [{fact['source']}]"), file=out)
+        print(built["scope"], file=out)
+    else:
+        out.write(text)
+        unknown = [name for name, fact in built["facts"].items() if fact["value"] is None]
+    return 3 if args.strict and unknown else 0
+
+
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
     kw = {"runner": runner} if runner else {}
 
     if args.command == "engine":
+        if args.record:
+            return _engine_record(args, out, err, hooks)
+        missing = [f"--{a}" for a in ("engine", "build-record", "target") if not getattr(args, a.replace("-", "_"))]
+        if missing or args.output:
+            print("usage: egrit-preflight engine --engine FILE --build-record FILE --target FILE [--json] [--strict]\n"
+                  "   or: egrit-preflight engine --record ENGINE [-o FILE] [--strict]"
+                  + (f"\nMissing: {', '.join(missing)}" if missing else "\n-o goes with --record"), file=err)
+            return 2
         try:
             checks = engine.compare(args.engine, args.build_record, args.target)
         except (ValueError, OSError) as exc:

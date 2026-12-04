@@ -254,7 +254,9 @@ agreed with a hand check in the same shell. Not yet run on a Jetson host shell o
 
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
-module, JetPack, Jetson Linux and TensorRT fields before a device run.
+module, JetPack, Jetson Linux and TensorRT fields before a device run. Write the build record on the machine that
+built the engine with `egrit-preflight engine --record ENGINE -o build.json`, rather than typing it: it hashes the
+engine without loading it and reads the same facts as `device --inventory`.
 
 On the Jetson itself, `egrit-preflight device --observe --json > observed.json` writes a target record with
 `status: observed`. It is written only when every fact is read: an aarch64 host, a Jetson Linux release in

@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `engine --record ENGINE [-o FILE]` writes the build record on the building machine (#127): it hashes the engine
+  file (never loads or runs it) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the readers `device
+  --inventory` uses, each with its source; a fact it cannot read is `null` with the reason and compares `UNKNOWN`.
+  The record states that it says where and when the facts were read, not where the engine was built. Hand-written
+  records still work.
+
 - `target --list` lists every bundled record with its source and retrieval date, and `target --nearest` (from this
   device, or `--l4t X.Y.Z`) names the bundled records either side of an unlisted Jetson Linux with their differences
   field by field (#130). Neighbours only: the device's JetPack stays `UNKNOWN` and exit statuses are unchanged.
