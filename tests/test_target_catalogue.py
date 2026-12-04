@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from egrit_preflight import catalogue, cli
 from egrit_preflight.device import inspect_device
+from egrit_preflight.image import load_target_detail
 from tests.fakes import FakeRunner
 
 
@@ -100,6 +101,16 @@ class NearestTests(unittest.TestCase):
         self.assertIn("is not a version", err)
         code, _, err = run(["target", "--list", "--l4t", "36.4.7"])
         self.assertEqual(code, 2)
+
+    def test_list_or_nearest_output_is_refused_as_a_target(self):
+        for argv in (["target", "--list", "--json"], ["target", "--nearest", "--l4t", "36.4.7", "--json"]):
+            with self.subTest(argv[1]), tempfile.TemporaryDirectory() as d:
+                _, out, _ = run(argv)
+                path = Path(d) / "t.json"
+                path.write_text(out)
+                detail = load_target_detail(path)
+                self.assertEqual(detail["outcome"], "FAIL")
+                self.assertIn("not a target record", detail["error"])
 
     def test_device_still_reports_jetpack_unknown_for_an_unlisted_release(self):
         with tempfile.TemporaryDirectory() as d:
