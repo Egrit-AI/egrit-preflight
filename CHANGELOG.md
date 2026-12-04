@@ -70,7 +70,14 @@ repository; entries after it refer to this repository.
   file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
   workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned
   image references, each read by a test; `scripts/build_kit.py` builds a reproducible kit tarball. A new CI job runs
-  the kit and ShellCheck on a native arm64 runner. The root filesystem, an ONNX model and release publishing remain.
+  the kit and ShellCheck on a native arm64 runner.
+- Board kit, the rest (#122): the kit no longer assumes Docker. It checks which hosts answer, fetches Ubuntu Base
+  22.04.5 and a small public ONNX model from pinned public addresses and keeps each only if its SHA-256 matches,
+  starts that base in a user namespace and under rootless `runc`, builds a TensorRT engine where `trtexec` exists, and
+  uses `engine --record` and `capture` where the installed Preflight has them. `KIT_OFFLINE=1` stops every fetch.
+  `scripts/build_kit.py` writes an uncompressed `.tar`, and the release workflow now needs a `- Kit SHA-256:` line in
+  the release notes, rebuilds the kit from the qualified wheel and publishes it beside the wheel only if the hash
+  matches. CI also rehearses the kit in a container with every capability dropped.
 
 - `device --container-readiness`: when no Docker daemon answers, `nvidia.runtime` says so (no daemon reachable,
   permission denied, timed out, or no Docker CLI) instead of describing a daemon that is not there, and points to

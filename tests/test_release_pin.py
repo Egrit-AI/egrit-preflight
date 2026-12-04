@@ -8,6 +8,7 @@ import egrit_preflight
 ROOT = Path(__file__).resolve().parent.parent
 EPOCH = r"^- Build epoch: `([1-9][0-9]*)`$"
 WHEEL = r"^- Wheel SHA-256: `([0-9a-f]{64})`$"
+KIT = r"^- Kit SHA-256: `([0-9a-f]{64})`$"
 
 
 def pinned(text):
@@ -25,6 +26,17 @@ class ReleasePin(unittest.TestCase):
         self.assertIn(WHEEL, workflow)
         self.assertIn("SOURCE_DATE_EPOCH: ${{ steps.pinned.outputs.epoch }}", workflow)
         self.assertIn("sha256sum --check --strict", workflow)
+
+    def test_the_workflow_refuses_a_kit_that_is_not_the_qualified_one(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn(KIT, workflow)
+        self.assertIn("if len(kit) != 1:", workflow)
+        self.assertIn('scripts/build_kit.py --wheel "$1" --epoch "$SOURCE_DATE_EPOCH"', workflow)
+        self.assertIn('echo "$KIT_SHA256  release/$kit" | sha256sum --check --strict', workflow)
+        # The kit is published with the GitHub release and never copied to the PyPI upload.
+        self.assertIn("release/*.whl release/*.tar.gz release/*.tar --repo", workflow)
+        self.assertIn("cp release/*.whl release/*.tar.gz dist/", workflow)
+        self.assertNotIn("release/*.tar dist/", workflow)
 
     def test_the_current_versions_notes_name_one_epoch_and_one_wheel(self):
         notes = ROOT / "docs/releases" / f"v{egrit_preflight.__version__}.md"

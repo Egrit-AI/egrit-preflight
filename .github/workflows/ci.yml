@@ -214,11 +214,39 @@ jobs:
           EGRIT_PREFLIGHT: python -m egrit_preflight
           PYTHONPATH: src
         run: |
+          # Ubuntu 24.04 stops an unprivileged user namespace through AppArmor; a board's stock image does not.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bash scripts/run-kit.sh
           cat kit-results/results.txt
           grep -q "=== observe" kit-results/results.txt
           grep -q "SKIPPED: needs a Jetson" kit-results/results.txt
           if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
+          if grep -q "^REFUSED" kit-results/results.txt; then echo "a fetched file was not the pinned one"; exit 1; fi
+          # The pinned root filesystem was fetched, matched its hash and started with no Docker and no root.
+          # The first "exit" line after the block's heading is that block's result.
+          awk '/^=== rootfs /{b=1; next} b && /^=== /{exit} b && /^exit /{print; exit}' kit-results/results.txt > rootfs.result
+          grep -qx "exit 0" rootfs.result && rm rootfs.result
+          grep -q 'VERSION_ID="22.04"' kit-results/results.txt
+          test -s kit-results/model.onnx
           tail -n 1 kit-results/results.txt | grep -q "^sha256 "
           bash scripts/run-kit.sh --clean
           test ! -e kit-results
+      - name: Rehearse a board that allows almost nothing
+        # A container with every capability dropped, no new privileges, a small /dev/shm, an unprivileged user and
+        # a Docker address nobody answers: the kit must still finish, time nothing out and clean up after itself.
+        env:
+          IMAGE: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+        run: |
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --shm-size 64m \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e DOCKER_HOST=tcp://127.0.0.1:9 \
+            -e KIT_INPUTS=examples/kit -e "EGRIT_PREFLIGHT=python -m egrit_preflight" -e PYTHONPATH=src \
+            -v "$PWD:/work" -w /work "$IMAGE" bash -c '
+              set -eu
+              mkdir -p "$HOME"
+              bash scripts/run-kit.sh
+              cat kit-results/results.txt
+              if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
+              grep -q "^=== doctor" kit-results/results.txt
+              tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+              bash scripts/run-kit.sh --clean
+              test ! -e kit-results'

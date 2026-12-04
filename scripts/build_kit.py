@@ -1,10 +1,17 @@
 """Build the board kit tarball (#122) reproducibly: the same inputs and epoch give the same bytes.
 
-    python3 scripts/build_kit.py --wheel dist/egrit_preflight-X.Y.Z-py3-none-any.whl --epoch 1796001683 -o kit.tar.gz
+    python3 scripts/build_kit.py --wheel dist/egrit_preflight-X.Y.Z-py3-none-any.whl --epoch 1796001683 \
+        -o egrit-preflight-kit-X.Y.Z.tar
 
 The kit holds run-kit.sh, the sample inputs from examples/kit and the given wheel. Every entry has the epoch as its
-time, owner 0:0 and a fixed mode; entries are sorted; gzip carries no name or time. It prints the tarball's SHA-256.
-Not yet in the kit: the arm64 root filesystem and a small ONNX model (both tracked on #122).
+time, owner 0:0 and a fixed mode; entries are sorted. It prints the tarball's SHA-256.
+
+An output named `.tar` is written uncompressed, and that is the form a release publishes: its bytes depend only on
+the inputs, not on which compression library the building machine has, so the hash in the release notes holds on any
+machine. Any other name is gzipped, with no name or time in the gzip header.
+
+The root filesystem and the small ONNX model are not inside the kit. run-kit.sh fetches each from the public address
+in inputs/pinned-references.json and keeps it only if its SHA-256 is the one recorded there.
 """
 
 import argparse
@@ -27,7 +34,7 @@ def entries(wheel):
     yield wheel.name, wheel.read_bytes(), 0o644
 
 
-def build(wheel, epoch, prefix):
+def build(wheel, epoch, prefix, compress=True):
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
         for name, data, mode in sorted(entries(wheel)):
@@ -36,6 +43,8 @@ def build(wheel, epoch, prefix):
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             tar.addfile(info, io.BytesIO(data))
+    if not compress:
+        return raw.getvalue()
     packed = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=packed, mtime=0, compresslevel=9) as stream:
         stream.write(raw.getvalue())
@@ -49,7 +58,7 @@ def main(argv=None):
     parser.add_argument("--prefix", default="egrit-preflight-kit")
     parser.add_argument("-o", "--output", required=True, type=Path)
     args = parser.parse_args(argv)
-    data = build(args.wheel, args.epoch, args.prefix)
+    data = build(args.wheel, args.epoch, args.prefix, compress=args.output.suffix != ".tar")
     args.output.write_bytes(data)
     print(f"{hashlib.sha256(data).hexdigest()}  {args.output.name}")
     return 0
