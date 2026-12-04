@@ -45,6 +45,11 @@ command you could read or run yourself, and its output can be checked that way. 
 6. **It leaves a record, not a screen.** `--json` gives a structured, versioned report that another person or tool
    can check later. A terminal session is gone when it closes.
 7. **It is the same every time.** Two people on two machines get answers that can be compared.
+8. **It packages what it found for the next step.** `device --json` writes a target record that `image --target`
+   and `engine --target` take as they are, and every report follows a published
+   [schema](https://github.com/Egrit-AI/egrit-preflight/blob/main/schema/report.schema.json). So the next layer, a CI
+   job, a deployment tool or a reviewer, reads the same file you did, with each fact's source and status still
+   attached, and nobody retypes a version number from a screen.
 
 So think of it as a careful colleague's checklist, with the judgement about what each answer does and does not prove
 built in. That judgement is the point; the commands are free to anyone.
