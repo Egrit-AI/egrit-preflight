@@ -49,6 +49,10 @@ repository; entries after it refer to this repository.
   only whether `tegrastats` yields a record from this process, in one sample bounded at 3 seconds; the sampled values
   are discarded and never recorded. The plain summary gains a "Read board telemetry" line. Tested with a scripted
   runner and a stand-in process that is killed and reaped; not yet verified on hardware (#114).
+- README: a section on what the tool adds over typing the commands yourself: twelve points, each checked against the
+  tool as released. Its note of two known gaps (#119, #120) is gone now that both are fixed.
+- README and `docs/verification.md`: the first run on Jetson hardware (2026-12-04, a hosted Orin Nano developer kit),
+  with what ran, what did not, and what it does not establish.
 
 ## 0.4.0 (2026-12-04)
 
