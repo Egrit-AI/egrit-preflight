@@ -1,0 +1,143 @@
+"""engine --record (#127): the build record written on the building machine, from planted files and a scripted
+runner. Not hardware verification."""
+
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from egrit_preflight import cli, engine
+from egrit_preflight.inventory import collect_inventory
+from egrit_preflight.runner import CmdResult
+from tests.fakes import FakeRunner
+from tests.test_observe import FILES, JETPACK, NOW, planted
+
+TENSORRT = (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "libnvinfer[0-9]*"),
+            CmdResult([], 0, "install ok installed\t10.3.0.30-1+cuda12.5\n", ""))
+ENGINE = b"synthetic engine bytes"
+
+
+def runner(*extra):
+    return FakeRunner([JETPACK, TENSORRT, *extra])
+
+
+class Recorded:
+    def __init__(self, files=FILES, rules=None):
+        self.files, self.rules = files, rules
+
+    def __enter__(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        base = Path(self.scratch.name)
+        self.root = planted(base / "root", self.files)
+        self.engine = base / "model.engine"
+        self.engine.write_bytes(ENGINE)
+        self.runner = self.rules if self.rules is not None else runner()
+        self.record = engine.record(self.engine, runner=self.runner, root=self.root, now=NOW)
+        return self
+
+    def __exit__(self, *exc):
+        self.scratch.cleanup()
+
+
+class EngineRecordTests(unittest.TestCase):
+    def test_record_passes_engine_against_an_inventory_from_the_same_machine(self):
+        with Recorded() as r:
+            base = r.engine.parent
+            (base / "build.json").write_text(json.dumps(r.record))
+            inventory = collect_inventory(runner(), r.root, workspace=base)
+            (base / "inventory.json").write_text(json.dumps(inventory))
+            checks = engine.compare(r.engine, base / "build.json", base / "inventory.json")
+        outcomes = {c["id"]: c["outcome"] for c in checks}
+        self.assertEqual(outcomes, {"engine.digest": "PASS", "engine.module": "PASS", "engine.jetpack": "PASS",
+                                    "engine.l4t": "PASS", "engine.tensorrt": "PASS",
+                                    "engine.inference": "REQUIRES_HARDWARE"})
+
+    def test_fields_and_sources(self):
+        with Recorded() as r:
+            record = r.record
+        self.assertEqual(record["format"], engine.RECORD_FORMAT)
+        self.assertEqual(record["engine_sha256"], "sha256:" + hashlib.sha256(ENGINE).hexdigest())
+        self.assertEqual((record["module"], record["jetpack"], record["l4t"], record["tensorrt"]),
+                         ("NVIDIA Jetson Orin Nano Engineering Reference Developer Kit Super", "6.2.3", "36.5.2",
+                          "10.3.0.30"))
+        self.assertEqual(record["recorded_at"], "2026-12-01T12:00:00Z")
+        for name, fact in record["facts"].items():
+            self.assertEqual(tuple(fact), ("value", "source", "status", "reason"), name)
+            self.assertEqual(fact["status"], "observed")
+
+    def test_a_missing_fact_is_null_with_a_reason_and_compares_unknown(self):
+        files = {k: v for k, v in FILES.items() if k != "proc/device-tree/model"}
+        with Recorded(files, FakeRunner([TENSORRT])) as r:
+            record = r.record
+            base = r.engine.parent
+            (base / "build.json").write_text(json.dumps(record))
+            (base / "inventory.json").write_text(json.dumps(collect_inventory(runner(), planted(base / "full"),
+                                                                              workspace=base)))
+            checks = {c["id"]: c["outcome"] for c in engine.compare(r.engine, base / "build.json",
+                                                                    base / "inventory.json")}
+        for name in ("module", "jetpack"):
+            self.assertIsNone(record[name])
+            self.assertEqual(record["facts"][name]["status"], "unknown")
+            self.assertTrue(record["facts"][name]["reason"])
+            self.assertEqual(checks["engine." + name], "UNKNOWN")
+        self.assertEqual(checks["engine.l4t"], "PASS")
+
+    def test_the_record_states_its_limits(self):
+        with Recorded() as r:
+            scope = r.record["scope"]
+        self.assertIn("do not prove that the engine was built on this machine", scope)
+        self.assertIn("only hashed", scope)
+
+    def test_nothing_runs_but_the_package_queries(self):
+        with Recorded() as r:
+            calls = r.runner.calls
+        self.assertTrue(calls)
+        for argv in calls:
+            self.assertEqual(argv[0], "dpkg-query")
+            self.assertNotIn(str(r.engine), argv)
+
+    def test_cli_writes_a_new_file_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            root = planted(base / "root")
+            artifact = base / "model.engine"
+            artifact.write_bytes(ENGINE)
+            target = base / "build.json"
+            out, err = io.StringIO(), io.StringIO()
+            code = cli.main(["engine", "--record", str(artifact), "-o", str(target)], out=out, err=err,
+                            runner=runner(), root=root, now=NOW)
+            self.assertEqual(code, 0, err.getvalue())
+            self.assertIn("Build record written to", out.getvalue())
+            self.assertIn("tensorrt: 10.3.0.30  [dpkg-query libnvinfer[0-9]*]", out.getvalue())
+            first = target.read_text()
+            self.assertEqual(json.loads(first)["l4t"], "36.5.2")
+            code = cli.main(["engine", "--record", str(artifact), "-o", str(target)], out=io.StringIO(), err=err,
+                            runner=runner(), root=root, now=NOW)
+            self.assertEqual(code, 2)
+            self.assertIn("already exists", err.getvalue())
+            self.assertEqual(target.read_text(), first)
+
+    def test_cli_stdout_strict_and_usage(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            artifact = base / "model.engine"
+            artifact.write_bytes(ENGINE)
+            out = io.StringIO()
+            code = cli.main(["engine", "--record", str(artifact), "--strict"], out=out, err=io.StringIO(),
+                            runner=FakeRunner([]), root=base / "empty", now=NOW)
+            self.assertEqual(code, 3)
+            self.assertIsNone(json.loads(out.getvalue())["l4t"])
+            for argv in (["engine", "--record", str(artifact), "--target", "x.json"],
+                         ["engine", "--engine", str(artifact)], ["engine", "-o", "x.json"]):
+                err = io.StringIO()
+                self.assertEqual(cli.main(argv, out=io.StringIO(), err=err), 2, argv)
+            missing = io.StringIO()
+            self.assertEqual(cli.main(["engine", "--record", str(base / "nope.engine")], out=io.StringIO(),
+                                      err=missing), 2)
+            self.assertIn("File not found", missing.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

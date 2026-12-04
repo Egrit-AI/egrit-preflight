@@ -163,6 +163,8 @@ change before v0.1.0; the commit the tag points at adds only this record. The fi
 - Docker Desktop on an Intel Mac, Windows or Linux, and any Docker Desktop run by the maintainers (the macOS runners
   run the unit and install jobs only, without Docker; one Apple Silicon run is reported above, by a contributor),
   rootless Docker, remote Docker contexts (the QEMU check reads the local machine).
+- Scope and environment identity (#131): tested with planted files only. Whether `started_at` and the environment id
+  stay stable across commands in one container, and change on a reconnect, has not been checked on a board.
 - On a Jetson, beyond the one hosted session recorded above: a container run on the device, CUDA, TensorRT, GPU,
   device nodes, performance, an observed device record, and anything from a Jetson host shell. These are
   `REQUIRES_HARDWARE`. The registry read of one L4T image is verified (above); nothing from that image has run anywhere.

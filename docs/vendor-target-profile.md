@@ -1,8 +1,14 @@
 # Vendor target profile: the companion record and its input contract
 
-Last updated: 2026-11-18. Status: `profile_version` `"1"`, with a reference reader and fixtures. **No CLI command reads
-a profile.** `--target` still takes the small target record, the report stays schema version 1 and
-`hardware_verified` stays `false`. The research behind this record is in
+Last updated: 2026-12-04. Status: `profile_version` `"1"`, with a reference reader, fixtures and one command that
+reads it: `target --from-profile PROFILE` (#128). `--target` still takes the small target record, the report stays
+schema version 1 and `hardware_verified` stays `false`.
+
+This is the **one vendor-side format of record**: what a vendor or integrator writes about their own configuration.
+The `egrit-preflight.target-reference/1` files bundled for `assess` (KP Labs Serval, EDGX Sterna and Morus) are a
+different thing: references the Preflight maintainers curate from public vendor pages for a fixed list of targets.
+They are package data, not an input format, and no command takes one from a user. A vendor who wants a configuration
+read by Preflight writes a profile. The research behind this record is in
 [vendor-target-profile-design.md](vendor-target-profile-design.md).
 
 ## What it is for
@@ -132,7 +138,11 @@ A program that reads a profile (an exporter, a catalogue, an assistant) must:
 - never present `complete`, or any export, as a compatibility or hardware result;
 - keep profiles out of the report path: a profile is not a report and the report reader rejects one.
 
-There is one route from a profile to the CLI. `to_target_record` writes the small record `--target` already reads:
+There is one route from a profile to the CLI: `egrit-preflight target --from-profile PROFILE > target.json`, then
+`image --target target.json`. A profile with any problem is refused whole, with every reason, and nothing from it is
+used (exit 1). Otherwise the command prints the record `to_target_record` writes, with a `profile` entry naming the
+file, its SHA-256, the vendor, product, model and profile revision, and writes the profile's checks and every source
+used to standard error. `to_target_record` writes the small record `--target` already reads:
 
 - `architecture`, `software.jetpack`, `software.jetson_linux`, `runtimes.cuda` and `runtimes.tensorrt` are copied only
   when `stated`. Otherwise the version is `"not established"`, which the CLI reports as `UNKNOWN`, and a profile with no
@@ -175,5 +185,5 @@ was read from a vendor page or a device.
 
 - No real vendor profile is shipped. The public pages read for the design note do not state a hardware revision, a
   software revision or exact versions, so an honest profile of those products would be `UNKNOWN` throughout.
-- No CLI command or report field. Either needs its own issue, with the fields a consumer would import.
+- No report field. A profile reaches a report only as the declared target record `target --from-profile` writes.
 - No observed procedure. Reading versions from a physical device is separate work.

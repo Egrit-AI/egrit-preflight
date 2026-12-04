@@ -62,3 +62,42 @@ def compare(engine_path, build_path, target_path):
     checks.append(o.check("engine.inference", o.REQUIRES_HARDWARE,
                           "Load the engine and run representative inference on the target configuration."))
     return checks
+
+
+RECORD_FORMAT = "egrit-preflight.engine-build-record/1"
+RECORD_SCOPE = ("Facts read on the machine that ran engine --record, at recorded_at. They say where and when the facts "
+                "were read; they do not prove that the engine was built on this machine or with these versions. The "
+                "engine file was only hashed: it was not loaded or run.")
+
+
+def record(engine_path, runner=None, root=None, now=None):
+    """A build record written on the building machine (#127), from the readers `device --inventory` uses.
+
+    A fact that cannot be read is null with its reason, and `compare` grades it UNKNOWN. Nothing is installed, loaded
+    or executed apart from the read-only package queries `device` already makes.
+    """
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from .device import RUNTIME_PACKAGES, inspect_device, package_version
+    from .inventory import _fact, _read
+    from .runner import run
+
+    runner, root = runner or run, Path(root or "/")
+    engine_sha256 = digest(engine_path)
+    tensorrt = package_version(runner, RUNTIME_PACKAGES["tensorrt"])
+    device = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={"tensorrt": tensorrt})
+    model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
+    facts = {
+        "module": _fact(safe.as_str(model) if model else None, "/proc/device-tree/model"),
+        "jetpack": _fact(device["software"]["jetpack"], "dpkg-query nvidia-jetpack",
+                         "nvidia-jetpack package not installed or unreadable"),
+        "l4t": _fact(device["software"]["jetson_linux"], "/etc/nv_tegra_release"),
+        "tensorrt": tensorrt,
+    }
+    out = {"format": RECORD_FORMAT, "engine_sha256": engine_sha256}
+    out.update({name: fact["value"] for name, fact in facts.items()})
+    out.update({"facts": facts, "written_by": "egrit-preflight engine --record",
+                "recorded_at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "scope": RECORD_SCOPE})
+    return out

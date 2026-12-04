@@ -273,6 +273,58 @@
           "type": "boolean"
         }
       }
+    },
+    "environment": {
+      "type": "object",
+      "description": "Optional (#131): the container or host this report was produced in. id is a SHA-256 of the inputs named in id_inputs and includes none of them; it compares Preflight outputs with each other and does not authenticate a host.",
+      "required": [
+        "kind",
+        "id",
+        "id_inputs"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "container",
+            "host"
+          ]
+        },
+        "kind_source": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "id_inputs": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "hostname",
+              "boot_id",
+              "started_at"
+            ]
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      }
     }
   },
   "$defs": {
@@ -326,6 +378,16 @@
         "command": {
           "type": "object",
           "description": "The command line and its bounded output. Not for automatic import."
+        },
+        "scope": {
+          "enum": [
+            "device",
+            "environment",
+            "image",
+            "declared-target",
+            "unknown"
+          ],
+          "description": "Optional (#131): what the check describes. device: the Jetson itself; environment: the process's own container or host; image: the inspected image; declared-target: a target record's stated values; unknown: not decided. Present only in reports from a live run."
         }
       }
     }

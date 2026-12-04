@@ -95,6 +95,10 @@ def load_target_detail(path, record_id=None, pack_sha256=None, now=None):
     if not isinstance(rec, dict):
         out.update(error="target record must be a JSON object", outcome=o.FAIL)
         return out
+    if rec.get("format") in ("egrit-preflight.target-list/1", "egrit-preflight.target-nearest/1"):
+        out.update(error="this is target --list or --nearest output, not a target record; export one bundled record "
+                         "with target --jetpack VERSION", outcome=o.FAIL)
+        return out
     if not packmod.is_pack(rec):
         if record_id is not None or pack_sha256 is not None:
             out.update(error="--target-id and --target-pack-sha256 apply to a target-record pack; this is one record",

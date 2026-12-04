@@ -104,7 +104,8 @@ def _run(name):
     for p in patches:
         p.start()
     try:
-        cli.main(argv, out=out, err=io.StringIO(), runner=make_runner())
+        # environment=None: the committed fixtures carry no environment block (#131), so they stay byte-identical.
+        cli.main(argv, out=out, err=io.StringIO(), runner=make_runner(), environment=None)
     finally:
         for p in reversed(patches):
             p.stop()

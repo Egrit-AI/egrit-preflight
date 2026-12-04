@@ -414,10 +414,14 @@ class AProfileIsNotATargetRecordOrAReport(unittest.TestCase):
         for path in others:
             self.assertIsNone(profile.load_profile(path.read_text(encoding="utf-8"))[0], path.name)
 
-    def test_no_cli_command_reads_a_profile(self):
-        # The companion record is a library contract; the CLI surface is unchanged.
+    def test_the_cli_reads_a_profile_only_through_target_from_profile(self):
+        # #128: one route from a profile to the CLI, which writes the small target record. The report path never
+        # reads a profile.
         source = (ROOT / "src" / "egrit_preflight" / "cli.py").read_text(encoding="utf-8")
-        self.assertNotIn("profile", source)
+        start = source.index("def _target_from_profile(")
+        end = source.index("\ndef ", start + 1)
+        outside = source[:start] + source[end:]
+        self.assertNotIn("profilemod.", outside)
 
 
 if __name__ == "__main__":
