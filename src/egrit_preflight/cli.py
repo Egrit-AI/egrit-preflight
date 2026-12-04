@@ -25,6 +25,7 @@ from .doctor import run_doctor
 from .image import DIGEST_RE, inspect_image, valid_reference
 from .runner import LocalDockerUnavailable, local_docker
 from .smoke import DEFAULT_TEST, TESTS, run_smoke
+from .target_neighbours import catalogue, nearest
 
 JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
 
@@ -132,8 +133,13 @@ def build_parser():
     gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
     gpu.add_argument("--json", action="store_true")
 
-    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON")
-    target.add_argument("--jetpack", required=True, choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    target = sub.add_parser("target", help="export or browse bundled declared JetPack references")
+    selector = target.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--jetpack", choices=JETPACK_TEMPLATES, help="JetPack release to export as a target record")
+    selector.add_argument("--list", action="store_true", help="list bundled declarations with source dates")
+    selector.add_argument("--nearest", action="store_true", help="show neighbouring bundled declarations for --l4t")
+    target.add_argument("--l4t", metavar="VERSION", help="explicit Jetson Linux release (only with --nearest)")
+    target.add_argument("--json", action="store_true", help="machine-readable reference navigation output")
 
     pk = sub.add_parser("pack", help="check a target-record pack offline: format, digest and validity dates")
     pk.add_argument("pack", help="the pack file")
@@ -192,8 +198,10 @@ BARE_USAGE = {
     "image": lambda: ("usage: egrit-preflight image --image REFERENCE [--target FILE]\n"
                       "Inspects an image without pulling or running it, for example:\n"
                       "  egrit-preflight image --image ubuntu:24.04@sha256:<digest>"),
-    "target": lambda: ("usage: egrit-preflight target --jetpack VERSION\n"
-                       "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)),
+    "target": lambda: ("usage: egrit-preflight target --jetpack VERSION | --list [--json]"
+                       " | --nearest --l4t VERSION [--json]\n"
+                       "Prints a bundled, declared target record or browses its references. Releases: "
+                       + ", ".join(JETPACK_TEMPLATES)),
     "pack": lambda: ("usage: egrit-preflight pack PACK_FILE [--sha256 HEX] [--record ID] [--json]\n"
                      "Checks a target-record pack offline: format, digest and validity dates."),
 }
@@ -251,6 +259,37 @@ def main(argv=None, out=None, err=None, **hooks):
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
 
+
+
+def _bundled_targets(folder):
+    return {key: json.loads(folder.joinpath(f"jetpack-{key}.json").read_bytes()) for key in JETPACK_TEMPLATES}
+
+
+def _print_reference_navigation(result, out):
+    def rows(label, records):
+        for row in records:
+            print(safe.clean(f"{label}: Jetson Linux {row['jetson_linux']}; JetPack {row['jetpack']}; "
+                             f"CUDA {row['cuda'] or 'not stated'}; TensorRT {row['tensorrt'] or 'not stated'} "
+                             "(declared)"), file=out)
+            for source in row["sources"]:
+                print(safe.clean(f"  {source.get('url', 'source not stated')} "
+                                 f"(retrieved {source.get('retrieved', 'date not stated')})"), file=out)
+
+    print("Bundled references only; this does not determine the device's JetPack.", file=out)
+    if "bundled_references" in result:
+        rows("Reference", result["bundled_references"])
+        return
+    print(safe.clean(f"Explicit Jetson Linux release: {result['requested_l4t']}"), file=out)
+    position = {
+        "before_first_bundled_label": "Before the bundled range; showing the earliest declared label only.",
+        "after_last_bundled_label": "After the bundled range; showing the latest declared label only.",
+        "no_bundled_records": "No bundled declarations are available.",
+    }.get(result["range_position"])
+    if position:
+        print(position, file=out)
+    rows("Same declared label", result["equal_label"])
+    rows("Below", result["below"])
+    rows("Above", result["above"])
 
 def _run(args, out, err, hooks):
     runner = hooks.get("runner")
@@ -373,11 +412,30 @@ def _run(args, out, err, hooks):
         return 3 if args.strict and unknown else 0
 
     if args.command == "target":
-        record = files("egrit_preflight").joinpath("targets").joinpath(f"jetpack-{args.jetpack}.json").read_bytes()
-        if hasattr(out, "buffer"):
-            out.buffer.write(record)
+        if args.nearest and args.l4t is None:
+            print("target --nearest requires an explicit --l4t VERSION.", file=err)
+            return 2
+        if not args.nearest and args.l4t is not None:
+            print("--l4t is only accepted with target --nearest.", file=err)
+            return 2
+        folder = files("egrit_preflight").joinpath("targets")
+        if args.jetpack is not None:
+            record = folder.joinpath(f"jetpack-{args.jetpack}.json").read_bytes()
+            if hasattr(out, "buffer"):
+                out.buffer.write(record)
+            else:
+                out.write(record.decode("utf-8"))
+            return 0
+        try:
+            records = _bundled_targets(folder)
+            result = nearest(args.l4t, records) if args.nearest else catalogue(records)
+        except ValueError as exc:
+            print(safe.clean(exc), file=err)
+            return 2
+        if args.json:
+            out.write(json.dumps(result, indent=2) + "\n")
         else:
-            out.write(record.decode("utf-8"))
+            _print_reference_navigation(result, out)
         return 0
 
     if args.command == "pack":

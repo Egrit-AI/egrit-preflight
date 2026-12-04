@@ -8,6 +8,7 @@ from . import pack as packmod
 from . import safe
 from .packages import read_image_packages
 from .runner import run as default_run
+from .target_neighbours import NAVIGATION_FORMAT
 
 REF_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._\-/:]{0,254}(@sha256:[0-9a-f]{64})?")
 DIGEST_RE = re.compile(r"@(sha256:[0-9a-f]{64})\Z")
@@ -94,6 +95,10 @@ def load_target_detail(path, record_id=None, pack_sha256=None, now=None):
         return out
     if not isinstance(rec, dict):
         out.update(error="target record must be a JSON object", outcome=o.FAIL)
+        return out
+    if rec.get("format") == NAVIGATION_FORMAT:
+        out.update(error="bundled reference navigation is not a target record; select a bundled target explicitly",
+                   outcome=o.FAIL)
         return out
     if not packmod.is_pack(rec):
         if record_id is not None or pack_sha256 is not None:

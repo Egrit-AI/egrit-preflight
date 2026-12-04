@@ -168,6 +168,11 @@ interrupted.
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,
   starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `target --list [--json]`: lists the bundled declarations and each source's retrieval date, without selecting a target.
+- `target --nearest --l4t VERSION [--json]`: shows the nearest bundled release labels below and above an explicit
+  Jetson Linux release. For example, `36.4.7` has declared neighbours `36.4.4` and `36.5.2`. It does not read the
+  device or determine its JetPack. This output is a reference list, not a target record; use `--jetpack VERSION`
+  separately if you decide to export a bundled declaration.
 - `pack FILE [--sha256 HEX] [--record ID] [--json]` (0.3.0 and later): checks the format,
   content digest and validity dates offline and lists or prints its records. With `image` or `report`,
   `--target PACK --target-id ID` uses one pack record; an expired pack makes every target comparison `UNKNOWN`. See
