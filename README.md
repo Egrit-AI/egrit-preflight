@@ -350,7 +350,9 @@ refused the record as designed. No observed record has been written on a physica
 Use `device --container-readiness` to inspect the local NVIDIA Container Toolkit CLI and the selected Docker
 daemon's NVIDIA runtime registration. Combine it with `--inventory --json` to retain those checks with device facts.
 This is configuration evidence. GPU execution remains `REQUIRES_HARDWARE`. A remote Docker endpoint can describe a
-different machine. A CDI-only configuration is reported as `UNKNOWN` pending a dedicated CDI check.
+different machine. If the toolkit responds and Docker runtime registration is unknown, Preflight also runs
+`nvidia-ctk cdi list` locally. The `nvidia.cdi` check reports whether the list declares the exact device used by
+`--access cdi` (`nvidia.com/gpu=0`). Docker endpoint access and GPU execution still need their own evidence.
 For an explicit driver probe, run `egrit-preflight gpu-probe --image IMAGE@sha256:DIGEST --yes` on the
 intended device. Supply a trusted linux/arm64 image containing Python 3 and the matching NVIDIA user-space
 libraries. It must already be local unless `--pull` is given. Use `--access cdi` for a configured CDI route,
