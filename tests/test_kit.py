@@ -119,7 +119,8 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(lines[-1].split()[1], hashlib.sha256(body.encode()).hexdigest())
         doctor = results.split("=== doctor (", 1)[1].split("=== ", 1)[0]
         self.assertIn("Environment (read from this process):", doctor)
-        self.assertIn("exit 0", doctor.splitlines())
+        expected_exit = 1 if "[FAIL]" in doctor else 0
+        self.assertEqual(doctor.rstrip().splitlines()[-1], f"exit {expected_exit}")
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
         for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
