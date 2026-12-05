@@ -92,7 +92,7 @@ of this repository's target records and keep your reports with a local plan; not
 
 Exit codes: `0` no FAIL, `1` at least one FAIL, `2` usage error or consent not given, `3` with `--strict`, no FAIL but
 some UNKNOWN, `4` internal error (the tool itself failed: there is no result, and it is not a failed check), `130`
-interrupted.
+interrupted, `141` the output was closed early (for example piped into `head`), as a shell reports for a broken pipe.
 
 ## Commands
 

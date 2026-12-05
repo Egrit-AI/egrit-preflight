@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- A reader that stops early (for example `egrit-preflight device --inventory | head -1`) no longer produces
+  "internal error (BrokenPipeError)": the command exits quietly with 141, as a shell reports for a broken pipe.
+
 ## 0.4.0 (2026-12-04)
 
 The execution-context summary for `device --inventory` (#115, first slice). See

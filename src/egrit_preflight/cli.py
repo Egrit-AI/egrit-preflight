@@ -190,6 +190,11 @@ def main(argv=None, out=None, err=None, **hooks):
     except KeyboardInterrupt:
         print("egrit-preflight: interrupted", file=err)
         return 130
+    except BrokenPipeError:
+        # The reader went away (for example `| head`): not an internal error. Point stdout at /dev/null so the
+        # interpreter's final flush cannot fail again, and exit as a shell does for SIGPIPE.
+        _silence(out)
+        return 141
     except Exception as exc:
         # A crash must not look like a failed check (exit 1). Set EGRIT_PREFLIGHT_DEBUG=1 for the traceback.
         if os.environ.get("EGRIT_PREFLIGHT_DEBUG"):
@@ -197,6 +202,19 @@ def main(argv=None, out=None, err=None, **hooks):
         print(f"egrit-preflight: internal error ({type(exc).__name__}); no result was produced. "
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
+
+
+def _silence(stream):
+    try:
+        fileno = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, fileno)
+        os.close(devnull)
+    except OSError:
+        pass
 
 
 def _run(args, out, err, hooks):
