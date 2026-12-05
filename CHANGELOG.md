@@ -8,6 +8,131 @@ repository; entries after it refer to this repository.
 - A reader that stops early (for example `egrit-preflight device --inventory | head -1`) no longer produces
   "internal error (BrokenPipeError)": the command exits quietly with 141, as a shell reports for a broken pipe.
 
+## 0.5.0 (2026-12-05)
+
+What the first run on hardware asked for: commands that describe where they are before they judge, a record that
+can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
+
+- The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
+  values are unchanged.
+
+- `docs/azure-local-thor.md`: how to run Preflight on a Jetson AGX Thor with Microsoft's Azure Local small form
+  factor image (2610, preview), from Microsoft's pages read on 2026-12-04, linked from the README. It covers the
+  target record's three unstated versions, the `render`, `video` and `docker` groups that just-in-time SSH does not
+  set, and how the inventory tells a permission limit from a missing GPU. No change to the tool. Not run on such a
+  device.
+
+- One vocabulary for "cannot tell" (#135). `docs/report-contract.md` defines `PASS`, `FAIL`, `UNKNOWN`,
+  `NOT_AVAILABLE_HERE` and `REQUIRES_HARDWARE`, the exit status of each, and which command can say which. A check
+  that cannot run in this environment (no Docker CLI, no daemon socket, no `nvidia-ctk`, a container around
+  `device --observe`) is shown as `[NOT_AVAILABLE_HERE]` with an `available when:` line. Where a Jetson Linux release
+  file is readable, no message says "use a physical Jetson". `device --observe` labels each reason of a refusal
+  (`missing` in its JSON). **Behaviour change:** `smoke --pull` with no Docker CLI reported `image.pull` as `FAIL`
+  (exit 1); it is now `UNKNOWN`, not available here (exit 0, or 3 with `--strict`), like the same limit met without
+  `--pull`. `image` with no Docker CLI says that nothing was inspected and no longer advises `docker pull`. No other
+  exit status changes. Not verified on hardware: tested against planted environments only.
+
+  Report contract: additive. Optional `availability` and `available_when` on a check, rule 15, one valid fixture
+  (`not-available-here`) and three invalid ones. `outcome` keeps its four values; making `NOT_AVAILABLE_HERE` an
+  outcome value would need schema version 2 and is left to the maintainer.
+
+- First-run documents (#136). The README's quick start now begins with `device --inventory`, which needs no Docker,
+  image or network, then `doctor`, then the image commands; `image` is shown with a real pinned reference, and the
+  remaining `IMAGE_REF` placeholders are explained where they appear. Two placeholders that failed with an unrelated
+  shell error when pasted (`<digest>`, `<ref>`) are gone. The install section gains "Verify the wheel": two commands
+  to compare a downloaded wheel with the `- Wheel SHA-256:` line of its release notes, and the route for a machine
+  with no `pip`, where the wheel runs unpacked; that route was run once on hardware (2026-12-04). Release notes
+  after 0.4.0 must carry the same section: the Release workflow runs `scripts/check_release_notes.py` and fails
+  without it. No change to the tool.
+
+- `docs/a-board-you-do-not-control.md` (#132): a guide for a session on a hosted board, a lent kit or someone
+  else's bench, written from the first hardware session and linked from the README. It names no supplier.
+
+- Scope and environment identity (#131), optional fields on report version 1. Each inventory fact that was read
+  carries `scope` (`device`, `environment`, `image`, `declared-target` or `unknown`) and a `scope_reason` where it is
+  not obvious; a fact not read carries none. The inventory, `device --json`, `device --observe`, JSON reports from a
+  live run and `capture` carry an `environment` block whose `id` is a SHA-256 of the host name, boot id and start
+  time, naming its inputs and including none of them. Report checks from a live run carry `scope`. The schema accepts
+  both; committed fixtures and examples are unchanged. Not yet verified on hardware.
+
+- `capture` (#129) runs the read-only commands once and writes one bundle that can leave the machine: a file per
+  step, a manifest recording each step that did not run with its reason, the environment it ran in, and `SHA256SUMS`.
+  It prints a single hash line for the bundle and a footprint of every path it wrote. `--paste` prints the bundle as
+  narrow, numbered, checksummed lines, and `capture --restore` rebuilds it byte for byte or names the damaged line. No
+  network use, no install, no privileged operation; `image` reads the local Docker only.
+
+- `target --from-profile PROFILE` reads a vendor target profile (#128), the one vendor-side format of record. A
+  profile with any problem is refused whole with every reason; otherwise the command prints the declared target record
+  it supports for `image --target`, naming the profile and every source, and never promotes a fact to observed. The
+  bundled `target-reference/1` files `assess` reads are documented as maintainer-curated package data, not a vendor
+  input format.
+
+- `engine --record ENGINE [-o FILE]` writes the build record on the building machine (#127): it hashes the engine
+  file (never loads or runs it) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the readers `device
+  --inventory` uses, each with its source; a fact it cannot read is `null` with the reason and compares `UNKNOWN`.
+  The record states that it says where and when the facts were read, not where the engine was built. Hand-written
+  records still work.
+
+- `target --list` lists every bundled record with its source and retrieval date, and `target --nearest` (from this
+  device, or `--l4t X.Y.Z`) names the bundled records either side of an unlisted Jetson Linux with their differences
+  field by field (#130). Neighbours only: the device's JetPack stays `UNKNOWN` and exit statuses are unchanged.
+
+- Board kit, first part (#122): `scripts/run-kit.sh` runs every command in time-boxed blocks with one hashed results
+  file, resumes after an interruption and with `--clean` removes only what it created; `examples/kit/` holds a v2
+  workload, a pack signed with a discarded test key and its trust roots, an engine build-record template and pinned
+  image references, each read by a test; `scripts/build_kit.py` builds a reproducible kit tarball. A new CI job runs
+  the kit and ShellCheck on a native arm64 runner.
+- Board kit, the rest (#122): the kit no longer assumes Docker. It checks which hosts answer, fetches Ubuntu Base
+  22.04.5 and a small public ONNX model from pinned public addresses and keeps each only if its SHA-256 matches,
+  starts that base in a user namespace and under rootless `runc`, builds a TensorRT engine where `trtexec` exists, and
+  uses `engine --record` and `capture` where the installed Preflight has them. `KIT_OFFLINE=1` stops every fetch.
+  `scripts/build_kit.py` writes an uncompressed `.tar`, and the release workflow now needs a `- Kit SHA-256:` line in
+  the release notes, rebuilds the kit from the qualified wheel and publishes it beside the wheel only if the hash
+  matches. CI also rehearses the kit in a container with every capability dropped.
+
+- `device --container-readiness`: when no Docker daemon answers, `nvidia.runtime` says so (no daemon reachable,
+  permission denied, timed out, or no Docker CLI) instead of describing a daemon that is not there, and points to
+  `device --inventory` for GPU device nodes passed in directly (#49). Still `UNKNOWN`; check ids unchanged.
+
+- First-run fixes (#120). **Behaviour change:** `report` prints a text summary unless given `--json`; before, it
+  printed the JSON report to standard output by default. `-o FILE` still writes the JSON report. The quick-start
+  placeholder `IMAGE_REF` is named and nothing runs; `image`, `target` and `pack` with no arguments print a short usage
+  (`target` lists its releases); a missing input file in `assess`, `engine` and `verify` is one plain sentence instead
+  of `[Errno 2]`. The README says that `image` and `report` leave Docker's `~/.docker` state behind.
+
+- `doctor` gives a useful answer in every environment (#120). It opens with the environment it can always read (board,
+  Jetson Linux, container marker, openable GPU device nodes, container runtimes on `PATH`, unprivileged user
+  namespaces) and ends with the commands usable here. **Behaviour change:** a missing Docker CLI, or no daemon socket at
+  all, is now `UNKNOWN` (an environment limit), not `FAIL`, so `doctor` exits 0 there without `--strict` and 3 with
+  it; a daemon that refuses (permission denied) or fails stays `FAIL`. Advice no longer mentions `sudo` where it cannot
+  work. A native arm64 Linux host with no daemon reports `linux-arm64-native` instead of `unsupported-host`, and on a
+  Jetson `jetson.gpu` points to `gpu-probe` instead of "use a physical Jetson". Check ids and report schema version 1
+  are unchanged; the environment and the usable-commands list are in the text output only.
+
+- `device --inventory`: more read-only facts from the list on #115, additive under the inventory: `swap_total_bytes`,
+  `cudnn` and `vpi` package versions, `cameras` (`/dev/video*` names, nothing opened, with a summary line),
+  `usb_devices` (a count only) and `limits` (soft `RLIMIT_NOFILE` and `RLIMIT_NPROC`). Tested with planted files; not
+  yet verified on hardware (#115).
+
+- `device --json` carries the installed CUDA runtime and TensorRT library package versions under `runtimes`, with each
+  query's source and status under `runtime_sources`, so `image --target` compares them (report schema version 1
+  unchanged). The README states that the comparison is at major version, why a release page's CUDA `12.6.10` and a
+  board's `12.6.68` agree, and that no public NVIDIA page lists Jetson Linux 36.4.7 (#123).
+
+- `device --observe` inside a container: when `/etc/nv_tegra_release` is a read-only bind mount from a block device, a
+  partial observed record carries Jetson Linux alone (`observation.partial: true`, JetPack and board not recorded).
+  Without that evidence the refusal is unchanged. `device --inventory` gains a `host_file_mounts` fact with the same
+  evidence as counts. Tested with fixture mountinfo files; not yet verified on hardware (#121).
+
+- `device --inventory`: a `telemetry` fact, additive under the inventory (report schema version 1 unchanged). It says
+  only whether `tegrastats` yields a record from this process, in one sample bounded at 3 seconds; the sampled values
+  are discarded and never recorded. The plain summary gains a "Read board telemetry" line. Tested with a scripted
+  runner and a stand-in process that is killed and reaped; not yet verified on hardware (#114).
+- README: a section on what the tool adds over typing the commands yourself: twelve points, each checked against the
+  tool as released. Its note of two known gaps (#119, #120) is gone now that both are fixed.
+- README and `docs/verification.md`: the first run on Jetson hardware (2026-12-04, a hosted Orin Nano developer kit),
+  with what ran, what did not, and what it does not establish.
+
 ## 0.4.0 (2026-12-04)
 
 The execution-context summary for `device --inventory` (#115, first slice). See

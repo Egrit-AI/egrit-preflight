@@ -186,12 +186,15 @@ class ExitCodesAndOptions(unittest.TestCase):
         import subprocess
         import sys
         env = dict(os.environ, PYTHONPATH=str(Path(cli.__file__).resolve().parents[1]))
-        proc = subprocess.Popen([sys.executable, "-m", "egrit_preflight", "target", "--jetpack", "6.2"],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        proc.stdout.close()  # the reader goes away before reading anything, as `| head -0` would
-        _, err = proc.communicate(timeout=60)
-        self.assertEqual(err, b"")
-        self.assertEqual(proc.returncode, 141)
+        env.pop("PYTHONUNBUFFERED", None)
+        for args in (["target", "--jetpack", "6.2"], ["--help"]):
+            with self.subTest(args=args):
+                proc = subprocess.Popen([sys.executable, "-m", "egrit_preflight", *args],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                proc.stdout.close()
+                _, err = proc.communicate(timeout=60)
+                self.assertEqual(err, b"")
+                self.assertEqual(proc.returncode, 141)
 
     def test_debug_env_shows_the_traceback(self):
         class Boom:

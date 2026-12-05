@@ -31,6 +31,8 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME does not match __version__ $version"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag $GITHUB_REF_NAME is not on main"; exit 1; }
           test -f "docs/releases/$GITHUB_REF_NAME.md" || { echo "docs/releases/$GITHUB_REF_NAME.md is missing: write the release notes first"; exit 1; }
+      - name: The release notes say how to verify the wheel
+        run: python scripts/check_release_notes.py "docs/releases/$GITHUB_REF_NAME.md"
       - name: Unit tests (mocked Docker; not hardware verification)
         run: PYTHONPATH=src python -m unittest discover -s tests -t . -q
       - name: Read the qualified build from the release notes
@@ -41,10 +43,15 @@ jobs:
           text = open(sys.argv[1], encoding="utf-8").read()
           epoch = re.findall(r"^- Build epoch: `([1-9][0-9]*)`$", text, re.M)
           wheel = re.findall(r"^- Wheel SHA-256: `([0-9a-f]{64})`$", text, re.M)
+          kit = re.findall(r"^- Kit SHA-256: `([0-9a-f]{64})`$", text, re.M)
           if len(epoch) != 1 or len(wheel) != 1:
               sys.exit("the release notes need exactly one '- Build epoch: `N`' and one '- Wheel SHA-256: `hex`' line")
+          if len(kit) != 1:
+              sys.exit("the release notes need exactly one '- Kit SHA-256: `hex`' line: build the board kit from the "
+                       "qualified wheel with scripts/build_kit.py at the same epoch and record its hash (#122)")
           print(f"epoch={epoch[0]}")
           print(f"wheel={wheel[0]}")
+          print(f"kit={kit[0]}")
           PY
       - name: Build the wheel and sdist at the qualified epoch, refuse any other wheel, install it and run the CLI
         env:
@@ -52,6 +59,7 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ steps.pinned.outputs.epoch }}
           TZ: UTC
           WHEEL_SHA256: ${{ steps.pinned.outputs.wheel }}
+          KIT_SHA256: ${{ steps.pinned.outputs.kit }}
         run: |
           python -m pip install build==1.2.2
           python -m build
@@ -65,6 +73,12 @@ jobs:
           (cd /tmp && /tmp/clean/bin/egrit-preflight --version)
           mkdir release
           cp dist/* release/
+          # The board kit (#122): the qualified wheel, run-kit.sh and its sample inputs, as an uncompressed tarball
+          # whose bytes depend only on those inputs and the epoch. Any other kit than the qualified one is refused.
+          kit="egrit-preflight-kit-${GITHUB_REF_NAME#v}.tar"
+          python scripts/build_kit.py --wheel "$1" --epoch "$SOURCE_DATE_EPOCH" -o "release/$kit"
+          echo "$KIT_SHA256  release/$kit" | sha256sum --check --strict || {
+            echo "the built kit is not the qualified kit named in the release notes; nothing is published"; exit 1; }
           cp "docs/releases/$GITHUB_REF_NAME.md" release/NOTES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -86,7 +100,7 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release --dir release
           ls -l release
-          gh release create "$GITHUB_REF_NAME" release/*.whl release/*.tar.gz --repo "$GITHUB_REPOSITORY" --verify-tag \
+          gh release create "$GITHUB_REF_NAME" release/*.whl release/*.tar.gz release/*.tar --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Egrit-Preflight $GITHUB_REF_NAME" --notes-file release/NOTES.md
 
   pypi:

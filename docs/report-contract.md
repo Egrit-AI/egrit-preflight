@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-12-04 (the outcome vocabulary, optional `availability` and rule 15, additive, #135) · 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -10,7 +10,7 @@ account or a network: the contract is a schema, a reference reader and a set of 
 |---|---|
 | Schema | [`schema/report.schema.json`](../schema/report.schema.json) (JSON Schema 2020-12) |
 | Reference reader | [`src/egrit_preflight/contract.py`](../src/egrit_preflight/contract.py) (standard library only) |
-| Fixtures | [`tests/fixtures/reports/`](../tests/fixtures/reports/): 6 valid, 30 invalid |
+| Fixtures | [`tests/fixtures/reports/`](../tests/fixtures/reports/): 7 valid, 33 invalid |
 | Example | [`docs/example-report.json`](example-report.json), a real run |
 
 ## What a report says, and what it does not
@@ -89,6 +89,14 @@ validate the JSON shape, not the reported machine or Docker installation.
 | `evidence` | `observed`, `declared` or `none`. |
 | `summary` | One sentence for a person. |
 | `detail`, `remediation`, `command` | Optional. Free text or data from the machine, the image or a registry. See the allowlist. |
+| `availability`, `available_when` | Optional (#135): the check could not run in this environment, and what would change that. See [the outcome vocabulary](#the-outcome-vocabulary). Not in the allowlist. |
+| `scope` | Optional (#131), in reports from a live run: what the check describes. `device`, `environment` (the container or host the tool ran in), `image`, `declared-target` (a target record's stated values) or `unknown`. Not in the allowlist. |
+
+A report from a live run may also carry a top-level `environment` block (#131): `kind` (`container` or `host`),
+`started_at`, `id` and `id_inputs`. `id` is a SHA-256 of the inputs named in `id_inputs` (host name, boot id, start
+time) and includes none of them. Two reports with the same `id` came from one environment; the id does not
+authenticate a host. Both additions are optional: the committed fixtures and the example carry neither, and a reader
+that does not know them is unaffected.
 
 `runtime.cuda` and `runtime.tensorrt` carry, in `detail`, where the image's version came from. `image_source` is
 `declared` (an environment variable: `declared.variable` and `declared.value`), `observed_in_image` (installed packages
@@ -100,6 +108,80 @@ are unchanged.
 
 The same check id can appear in more than one section: `jetson.gpu` appears once in each section that ran, by design.
 Use `section` and `id` together when you need to tell them apart.
+
+## The outcome vocabulary
+
+Every command uses one small set of words for what it found, and a program that reads Preflight's output needs no
+other (#135).
+
+| Word | Meaning | Example | Exit status |
+|---|---|---|---|
+| `PASS` | The check ran and the answer is yes. Never "ready to deploy". | `reference.pinned`: the reference is pinned by digest. | 0 |
+| `FAIL` | The check ran and the answer is no, or something that is configured did not work. | `image.architecture`: the image is amd64, the target is arm64. | 1 |
+| `UNKNOWN` | The check ran, or could have, and the fact was not established. | `target.jetpack`: the target record states no JetPack version. | 0; 3 with `--strict` |
+| `NOT_AVAILABLE_HERE` | The check cannot run in this environment. It always comes with the condition that would change that. | `docker.cli`: no Docker CLI; available when a Docker CLI is on `PATH` in this environment. | as `UNKNOWN`: 0; 3 with `--strict` |
+| `REQUIRES_HARDWARE` | The question needs a Jetson and none is present. Never a pass, and it never changes the exit status. | `jetson.gpu` on a workstation. | none of its own |
+
+A **refusal** stays a refusal: `device --observe` writes one observed record or none, and exits 3 when it writes
+none. Each reason it gives carries one of the words above (`missing` in its JSON, the bracket in its text), so a
+reader can tell a container (`NOT_AVAILABLE_HERE`) from a machine that is not a Jetson (`REQUIRES_HARDWARE`) from a
+fact that could not be read (`UNKNOWN`). Exit 2 is a usage error or consent not given, and 4 is the tool itself
+failing; neither is an outcome.
+
+What separates the words:
+
+- **`FAIL` is never a limit of the environment.** No Docker CLI, or no daemon socket at all, is
+  `NOT_AVAILABLE_HERE`. A daemon that refuses this user, times out, or sits behind a configured address that does
+  not answer is something that was set up and did not work: that stays `FAIL` in `doctor`, and `UNKNOWN` with
+  "nothing was run" in `smoke` and `gpu-probe`.
+- **`REQUIRES_HARDWARE` is only for "no Jetson is present at all".** Where a Jetson Linux release file
+  (`/etc/nv_tegra_release`) is readable, no message says "use a physical Jetson": the check is `NOT_AVAILABLE_HERE`
+  and names what would let it run, such as a reachable container runtime for `gpu-probe`. A readable release file
+  says a Jetson's files are visible to the process; it does not authenticate the host.
+- **A step that did not run has no result-shaped sentence.** Its summary says that nothing was run or inspected.
+
+### How report version 1 carries it
+
+`NOT_AVAILABLE_HERE` is **not** a fifth value of `outcome`: version 1 closes that set, and adding a value is a
+breaking change (see [Changing the contract](#changing-the-contract)). In JSON a check that could not run here
+keeps the outcome it had before this vocabulary, and gains two optional properties:
+
+```json
+{"id": "docker.cli", "outcome": "UNKNOWN", "evidence": "none",
+ "summary": "Docker CLI not found: container checks cannot run in this environment.",
+ "availability": "NOT_AVAILABLE_HERE",
+ "available_when": "a Docker CLI is on PATH in this environment"}
+```
+
+So the outcome is `UNKNOWN`, or `REQUIRES_HARDWARE` for a check that version 1 says is always that (`jetson.gpu`,
+rule 2), `overall`, `requires_hardware`, `uncertainties` and the exit status are computed from `outcome` exactly as
+before, and a reader that does not know `availability` loses nothing it had. Text output for a person shows the word
+in the bracket, `[NOT_AVAILABLE_HERE]`, followed by an `available when:` line. Whether a later schema version makes
+it an `outcome` value is the maintainer's decision and is not taken here.
+
+### Which command can say what
+
+"Says" covers the bracketed word in text output and the `outcome` and `availability` of every record in JSON
+output. A test runs every command where nothing can run and fails if a command says a word its row does not name.
+
+| Command | Words it can say | Exit status |
+|---|---|---|
+| `doctor` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` | 0, 1; 3 with `--strict` |
+| `image` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` | 0, 1; 3 with `--strict` |
+| `smoke` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` | 0, 1; 3 with `--strict`; 2 without `--yes` |
+| `report` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` | 0, 1; 3 with `--strict` |
+| `device` | `PASS`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` | 0; 3 with `--strict` when a requested fact is unknown; 3 when `--observe` refuses |
+| `gpu-probe` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE` | 0 only for `PASS`, otherwise 1; 2 without `--yes` |
+| `engine` | `PASS`, `FAIL`, `UNKNOWN`, `REQUIRES_HARDWARE` | 0, 1; 3 with `--strict` |
+| `target` | `PASS`, `FAIL`, `UNKNOWN`, `REQUIRES_HARDWARE` (with `--from-profile`; otherwise none) | 0; 1 for a refused profile; 2 when there is nothing to compare |
+| `capture` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` (inside the files of the steps it ran; a step that did not run is recorded as not run, with its reason) | 0; 2 when the bundle cannot be written |
+| `pack` | none: a pack is usable or refused | 0, 1 |
+| `verify` | none: `trusted` or `untrusted`, with a reason | 0 only for `trusted`, otherwise 1 |
+| `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
+
+`gpu-probe` is the one command whose exit status does not follow the first table: it exits 0 only when the probe
+ran and passed, so a script that gates on it never proceeds on a probe that did not run. Its exit status is
+unchanged by this vocabulary.
 
 ## Rules every report obeys
 
@@ -137,6 +219,11 @@ Use `section` and `id` together when you need to tell them apart.
     never interchanged. `provenance.inputs.target_record_sha256` is the digest of the same read the checks used, so for
     a pack it equals `archive_sha256`. For a single record there is no `pack` key. The field is additive, is not in the
     allowlist below, and changes no check.
+
+15. `availability`, when present on a check, is `NOT_AVAILABLE_HERE`, comes with a non-empty `available_when` of at
+    most 400 characters, and sits only on a check whose `outcome` is `UNKNOWN` or `REQUIRES_HARDWARE` and whose
+    `evidence` is `none`. A check that ran and has an answer never carries it. Both properties are optional, are not
+    in the allowlist below, and change no other field (#135).
 
 ## What a consumer may import
 
@@ -193,7 +280,7 @@ Every file in `invalid/` must be rejected as a whole, and the file name says why
 `target-architecture-not-arm64`, and so on). The fixtures are real output of the tool run against a scripted Docker
 with a fixed clock; the hosts, versions and digests are made up.
 
-Twelve of the invalid fixtures (`gpu-check-pass`, `gpu-check-observed`, `checks-empty`, `gpu-check-missing`,
+Fourteen of the invalid fixtures (`availability-on-a-pass`, `availability-without-condition`, `gpu-check-pass`, `gpu-check-observed`, `checks-empty`, `gpu-check-missing`,
 `requires-hardware-without-gpu`, `requires-hardware-emptied`, `overall-pass-over-a-fail`,
 `declared-claimed-observed`, `sbom-claimed-observed`, `uncertainty-outcome-verified`, `uncertainties-emptied`,
 `architecture-control-chars`) are

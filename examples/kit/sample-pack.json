@@ -1,0 +1,37 @@
+{
+  "content_sha256": "f598671c84bf1383156e555f08093290226e336313e23a026f849ba52b66aa2a",
+  "expires_at": "2036-12-04T00:00:00Z",
+  "format": "egrit-preflight.target-pack/1",
+  "issued_at": "2026-12-04T00:00:00Z",
+  "pack_id": "egrit-preflight-kit-sample-test-key",
+  "records": [
+    {
+      "id": "jetpack-6.2.1",
+      "record": {
+        "architecture": "aarch64",
+        "name": "JetPack 6.2.1 (declared from NVIDIA's release page, not read from a device)",
+        "runtimes": {
+          "cuda": "12.6.10",
+          "tensorrt": "10.3.0"
+        },
+        "software": {
+          "jetpack": "6.2.1",
+          "jetson_linux": "36.4.4"
+        },
+        "sources": [
+          {
+            "retrieved": "2026-10-30",
+            "url": "https://developer.nvidia.com/embedded/jetpack-sdk-621",
+            "what": "JetPack 6.2.1 release page: Jetson Linux 36.4.4, CUDA 12.6.10, TensorRT 10.3.0"
+          }
+        ],
+        "status": "declared"
+      }
+    }
+  ],
+  "signature": {
+    "alg": "ES256",
+    "key_id": "kit-test-key-1",
+    "value": "MEUCIQD-7hec1hrXsiDbD2HCXzp-7ra0KADFH5PpWMQEbklCWgIgSjtavDFQ0yG_WevjZvMphu_vxWRld5F9EmLag5DI4Cg"
+  }
+}

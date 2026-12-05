@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Egrit-Preflight board kit (#122): try every command on a board, in time-boxed blocks, with every result in one file.
+#
+#   ./run-kit.sh            run the blocks not yet done (it resumes after an interruption)
+#   ./run-kit.sh --clean    remove only what this script created, then stop
+#
+# It never asks for a credential, never logs in to anything, never uses sudo and installs nothing. Each block has its
+# own time limit. Results go to kit-results/results.txt, which ends with a SHA-256 line over its own contents.
+# Everything it creates is listed in kit-results/created.txt, and --clean removes exactly those paths and nothing else.
+#
+# The network: Preflight's own blocks make no connection of their own. Three kit blocks do, and say so in the results:
+# `reach` asks whether the hosts the kit names answer, and `fetch-rootfs` and `fetch-model` download one public file
+# each from the address in inputs/pinned-references.json, keep it only if its SHA-256 equals the one recorded there,
+# and write it under kit-results/. Set KIT_OFFLINE=1 to skip these blocks and the registry image and GPU checks.
+#
+# The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
+# starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
+# Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
+set -u
+
+KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="${KIT_RESULTS:-$PWD/kit-results}"
+RESULTS="$OUT/results.txt"
+CREATED="$OUT/created.txt"
+DONE="$OUT/done.txt"
+INPUTS="${KIT_INPUTS:-$KIT_DIR/inputs}"
+
+# How to run Preflight: an explicit command, else the wheel shipped in the kit, else an installed egrit-preflight.
+if [ -n "${EGRIT_PREFLIGHT:-}" ]; then
+  read -r -a PREFLIGHT <<< "$EGRIT_PREFLIGHT"
+else
+  wheel=""
+  for candidate in "$KIT_DIR"/egrit_preflight-*.whl; do
+    [ -f "$candidate" ] && wheel="$candidate"
+  done
+  if [ -n "$wheel" ]; then
+    PREFLIGHT=(env "PYTHONPATH=$wheel" python3 -m egrit_preflight)
+  else
+    PREFLIGHT=(egrit-preflight)
+  fi
+fi
+
+note_created() {
+  # Record a path this script is about to create, once, unless it already existed.
+  local path="$1"
+  if [ ! -e "$path" ] && ! grep -Fxq -- "$path" "$CREATED" 2>/dev/null; then
+    printf '%s\n' "$path" >> "$CREATED"
+  fi
+}
+
+clean() {
+  [ -f "$CREATED" ] || { echo "Nothing to clean: $CREATED is absent."; return 0; }
+  # Newest first, so files go before the folders that hold them.
+  tac "$CREATED" | while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+      # An unpacked root filesystem has folders without write permission; they are ours, so make them removable.
+      chmod -R u+rwX -- "$path" 2>/dev/null || true
+      rm -rf -- "$path"
+    else
+      rm -f -- "$path"
+    fi
+    echo "removed $path"
+  done
+  if [ -d "$OUT" ]; then
+    rm -f -- "$RESULTS" "$DONE" "$CREATED"
+    rmdir -- "$OUT" 2>/dev/null || true
+  fi
+}
+
+if [ "${1:-}" = "--clean" ]; then
+  clean
+  exit 0
+fi
+
+if [ ! -d "$OUT" ]; then
+  mkdir -p -- "$OUT"
+  printf '%s\n' "$OUT" > "$CREATED"
+fi
+touch "$DONE"
+# Docker's client keeps state in ~/.docker; note it now so --clean can remove it if this run creates it.
+note_created "$HOME/.docker"
+
+on_jetson() { [ -r /etc/nv_tegra_release ]; }
+
+TRTEXEC="$(command -v trtexec 2>/dev/null || true)"
+[ -n "$TRTEXEC" ] || { [ -x /usr/src/tensorrt/bin/trtexec ] && TRTEXEC=/usr/src/tensorrt/bin/trtexec; }
+
+missing() {
+  # Print why one need is not met, or nothing when it is. A need is one word, or "file:PATH", or "help:COMMAND:WORD".
+  case "$1" in
+    any) ;;
+    jetson) on_jetson || echo "needs a Jetson (no readable /etc/nv_tegra_release)" ;;
+    docker) docker info >/dev/null 2>&1 || echo "no reachable Docker daemon" ;;
+    docker-cli) command -v docker >/dev/null 2>&1 || echo "the docker command is not installed" ;;
+    network) [ -z "${KIT_OFFLINE:-}" ] || echo "KIT_OFFLINE is set, so nothing is fetched" ;;
+    unshare) command -v unshare >/dev/null 2>&1 || echo "unshare is not installed" ;;
+    runc) command -v runc >/dev/null 2>&1 || echo "runc is not installed" ;;
+    trtexec) [ -n "$TRTEXEC" ] || echo "trtexec was not found" ;;
+    file:*) [ -e "${1#file:}" ] || echo "an earlier block did not leave ${1#file:}" ;;
+    help:*)
+      local rest="${1#help:}"
+      "${P[@]}" "${rest%%:*}" --help 2>/dev/null | grep -q -- "${rest#*:}" \
+        || echo "this Preflight has no '${rest%%:*} ${rest#*:}'" ;;
+    *) echo "unknown need $1" ;;
+  esac
+}
+
+block() {
+  # block NAME SECONDS NEEDS -- COMMAND...   NEEDS is a comma-separated list of the needs `missing` knows.
+  local name="$1" limit="$2" needs="$3" need why=""
+  shift 4
+  if grep -Fxq -- "$name" "$DONE"; then
+    return 0
+  fi
+  {
+    echo "=== $name (limit ${limit}s) $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "\$ $*"
+  } >> "$RESULTS"
+  local IFS=,
+  for need in $needs; do
+    why="$(missing "$need")"
+    [ -z "$why" ] || break
+  done
+  unset IFS
+  if [ -n "$why" ]; then
+    echo "SKIPPED: $why" >> "$RESULTS"
+  else
+    timeout --kill-after=5 "$limit" "$@" >> "$RESULTS" 2>&1
+    local code=$?
+    if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+      echo "TIMED OUT after ${limit}s" >> "$RESULTS"
+    else
+      echo "exit $code" >> "$RESULTS"
+    fi
+  fi
+  printf '%s\n' "$name" >> "$DONE"
+}
+
+fetch() {
+  # fetch NAME DESTINATION: download one pinned public file, keep it only if its SHA-256 is the recorded one.
+  python3 - "$INPUTS/pinned-references.json" "$1" "$2" <<'PY'
+import hashlib, json, os, sys, urllib.request
+pins, name, destination = sys.argv[1:4]
+pin = json.load(open(pins, encoding="utf-8"))["fetched_files"][name]
+print(f"fetching {pin['url']}")
+digest, size = hashlib.sha256(), 0
+with urllib.request.urlopen(pin["url"], timeout=60) as response, open(destination + ".part", "wb") as out:
+    for chunk in iter(lambda: response.read(1 << 20), b""):
+        digest.update(chunk)
+        size += len(chunk)
+        out.write(chunk)
+if digest.hexdigest() != pin["sha256"]:
+    os.remove(destination + ".part")
+    sys.exit(f"REFUSED: {size} bytes with SHA-256 {digest.hexdigest()}, not the recorded {pin['sha256']}; deleted")
+os.replace(destination + ".part", destination)
+print(f"kept {destination}: {size} bytes, SHA-256 {pin['sha256']} as recorded")
+PY
+}
+
+reach() {
+  # Does each host the kit names answer on HTTPS? Any HTTP status counts as reachable; nothing is downloaded.
+  python3 - "$INPUTS/pinned-references.json" <<'PY'
+import json, sys, urllib.error, urllib.parse, urllib.request
+pins = json.load(open(sys.argv[1], encoding="utf-8"))
+hosts = {"pypi.org"}
+hosts.update(ref.split("/")[0] for ref in pins.get("images", {}).values())
+hosts.update(urllib.parse.urlsplit(f["url"]).hostname for f in pins.get("fetched_files", {}).values())
+hosts.discard(None)
+for host in sorted(hosts):
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://{host}/", method="HEAD"), timeout=10)
+        print(f"{host}: reachable")
+    except urllib.error.HTTPError as error:
+        print(f"{host}: reachable (HTTP {error.code})")
+    except Exception as error:
+        print(f"{host}: NOT reachable ({type(error).__name__})")
+PY
+}
+
+unpack_rootfs() {
+  # Unpack the pinned base inside a user namespace, so its files belong to this user and nothing needs root.
+  mkdir -p -- "$(dirname -- "$2")" && mkdir -- "$2" \
+    && unshare -Ur tar -xzf "$1" -C "$2" --no-same-owner --exclude='./dev/*'
+}
+
+start_rootfs() {
+  # Start the unpacked base in a user and mount namespace with no Docker, and read its own release file.
+  unshare -Urm chroot "$1" /bin/cat /etc/os-release
+}
+
+start_runc() {
+  # The same base as a rootless OCI container: runc writes its default rootless spec, the kit sets the command.
+  local bundle="$1" state="$2"
+  mkdir -p -- "$bundle" "$state" || return 1
+  cd -- "$bundle" || return 1
+  rm -f config.json
+  runc spec --rootless || return 1
+  python3 -c 'import json, sys
+spec = json.load(open(sys.argv[1]))
+spec["process"]["terminal"] = False
+spec["process"]["args"] = ["/bin/cat", "/etc/os-release"]
+json.dump(spec, open(sys.argv[1], "w"))' config.json || return 1
+  runc --root "$state" run "kit-$$"
+}
+export -f fetch reach unpack_rootfs start_rootfs start_runc
+export INPUTS
+
+case "$(uname -m)" in
+  aarch64|arm64) ROOTFS_PIN=rootfs-arm64 ;;
+  x86_64) ROOTFS_PIN=rootfs-amd64 ;;
+  *) ROOTFS_PIN="" ;;
+esac
+
+P=("${PREFLIGHT[@]}")
+REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["l4t-jetpack"])' \
+       "$INPUTS/pinned-references.json" 2>/dev/null || true)"
+
+block doctor 60 any -- "${P[@]}" doctor
+block device 30 any -- "${P[@]}" device --json
+block inventory 60 any -- "${P[@]}" device --inventory
+block observe 30 jetson -- "${P[@]}" device --observe --json
+block container-readiness 30 any -- "${P[@]}" device --container-readiness
+block target 10 any -- "${P[@]}" target --jetpack 6.2.1
+block assess 30 any -- "${P[@]}" assess --target kp-labs-serval-nano --workload "$INPUTS/workload.json"
+block pack 10 any -- "${P[@]}" pack "$INPUTS/sample-pack.json"
+block verify 10 any -- "${P[@]}" verify pack "$INPUTS/sample-pack.json" --trust-roots "$INPUTS/test-trust-roots.json"
+note_created "$OUT/device.json"
+block save-device-record 30 any -- sh -c "\"\$@\" device --json > \"$OUT/device.json\"" sh "${P[@]}"
+block engine 30 any -- "${P[@]}" engine --engine "$INPUTS/workload.json" \
+  --build-record "$INPUTS/build-record.template.json" --target "$OUT/device.json"
+
+# What the environment allows, with no Docker.
+# The single quotes below are deliberate: each inner shell expands its own arguments.
+# shellcheck disable=SC2016
+{
+block reach 90 network -- bash -c reach
+block userns 15 unshare -- unshare -Ur id -u
+block preflight-in-userns 60 unshare -- unshare -Urm "${P[@]}" device --inventory
+if [ -n "$ROOTFS_PIN" ]; then
+  block fetch-rootfs 300 network -- bash -c 'fetch "$1" "$2"' bash "$ROOTFS_PIN" "$OUT/rootfs.tar.gz"
+  block unpack-rootfs 120 unshare,file:"$OUT/rootfs.tar.gz" -- bash -c 'unpack_rootfs "$1" "$2"' bash \
+    "$OUT/rootfs.tar.gz" "$OUT/bundle/rootfs"
+  block rootfs 30 unshare,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_rootfs "$1"' bash "$OUT/bundle/rootfs"
+  block runc 60 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_runc "$1" "$2"' bash \
+    "$OUT/bundle" "$OUT/runc-state"
+fi
+
+# An engine built on the board from a small public model, its build record written by Preflight, then compared.
+block fetch-model 60 network -- bash -c 'fetch model "$1"' bash "$OUT/model.onnx"
+}
+block build-engine 900 jetson,trtexec,file:"$OUT/model.onnx" -- "${TRTEXEC:-trtexec}" --onnx="$OUT/model.onnx" \
+  --saveEngine="$OUT/model.engine" --fp16
+block engine-record 30 help:engine:--record,file:"$OUT/model.engine" -- "${P[@]}" engine --record "$OUT/model.engine" \
+  -o "$OUT/build-record.json"
+block engine-built 30 file:"$OUT/build-record.json" -- "${P[@]}" engine --engine "$OUT/model.engine" \
+  --build-record "$OUT/build-record.json" --target "$OUT/device.json"
+if [ -n "$REF" ]; then
+  # `image` reads registry manifests through the docker command; it needs no daemon and pulls nothing.
+  block image 120 network,docker-cli -- "${P[@]}" image --image "$REF" --target "$OUT/device.json"
+  # The probe image is large and needs a Jetson GPU, so it is never pulled off a Jetson.
+  block gpu-probe 600 network,jetson,docker -- "${P[@]}" gpu-probe --image "$REF" --pull --yes
+fi
+
+# One bundle of the read-only results that can leave the board, where this Preflight has `capture`.
+block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
+
+# One hash line over everything above it, so a copied result can be checked.
+if ! tail -n 1 "$RESULTS" | grep -q '^sha256 '; then
+  digest="$(sha256sum "$RESULTS" | cut -d' ' -f1)"
+  echo "sha256 $digest (of every line above this one)" >> "$RESULTS"
+fi
+echo "Results: $RESULTS"
+echo "Remove what this run created with: $0 --clean"

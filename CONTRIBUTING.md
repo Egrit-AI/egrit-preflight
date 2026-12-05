@@ -28,11 +28,33 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
    ```text
    - Build epoch: `1796001683`
    - Wheel SHA-256: `<64 lower-case hex characters>`
+   - Kit SHA-256: `<64 lower-case hex characters>`
    ```
 
    Get both from a rebuild of the commit you will tag, with `scripts/verify_candidate_wheel.py` or `python -m build`
    with `SOURCE_DATE_EPOCH` set and the pinned backend. The workflow builds at that epoch and publishes nothing if
-   the wheel's SHA-256 differs. The release notes are not in the wheel, so writing the two lines does not change it.
+   the wheel's SHA-256 differs. The release notes are not in the wheel, so writing these lines does not change it.
+   The kit line is the hash `scripts/build_kit.py --wheel <that wheel> --epoch <that epoch> -o
+   egrit-preflight-kit-X.Y.Z.tar` prints. The workflow rebuilds the board kit the same way and publishes nothing if
+   it differs; the kit goes on the GitHub release only, never to PyPI.
+
+   From the version after 0.4.0 the notes also carry a `## Verify the wheel` section, so that a reader can check
+   the hash without being told how. It holds these four commands, with the version in place of `X.Y.Z`:
+
+   ```sh
+   pip download --no-deps egrit-preflight==X.Y.Z
+   sha256sum egrit_preflight-X.Y.Z-py3-none-any.whl
+   python3 -m zipfile -e egrit_preflight-X.Y.Z-py3-none-any.whl egrit-preflight-X.Y.Z
+   PYTHONPATH=egrit-preflight-X.Y.Z python3 -m egrit_preflight --version
+   ```
+
+   Around them, say: the first two download the wheel without installing it and print its hash, which must equal
+   the `- Wheel SHA-256:` line (on macOS, `shasum -a 256` is the equivalent of `sha256sum`); the last two are the
+   route for a machine with no `pip` or `venv`, where the wheel runs unpacked because Preflight has no
+   dependencies. Mark that route "run once on hardware (2026-12-04)" and claim nothing stronger until a later run
+   is recorded in `docs/verification.md`. The README's install section shows the same block. The workflow runs
+   `python scripts/check_release_notes.py docs/releases/vX.Y.Z.md` and fails if any of this is missing; run it
+   yourself first.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the
    tag and the version differ.
 4. Merge that pull request, then from an up-to-date `main`:

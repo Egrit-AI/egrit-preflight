@@ -35,7 +35,7 @@ An inventory of the places where "the target is a linux/arm64 Jetson" is built i
 | `image` | `image.architecture` passes only for an `arm64` image. `target.jetpack`, `target.l4t`, `runtime.cuda`, `runtime.tensorrt` read a JetPack-shaped record. |
 | `smoke` | `smoke.arch` expects `aarch64`. |
 | Consumer allowlist | `target.record` gives only `jetpack`, `jetson_linux` and `status`. |
-| Fixtures | All 6 valid fixtures are linux/arm64 reports with `hardware_verified: false`. |
+| Fixtures | All 7 valid fixtures are linux/arm64 reports with `hardware_verified: false`. |
 
 A consumer that follows the contract reads the allowlisted view, rejects any `schema_version` but `"1"`, rejects unknown
 `outcome` and `evidence` values, and ignores unknown properties. Nothing in this note asks such a consumer to change.

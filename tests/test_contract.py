@@ -20,7 +20,8 @@ SCHEMA = json.loads((ROOT / "schema" / "report.schema.json").read_text())
 REGENERATE = "Run `python3 -m tests.make_fixtures` and review the diff: the report changed, so the contract did."
 
 # Rejections JSON Schema alone cannot express: the schema accepts these, check_report must not.
-BEYOND_SCHEMA = {"gpu-check-pass.json", "gpu-check-observed.json", "checks-empty.json", "gpu-check-missing.json",
+BEYOND_SCHEMA = {"availability-on-a-pass.json", "availability-without-condition.json",
+                 "gpu-check-pass.json", "gpu-check-observed.json", "checks-empty.json", "gpu-check-missing.json",
                  "requires-hardware-without-gpu.json", "requires-hardware-emptied.json", "overall-pass-over-a-fail.json",
                  "declared-claimed-observed.json", "sbom-claimed-observed.json",
                  "uncertainty-outcome-verified.json", "uncertainties-emptied.json", "architecture-control-chars.json"}
@@ -335,7 +336,7 @@ class ConsumerAllowlist(unittest.TestCase):
     def test_the_view_carries_what_the_importer_needs(self):
         view = contract.allowlisted_view(json.loads(valid()["pass-observed"]))
         self.assertEqual(view["schema_version"], "1")
-        self.assertEqual(view["tool"], {"name": "egrit-preflight", "version": "0.4.0"})
+        self.assertEqual(view["tool"], {"name": "egrit-preflight", "version": "0.5.0"})
         self.assertIn("timestamp", view)
         self.assertEqual(view["image"]["digest"], "sha256:" + "a" * 64)
         self.assertEqual(view["host"]["execution_mode"], "linux-arm64-native")
