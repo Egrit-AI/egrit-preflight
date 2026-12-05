@@ -1,6 +1,6 @@
 # What has been verified
 
-Last updated: 2026-12-04. Version 0.4.0 is the current release; its one hardware session is recorded in its own section below. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
+Last updated: 2026-12-05. Version 0.4.0 is the current release; its one hardware session is recorded in its own section below. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
 and a clean install again on the tagged commit.
@@ -168,3 +168,7 @@ change before v0.1.0; the commit the tag points at adds only this record. The fi
 - On a Jetson, beyond the one hosted session recorded above: a container run on the device, CUDA, TensorRT, GPU,
   device nodes, performance, an observed device record, and anything from a Jetson host shell. These are
   `REQUIRES_HARDWARE`. The registry read of one L4T image is verified (above); nothing from that image has run anywhere.
+- The kit's `runc-gpu` route (#49) on a Jetson: whether the GPU's device nodes and driver folders it binds in are
+  the ones the CUDA driver needs, and whether a rootless container reaches the GPU. Rehearsed off a Jetson on
+  2026-12-05 (x86_64 Linux, runc 1.5.3, Python 3.13) with `/dev/null` standing in: the Ubuntu 22.04.5 base started,
+  the stand-in arrived as a character device, and the probe ran inside and reported `libcuda.so.1` absent.

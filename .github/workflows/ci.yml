@@ -229,6 +229,21 @@ jobs:
           grep -q 'VERSION_ID="22.04"' kit-results/results.txt
           test -s kit-results/model.onnx
           tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+          # No GPU here: the runc-gpu block must say so and start nothing.
+          awk '/^=== runc-gpu /{b=1; next} b && /^=== /{exit} b' kit-results/results.txt | grep -q '"outcome": "REQUIRES_HARDWARE"'
+          # The GPU route rehearsed with /dev/null standing in for the GPU (#49): the base starts under rootless runc,
+          # the stand-in arrives as a character device, and the probe runs inside on this runner's interpreter.
+          if command -v runc >/dev/null; then
+            code=0
+            python scripts/runc_gpu.py --rootfs kit-results/bundle/rootfs --bundle "$RUNNER_TEMP/gpu-bundle" \
+              --state "$RUNNER_TEMP/gpu-state" --rehearse-device /dev/null > rehearsal.json || code=$?
+            cat rehearsal.json
+            test "$code" -eq 3
+            python -c 'import json; r = json.load(open("rehearsal.json")); assert r["rehearsal"] and r["outcome"] == "REQUIRES_HARDWARE", r; assert "libcuda" in r["probe_reported"]["error"], r'
+            rm rehearsal.json
+          else
+            echo "::warning::runc is not installed on this runner, so the GPU route was not rehearsed"
+          fi
           bash scripts/run-kit.sh --clean
           test ! -e kit-results
       - name: Rehearse a board that allows almost nothing

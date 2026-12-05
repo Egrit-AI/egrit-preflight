@@ -15,6 +15,7 @@
 #
 # The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
+# `runc-gpu` starts it again with the GPU bound in and asks the CUDA driver for a device (runc_gpu.py).
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
 
@@ -234,6 +235,8 @@ block engine 30 any -- "${P[@]}" engine --engine "$INPUTS/workload.json" \
 # The single quotes below are deliberate: each inner shell expands its own arguments.
 # shellcheck disable=SC2016
 {
+note_created "$OUT/gpu-bundle"
+note_created "$OUT/runc-gpu-state"
 block reach 90 network -- bash -c reach
 block userns 15 unshare -- unshare -Ur id -u
 block preflight-in-userns 60 unshare -- unshare -Urm "${P[@]}" device --inventory
@@ -244,6 +247,10 @@ if [ -n "$ROOTFS_PIN" ]; then
   block rootfs 30 unshare,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_rootfs "$1"' bash "$OUT/bundle/rootfs"
   block runc 60 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_runc "$1" "$2"' bash \
     "$OUT/bundle" "$OUT/runc-state"
+  # The same base under rootless runc with the GPU's device nodes and driver libraries bound in, and a CUDA driver
+  # probe inside (#49). With no GPU node under /dev it starts nothing and says REQUIRES_HARDWARE.
+  block runc-gpu 120 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- python3 "$KIT_DIR/runc_gpu.py" \
+    --rootfs "$OUT/bundle/rootfs" --bundle "$OUT/gpu-bundle" --state "$OUT/runc-gpu-state"
 fi
 
 # An engine built on the board from a small public model, its build record written by Preflight, then compared.
