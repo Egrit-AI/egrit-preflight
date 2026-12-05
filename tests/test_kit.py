@@ -102,7 +102,29 @@ class RunKitTests(unittest.TestCase):
         result = self.kit()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("timeout --kill-after", result.stderr)
-        self.assertFalse((self.work / "kit-results").exists())
+        out = self.work / "kit-results"
+        self.assertFalse(out.exists())
+
+        out.mkdir()
+        partial = {"done.txt": b"doctor\n", "results.txt": b"prior partial run\n"}
+        for name, data in partial.items():
+            (out / name).write_bytes(data)
+        resumed = self.kit()
+        self.assertNotEqual(resumed.returncode, 0)
+        self.assertIn("timeout --kill-after", resumed.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, partial)
+
+    def test_log_check_requires_both_doctor_outcome_and_intact_bytes(self):
+        path = self.work / "results.txt"
+        body = b"=== doctor (limit 60s)\nEnvironment (read from this process):\n  [FAIL] fixture: unavailable\n"
+        checker = [sys.executable, str(ROOT / "scripts/check_kit_log.py"), str(path)]
+        for exit_code, tamper, valid in ((1, False, True), (0, False, False), (1, True, False)):
+            with self.subTest(exit_code=exit_code, tamper=tamper):
+                data = body + f"exit {exit_code}\n".encode()
+                trailer = f"sha256 {hashlib.sha256(data).hexdigest()} (of every line above this one)\n".encode()
+                path.write_bytes((b"changed\n" if tamper else b"") + data + trailer)
+                result = subprocess.run(checker, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
 
     def test_syntax(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPT)]).returncode, 0)

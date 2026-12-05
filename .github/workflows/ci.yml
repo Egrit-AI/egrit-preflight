@@ -228,7 +228,7 @@ jobs:
           grep -qx "exit 0" rootfs.result && rm rootfs.result
           grep -q 'VERSION_ID="22.04"' kit-results/results.txt
           test -s kit-results/model.onnx
-          tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+          python scripts/check_kit_log.py kit-results/results.txt
           bash scripts/run-kit.sh --clean
           test ! -e kit-results
       - name: Rehearse a board that allows almost nothing
@@ -246,7 +246,6 @@ jobs:
               bash scripts/run-kit.sh
               cat kit-results/results.txt
               if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
-              grep -q "^=== doctor" kit-results/results.txt
-              tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+              python scripts/check_kit_log.py kit-results/results.txt
               bash scripts/run-kit.sh --clean
               test ! -e kit-results'
