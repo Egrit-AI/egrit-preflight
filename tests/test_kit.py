@@ -92,6 +92,40 @@ class RunKitTests(unittest.TestCase):
         return subprocess.run(["bash", str(SCRIPT), *args], cwd=self.work, env=self.env, capture_output=True,
                               text=True, timeout=600)
 
+    def test_unusable_timeout_refuses_before_recording_any_blocks(self):
+        tools = self.work / "tools"
+        tools.mkdir()
+        timeout = tools / "timeout"
+        timeout.write_text("#!/bin/sh\nexit 127\n")
+        timeout.chmod(0o755)
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        result = self.kit()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("timeout --kill-after", result.stderr)
+        out = self.work / "kit-results"
+        self.assertFalse(out.exists())
+
+        out.mkdir()
+        partial = {"done.txt": b"doctor\n", "results.txt": b"prior partial run\n"}
+        for name, data in partial.items():
+            (out / name).write_bytes(data)
+        resumed = self.kit()
+        self.assertNotEqual(resumed.returncode, 0)
+        self.assertIn("timeout --kill-after", resumed.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, partial)
+
+    def test_log_check_requires_both_doctor_outcome_and_intact_bytes(self):
+        path = self.work / "results.txt"
+        body = b"=== doctor (limit 60s)\nEnvironment (read from this process):\n  [FAIL] fixture: unavailable\n"
+        checker = [sys.executable, str(ROOT / "scripts/check_kit_log.py"), str(path)]
+        for exit_code, tamper, valid in ((1, False, True), (0, False, False), (1, True, False)):
+            with self.subTest(exit_code=exit_code, tamper=tamper):
+                data = body + f"exit {exit_code}\n".encode()
+                trailer = f"sha256 {hashlib.sha256(data).hexdigest()} (of every line above this one)\n".encode()
+                path.write_bytes((b"changed\n" if tamper else b"") + data + trailer)
+                result = subprocess.run(checker, capture_output=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+
     def test_syntax(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPT)]).returncode, 0)
 
@@ -105,10 +139,14 @@ class RunKitTests(unittest.TestCase):
         self.assertRegex(lines[-1], r"^sha256 [0-9a-f]{64} ")
         body = "".join(line + "\n" for line in lines[:-1])
         self.assertEqual(lines[-1].split()[1], hashlib.sha256(body.encode()).hexdigest())
+        doctor = results.split("=== doctor (", 1)[1].split("=== ", 1)[0]
+        self.assertIn("Environment (read from this process):", doctor)
+        expected_exit = 1 if "[FAIL]" in doctor else 0
+        self.assertEqual(doctor.rstrip().splitlines()[-1], f"exit {expected_exit}")
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
         for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
-                      "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc",
+                      "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc", "runc-gpu",
                       "fetch-model", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture"):
             self.assertIn(f"=== {block} ", results)
         # Offline, nothing is fetched and no host is asked anything.
@@ -158,7 +196,7 @@ class RunKitTests(unittest.TestCase):
         (out / "done.txt").write_text("".join(name + "\n" for name in (
             "doctor", "device", "inventory", "observe", "container-readiness", "target", "assess", "pack", "verify",
             "save-device-record", "engine", "reach", "userns", "preflight-in-userns", "unpack-rootfs", "rootfs",
-            "runc", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture")))
+            "runc", "runc-gpu", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture")))
         env = dict(self.env, KIT_INPUTS=str(inputs))
         del env["KIT_OFFLINE"]
         done = subprocess.run(["bash", str(SCRIPT)], cwd=self.work, env=env, capture_output=True, text=True,
@@ -212,6 +250,7 @@ class BuildKitTests(unittest.TestCase):
         names = [m.name for m in members]
         self.assertEqual(names, sorted(names))
         self.assertIn("egrit-preflight-kit/run-kit.sh", names)
+        self.assertIn("egrit-preflight-kit/runc_gpu.py", names)
         self.assertIn("egrit-preflight-kit/inputs/sample-pack.json", names)
         self.assertTrue(all(m.mtime == 1796001683 and m.uid == 0 for m in members))
         self.assertEqual(next(m for m in members if m.name.endswith("run-kit.sh")).mode, 0o755)

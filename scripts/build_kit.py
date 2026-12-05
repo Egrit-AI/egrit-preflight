@@ -3,7 +3,7 @@
     python3 scripts/build_kit.py --wheel dist/egrit_preflight-X.Y.Z-py3-none-any.whl --epoch 1796001683 \
         -o egrit-preflight-kit-X.Y.Z.tar
 
-The kit holds run-kit.sh, the sample inputs from examples/kit and the given wheel. Every entry has the epoch as its
+The kit holds run-kit.sh, runc_gpu.py, the sample inputs from examples/kit and the given wheel. Every entry has the epoch as its
 time, owner 0:0 and a fixed mode; entries are sorted. It prints the tarball's SHA-256.
 
 An output named `.tar` is written uncompressed, and that is the form a release publishes: its bytes depend only on
@@ -29,6 +29,7 @@ INPUTS = ("workload.json", "sample-pack.json", "test-trust-roots.json", "build-r
 
 def entries(wheel):
     yield "run-kit.sh", (ROOT / "scripts/run-kit.sh").read_bytes(), 0o755
+    yield "runc_gpu.py", (ROOT / "scripts/runc_gpu.py").read_bytes(), 0o644
     for name in INPUTS:
         yield "inputs/" + name, (ROOT / "examples/kit" / name).read_bytes(), 0o644
     yield wheel.name, wheel.read_bytes(), 0o644
