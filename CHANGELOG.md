@@ -5,6 +5,17 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Board kit: a `runc-gpu` block and `scripts/runc_gpu.py` (#49), shipped in the kit. On a board with no Docker
+  daemon, it starts the pinned Ubuntu base under rootless `runc` with the GPU's character devices (`nvidia*`, `nvhost-*`,
+  `nvmap`, `nvsciipc` and `/dev/nvgpu/`; never `nvme*` storage) and the Jetson Linux driver folders that exist bound in, checks inside that each node arrived as a
+  character device, and runs `gpu-probe`'s CUDA driver probe on the host's interpreter, started through its own
+  loader so the base's C library does not matter. One JSON record (`runc-gpu/1`): `PASS` only when `cuInit` succeeds
+  and a device is counted; `REQUIRES_HARDWARE` with no GPU node, when nothing is started; `hardware_verified` always
+  false. `--rehearse-device` stands a character device in for the GPU off a Jetson; a rehearsal never passes. `--bundle` and
+  `--state` must not exist yet: it creates them and removes only those, and keeps both, with the command to finish
+  the job, if a timed-out container cannot be deleted. CI rehearses it on native arm64. Not verified on hardware: the device and folder list is declared from the Jetson
+  Linux layout, not observed. The kit's bytes change, so a kit already qualified for a release must be rebuilt.
+
 ## 0.5.0 (2026-12-05)
 
 What the first run on hardware asked for: commands that describe where they are before they judge, a record that

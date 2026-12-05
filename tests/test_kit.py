@@ -146,7 +146,7 @@ class RunKitTests(unittest.TestCase):
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
         for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
-                      "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc",
+                      "userns", "preflight-in-userns", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc", "runc-gpu",
                       "fetch-model", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture"):
             self.assertIn(f"=== {block} ", results)
         # Offline, nothing is fetched and no host is asked anything.
@@ -196,7 +196,7 @@ class RunKitTests(unittest.TestCase):
         (out / "done.txt").write_text("".join(name + "\n" for name in (
             "doctor", "device", "inventory", "observe", "container-readiness", "target", "assess", "pack", "verify",
             "save-device-record", "engine", "reach", "userns", "preflight-in-userns", "unpack-rootfs", "rootfs",
-            "runc", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture")))
+            "runc", "runc-gpu", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture")))
         env = dict(self.env, KIT_INPUTS=str(inputs))
         del env["KIT_OFFLINE"]
         done = subprocess.run(["bash", str(SCRIPT)], cwd=self.work, env=env, capture_output=True, text=True,
@@ -250,6 +250,7 @@ class BuildKitTests(unittest.TestCase):
         names = [m.name for m in members]
         self.assertEqual(names, sorted(names))
         self.assertIn("egrit-preflight-kit/run-kit.sh", names)
+        self.assertIn("egrit-preflight-kit/runc_gpu.py", names)
         self.assertIn("egrit-preflight-kit/inputs/sample-pack.json", names)
         self.assertTrue(all(m.mtime == 1796001683 and m.uid == 0 for m in members))
         self.assertEqual(next(m for m in members if m.name.endswith("run-kit.sh")).mode, 0o755)

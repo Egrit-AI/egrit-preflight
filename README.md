@@ -442,7 +442,11 @@ runs. With the root filesystem unpacked the kit uses about 110 MB, all under `ki
 
 With those files the kit tries what a board allows with no Docker and no root: a user namespace, Preflight inside
 one, the Ubuntu base started with `unshare` and `chroot`, and the same base started by rootless `runc` where `runc`
-is installed. On a Jetson with `trtexec` it builds a TensorRT engine from the model, and where the installed
+is installed. `runc-gpu` (`runc_gpu.py`, #49) starts that base under rootless `runc` once more with the GPU's
+device nodes and driver library folders bound in, and runs the same CUDA driver probe as `gpu-probe` inside it, on
+the board's own Python started through its own loader, so a board with no Docker daemon can still say whether a
+container we control reaches the GPU. With no GPU device node it starts nothing and reports `REQUIRES_HARDWARE`;
+`--rehearse-device /dev/null` rehearses the route off a Jetson, and a rehearsal can never pass. On a Jetson with `trtexec` it builds a TensorRT engine from the model, and where the installed
 Preflight has `engine --record` and `capture` it writes the build record, compares it and bundles the results that
 can leave the board.
 
@@ -463,7 +467,10 @@ Those three lines install Preflight alone, so the `verify` block reports that it
 Run off a board (2026-12-04, x86_64 Linux): the kit fetched both files with matching hashes, started the Ubuntu base
 under `unshare` and under rootless `runc`, and `--clean` removed everything. CI repeats the fetch and the `unshare`
 start on a native arm64 runner, and runs the kit in a container with every capability dropped. The Jetson blocks and
-the engine build are not yet verified on hardware, and no release has published a kit yet.
+the engine build are not yet verified on hardware. The GPU route was rehearsed with `/dev/null` standing in for the
+GPU (2026-12-05, x86_64 Linux): the base started, the stand-in arrived as a character device, and the probe ran
+inside and reported that `libcuda.so.1` was absent, as it should be there. Which device nodes and driver folders a
+real Jetson needs is declared, not observed, and no release has published a kit yet.
 
 On a hosted board, a lent kit or someone else's bench, read [Testing on a board you do not control](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/a-board-you-do-not-control.md)
 first: what to bring, what to expect, how to get results off the board and how to leave it clean.
