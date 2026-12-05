@@ -13,6 +13,12 @@ can leave the machine, and a board kit that assumes no Docker. See [the release 
 - The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
   values are unchanged.
 
+- The board kit checks that `timeout` can run the form it needs before writing any result, and refuses to start or
+  resume otherwise (#146). A host whose `timeout` could not execute had produced a checksummed run log of blocks that
+  never ran. The ordinary kit regression also checks `doctor`'s output and exit status before accepting the checksum.
+  Cleanup still works without `timeout`. This changes the kit's bytes, not the wheel's: the release notes carry the
+  requalified kit hash.
+
 - `docs/azure-local-thor.md`: how to run Preflight on a Jetson AGX Thor with Microsoft's Azure Local small form
   factor image (2610, preview), from Microsoft's pages read on 2026-12-04, linked from the README. It covers the
   target record's three unstated versions, the `render`, `video` and `docker` groups that just-in-time SSH does not
