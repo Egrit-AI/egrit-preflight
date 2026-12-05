@@ -1,0 +1,59 @@
+name: Check release candidate hashes
+on:
+  pull_request:
+    paths:
+      - 'docs/releases/v*.md'
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Rebuild the candidate wheel and kit and check the recorded hashes
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/.github/release-constraints.txt
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          version=$(PYTHONPATH=src python -c 'import egrit_preflight; print(egrit_preflight.__version__)')
+          notes="docs/releases/v$version.md"
+          if [ ! -f "$notes" ]; then
+            echo "The current version has no candidate release notes."
+            exit 0
+          fi
+          python scripts/check_release_notes.py "$notes"
+          export SOURCE_DATE_EPOCH
+          SOURCE_DATE_EPOCH=$(sed -n 's/^- Build epoch: `\([0-9][0-9]*\)`$/\1/p' "$notes")
+          wheel_hash=$(sed -n 's/^- Wheel SHA-256: `\([0-9a-f]\{64\}\)`$/\1/p' "$notes")
+          kit_hash=$(sed -n 's/^- Kit SHA-256: `\([0-9a-f]\{64\}\)`$/\1/p' "$notes")
+          test -n "$SOURCE_DATE_EPOCH"
+          python -m pip install build==1.2.2
+          python -m build
+          set -- dist/*.whl
+          test "$#" = 1
+          printf '%s  %s\n' "$wheel_hash" "$1" | sha256sum --check --strict
+          python scripts/build_kit.py --wheel "$1" --epoch "$SOURCE_DATE_EPOCH" -o kit.tar
+          printf '%s  kit.tar\n' "$kit_hash" | sha256sum --check --strict
+          work=$(mktemp -d)
+          tar -xf kit.tar -C "$work"
+          cd "$work"
+          KIT_OFFLINE=1 bash egrit-preflight-kit/run-kit.sh
+          python - <<'PY'
+          import hashlib
+          import re
+          from pathlib import Path
+          body, trailer = Path("kit-results/results.txt").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)
+          assert trailer.split()[:2] == [b"sha256", hashlib.sha256(body + b"\n").hexdigest().encode()]
+          for block in (b"doctor", b"capture"):
+              match = re.search(rb"^=== " + block + rb" .*?(?=^=== |\Z)", body, re.M | re.S)
+              assert match and match.group().rstrip().endswith(b"exit 0"), block
+          PY
