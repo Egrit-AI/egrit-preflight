@@ -7,6 +7,16 @@ repository; entries after it refer to this repository.
 
 - A reader that stops early (for example `egrit-preflight device --inventory | head -1`) no longer produces
   "internal error (BrokenPipeError)": the command exits quietly with 141, as a shell reports for a broken pipe.
+- Board kit: a `runc-gpu` block and `scripts/runc_gpu.py` (#49), shipped in the kit. On a board with no Docker
+  daemon, it starts the pinned Ubuntu base under rootless `runc` with the GPU's character devices (`nvidia*`, `nvhost-*`,
+  `nvmap`, `nvsciipc` and `/dev/nvgpu/`; never `nvme*` storage) and the Jetson Linux driver folders that exist bound in, checks inside that each node arrived as a
+  character device, and runs `gpu-probe`'s CUDA driver probe on the host's interpreter, started through its own
+  loader so the base's C library does not matter. One JSON record (`runc-gpu/1`): `PASS` only when `cuInit` succeeds
+  and a device is counted; `REQUIRES_HARDWARE` with no GPU node, when nothing is started; `hardware_verified` always
+  false. `--rehearse-device` stands a character device in for the GPU off a Jetson; a rehearsal never passes. `--bundle` and
+  `--state` must not exist yet: it creates them and removes only those, and keeps both, with the command to finish
+  the job, if a timed-out container cannot be deleted. CI rehearses it on native arm64. Not verified on hardware: the device and folder list is declared from the Jetson
+  Linux layout, not observed. The kit's bytes change, so a kit already qualified for a release must be rebuilt.
 
 ## 0.5.0 (2026-12-05)
 
@@ -15,6 +25,12 @@ can leave the machine, and a board kit that assumes no Docker. See [the release 
 
 - The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
   values are unchanged.
+
+- The board kit checks that `timeout` can run the form it needs before writing any result, and refuses to start or
+  resume otherwise (#146). A host whose `timeout` could not execute had produced a checksummed run log of blocks that
+  never ran. The ordinary kit regression also checks `doctor`'s output and exit status before accepting the checksum.
+  Cleanup still works without `timeout`. This changes the kit's bytes, not the wheel's: the release notes carry the
+  requalified kit hash.
 
 - `docs/azure-local-thor.md`: how to run Preflight on a Jetson AGX Thor with Microsoft's Azure Local small form
   factor image (2610, preview), from Microsoft's pages read on 2026-12-04, linked from the README. It covers the
