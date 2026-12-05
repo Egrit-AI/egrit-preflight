@@ -5,6 +5,14 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-04)
+
+What the first run on hardware asked for: commands that describe where they are before they judge, a record that
+can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
+
+- The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
+  values are unchanged.
+
 - `docs/azure-local-thor.md`: how to run Preflight on a Jetson AGX Thor with Microsoft's Azure Local small form
   factor image (2610, preview), from Microsoft's pages read on 2026-12-04, linked from the README. It covers the
   target record's three unstated versions, the `render`, `video` and `docker` groups that just-in-time SSH does not
