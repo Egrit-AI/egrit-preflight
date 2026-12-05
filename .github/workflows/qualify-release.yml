@@ -55,5 +55,14 @@ jobs:
           assert trailer.split()[:2] == [b"sha256", hashlib.sha256(body + b"\n").hexdigest().encode()]
           for block in (b"doctor", b"capture"):
               match = re.search(rb"^=== " + block + rb" .*?(?=^=== |\Z)", body, re.M | re.S)
-              assert match and match.group().rstrip().endswith(b"exit 0"), block
+              assert match, block
+              lines = match.group().rstrip().splitlines()
+              failures = [line.strip() for line in lines if b"[FAIL]" in line]
+              print(block.decode(), lines[-1].decode(), [line.decode() for line in failures])
+              if block == b"doctor" and lines[-1] == b"exit 1":
+                  # A native x86 host can correctly diagnose its lack of ARM64 emulation.
+                  assert len(failures) == 1 and failures[0].startswith(
+                      b"[FAIL] arm64.execution: x86_64 Linux without an enabled QEMU aarch64 handler"), failures
+              else:
+                  assert lines[-1] == b"exit 0", block
           PY
