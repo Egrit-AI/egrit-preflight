@@ -5,7 +5,7 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
-## 0.5.0 (2026-12-04)
+## 0.5.0 (2026-12-05)
 
 What the first run on hardware asked for: commands that describe where they are before they judge, a record that
 can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
