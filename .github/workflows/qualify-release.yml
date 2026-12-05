@@ -47,11 +47,31 @@ jobs:
           tar -xf kit.tar -C "$work"
           cd "$work"
           KIT_OFFLINE=1 bash egrit-preflight-kit/run-kit.sh
+          # Exercise receiver verification with the original kit run on this runner.
+          receiver=$(mktemp -d)
+          (
+            cd kit-results
+            find results.txt device.json capture -type f -print0 | sort -z | xargs -0 sha256sum > "$work/source.sha256"
+            tar -cf "$work/originals.tar" results.txt device.json capture
+          )
+          list_hash=$(sha256sum "$work/source.sha256" | cut -d ' ' -f 1)
+          cp "$work/source.sha256" "$work/originals.tar" "$receiver/"
+          cd "$receiver"
+          printf '%s  source.sha256\n' "$list_hash" | sha256sum --check --strict
+          tar -xf originals.tar
+          sha256sum --check --strict source.sha256
+          (cd capture && sha256sum --check --strict SHA256SUMS)
           python - <<'PY'
           import hashlib
           import re
+          import json
           from pathlib import Path
-          body, trailer = Path("kit-results/results.txt").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)
+          capture = Path("capture")
+          manifest = json.loads((capture / "manifest.json").read_bytes())
+          payloads = {p.name: "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in capture.iterdir() if p.name not in ("manifest.json", "SHA256SUMS")}
+          assert manifest["files"] == payloads and payloads
+          body, trailer = Path("results.txt").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)
           assert trailer.split()[:2] == [b"sha256", hashlib.sha256(body + b"\n").hexdigest().encode()]
           for block in (b"doctor", b"capture"):
               match = re.search(rb"^=== " + block + rb" .*?(?=^=== |\Z)", body, re.M | re.S)
@@ -66,3 +86,9 @@ jobs:
               else:
                   assert lines[-1] == b"exit 0", block
           PY
+          # Damage the disposable receiver copy after the positive checks.
+          printf 'x' >> capture/device-inventory.json
+          if sha256sum --check --strict --status source.sha256; then
+            echo "Modified receiver capture incorrectly passed its source checksums" >&2
+            exit 1
+          fi
