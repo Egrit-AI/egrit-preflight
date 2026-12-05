@@ -11,8 +11,9 @@ repository; entries after it refer to this repository.
   character device, and runs `gpu-probe`'s CUDA driver probe on the host's interpreter, started through its own
   loader so the base's C library does not matter. One JSON record (`runc-gpu/1`): `PASS` only when `cuInit` succeeds
   and a device is counted; `REQUIRES_HARDWARE` with no GPU node, when nothing is started; `hardware_verified` always
-  false. `--rehearse-device` stands a character device in for the GPU off a Jetson; a rehearsal never passes. CI
-  rehearses it on native arm64. Not verified on hardware: the device and folder list is declared from the Jetson
+  false. `--rehearse-device` stands a character device in for the GPU off a Jetson; a rehearsal never passes. `--bundle` and
+  `--state` must not exist yet: it creates them and removes only those, and keeps both, with the command to finish
+  the job, if a timed-out container cannot be deleted. CI rehearses it on native arm64. Not verified on hardware: the device and folder list is declared from the Jetson
   Linux layout, not observed. The kit's bytes change, so a kit already qualified for a release must be rebuilt.
 
 ## 0.5.0 (2026-12-05)

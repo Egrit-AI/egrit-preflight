@@ -18,8 +18,9 @@ GPU device found it starts nothing and reports REQUIRES_HARDWARE, unless `--rehe
 character device (for example /dev/null) stands in for the GPU, the container is started all the same, and the record
 says it was a rehearsal. A rehearsal can never PASS. `hardware_verified` is always false: a probe is not an acceptance.
 
-Standard library only. It needs no root and never uses sudo. It removes the bundle's spec and the container's state
-when it finishes, unless `--keep` is given.
+Standard library only. It needs no root and never uses sudo. `--bundle` and `--state` must not exist yet: it creates
+them, and when it finishes removes them and nothing else, unless `--keep` is given. If a timed-out container cannot be
+deleted, both are kept and the record says how to remove it. The record's `cleanup` says what was removed.
 """
 
 import argparse
@@ -189,6 +190,23 @@ def judge(completed, *, rehearsal):
     return "FAIL", reported, "The CUDA driver loaded but did not initialise or count a device."
 
 
+def _cleanup(bundle, state, spec_path, *, keep):
+    """Remove the spec and the two folders this run created. A failure is reported, never ignored."""
+    if keep:
+        return {"removed": False, "kept": [str(bundle), str(state)], "problem": None}
+    problems = []
+    try:
+        spec_path.unlink(missing_ok=True)
+        bundle.rmdir()
+    except OSError as exc:
+        problems.append(f"{bundle}: {exc}")
+    try:
+        shutil.rmtree(state)
+    except OSError as exc:
+        problems.append(f"{state}: {exc}")
+    return {"removed": not problems, "kept": [], "problem": "; ".join(problems) or None}
+
+
 def run(args, *, runner=subprocess.run):
     record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "rehearsal": False,
               "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None}
@@ -215,13 +233,25 @@ def run(args, *, runner=subprocess.run):
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
     record["interpreter"] = {"binary": binary, "version": version, "loader": loader, "libraries": libraries}
     bundle, state = Path(args.bundle), Path(args.state)
-    bundle.mkdir(parents=True, exist_ok=True)
-    state.mkdir(parents=True, exist_ok=True)
+    # Both folders must be new, so that everything this removes afterwards is something it made.
+    for label, path in (("--bundle", bundle), ("--state", state)):
+        if path.exists() or path.is_symlink():
+            return {**record, "reason": f"{label} {path} already exists. Give a path that does not exist yet: this "
+                                        "tool creates it and removes only what it created."}
+    made_dirs = []
+    try:
+        for path in (bundle, state):
+            path.mkdir(parents=True)
+            made_dirs.append(path)
+    except OSError as exc:
+        for path in made_dirs:
+            path.rmdir()
+        return {**record, "reason": f"Could not create {path}: {exc}"}
     spec_path = bundle / "config.json"
-    spec_path.unlink(missing_ok=True)
     made = runner(["runc", "spec", "--rootless", "--bundle", str(bundle)], capture_output=True, text=True, timeout=30)
     if made.returncode:
-        return {**record, "reason": f"runc spec failed: {made.stderr.strip()}"}
+        return {**record, "reason": f"runc spec failed: {made.stderr.strip()}",
+                "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
     base = json.loads(spec_path.read_text())
     base["root"] = {"path": os.path.abspath(args.rootfs), "readonly": True}
     spec = build_spec(base, devices=devices, libraries=libraries, loader=loader, binary=binary, stdlib=stdlib,
@@ -232,22 +262,30 @@ def run(args, *, runner=subprocess.run):
         completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), name],
                            capture_output=True, text=True, timeout=args.timeout)
     except subprocess.TimeoutExpired:
-        runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True, text=True, timeout=30)
-        return {**record, "outcome": "FAIL", "reason": f"The container did not finish within {args.timeout} s."}
-    finally:
-        if not args.keep:
-            spec_path.unlink(missing_ok=True)
-            shutil.rmtree(state, ignore_errors=True)
+        failed = {**record, "outcome": "FAIL", "reason": f"The container did not finish within {args.timeout} s."}
+        try:
+            deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
+                             text=True, timeout=30)
+            problem = (deleted.stderr.strip() or f"exit {deleted.returncode}") if deleted.returncode else None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            problem = str(exc) or type(exc).__name__
+        if problem:
+            # The container may still exist: keep its state and spec so that it can be found and removed by hand.
+            return {**failed, "cleanup": {"removed": False, "kept": [str(bundle), str(state)],
+                                          "problem": f"runc delete --force {name} failed: {problem}",
+                                          "next": f"runc --root {state} delete --force {name}"}}
+        return {**failed, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+    cleanup = _cleanup(bundle, state, spec_path, keep=args.keep)
     outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
     return {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
-            "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:]}
+            "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:], "cleanup": cleanup}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--rootfs", required=True, help="an unpacked base image, as the kit's unpack-rootfs leaves it")
-    parser.add_argument("--bundle", required=True, help="a folder for the OCI spec")
-    parser.add_argument("--state", required=True, help="a folder for runc's state, removed afterwards")
+    parser.add_argument("--bundle", required=True, help="a new folder for the OCI spec; refused if it exists")
+    parser.add_argument("--state", required=True, help="a new folder for runc's state; refused if it exists")
     parser.add_argument("--dev", default="/dev", help=argparse.SUPPRESS)
     parser.add_argument("--rehearse-device", help="a character device to stand in for the GPU, off a Jetson")
     parser.add_argument("--timeout", type=float, default=60.0)

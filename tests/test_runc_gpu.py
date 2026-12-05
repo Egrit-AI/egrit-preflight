@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from egrit_preflight import gpu_probe
 
@@ -215,6 +216,114 @@ class RunTests(unittest.TestCase):
                                    "--state", d, "--dev", "/nonexistent"], capture_output=True, text=True)
         self.assertEqual(code.returncode, 3)
         self.assertEqual(json.loads(code.stdout)["outcome"], "REQUIRES_HARDWARE")
+
+
+class FolderTests(unittest.TestCase):
+    """--bundle and --state belong to the caller until this tool creates them (review of #149 at 13a1fc9)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        (self.tmp / "rootfs/etc").mkdir(parents=True)
+        (self.tmp / "rootfs/etc/os-release").write_text('VERSION_ID="22.04"\n')
+        self.bundle, self.state = self.tmp / "bundle", self.tmp / "state"
+        for patcher in (mock.patch.object(runc_gpu.shutil, "which", return_value="/usr/bin/runc"),
+                        mock.patch.object(runc_gpu, "shared_libraries",
+                                          return_value=(["/lib/libc.so.6", "/lib/ld.so"], "/lib/ld.so"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.calls = []
+
+    def runner(self, run_result=None, delete_code=0, delete_raises=None):
+        def fake(argv, **kwargs):
+            self.calls.append(argv)
+            if argv[1] == "spec":
+                (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
+                    json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+                return done()
+            if "run" in argv:
+                (self.state / argv[-1]).mkdir()  # runc keeps a container's state under --root
+                if run_result is None:
+                    raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+                return run_result
+            if "delete" in argv:
+                if delete_raises:
+                    raise delete_raises
+                return done(returncode=delete_code, stderr="container still running" if delete_code else "")
+            raise AssertionError(argv)
+        return fake
+
+    def go(self, runner, **overrides):
+        options = dict(rootfs=str(self.tmp / "rootfs"), bundle=str(self.bundle), state=str(self.state),
+                       rehearse_device="/dev/null")
+        options.update(overrides)
+        return runc_gpu.run(args(**options), runner=runner)
+
+    def test_an_existing_bundle_or_state_is_refused_and_left_alone(self):
+        for existing in ("bundle", "state"):
+            with self.subTest(existing=existing):
+                folder = self.tmp / existing
+                folder.mkdir()
+                (folder / "config.json").write_text("the caller's own spec")
+                (folder / "sentinel").write_text("the caller's")
+                record = self.go(self.runner(done('{"error": "x"}', 2)))
+                self.assertEqual(record["outcome"], "UNKNOWN")
+                self.assertIn("already exists", record["reason"])
+                self.assertEqual((folder / "sentinel").read_text(), "the caller's")
+                self.assertEqual((folder / "config.json").read_text(), "the caller's own spec")
+                self.assertEqual(self.calls, [])
+                __import__("shutil").rmtree(folder)
+
+    def test_a_symlinked_path_is_refused(self):
+        (self.tmp / "elsewhere").mkdir()
+        (self.tmp / "elsewhere/sentinel").write_text("keep")
+        os.symlink(self.tmp / "elsewhere", self.state)
+        record = self.go(self.runner(done('{"error": "x"}', 2)))
+        self.assertIn("already exists", record["reason"])
+        self.assertEqual((self.tmp / "elsewhere/sentinel").read_text(), "keep")
+
+    def test_a_finished_run_removes_only_what_it_created(self):
+        (self.tmp / "sentinel").write_text("beside, not inside")
+        record = self.go(self.runner(done('{"error": "libcuda.so.1: cannot open"}', 2)))
+        self.assertEqual(record["outcome"], "REQUIRES_HARDWARE")
+        self.assertEqual(record["cleanup"], {"removed": True, "kept": [], "problem": None})
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse(self.state.exists())
+        self.assertEqual((self.tmp / "sentinel").read_text(), "beside, not inside")
+
+    def test_keep_leaves_both(self):
+        record = self.go(self.runner(done('{"error": "x"}', 2)), keep=True)
+        self.assertFalse(record["cleanup"]["removed"])
+        self.assertTrue((self.bundle / "config.json").exists())
+        self.assertTrue(self.state.is_dir())
+
+    def test_a_timeout_whose_delete_fails_keeps_the_state_and_says_so(self):
+        record = self.go(self.runner(None, delete_code=1))
+        self.assertEqual(record["outcome"], "FAIL")
+        cleanup = record["cleanup"]
+        self.assertFalse(cleanup["removed"])
+        self.assertEqual(cleanup["kept"], [str(self.bundle), str(self.state)])
+        self.assertIn("container still running", cleanup["problem"])
+        self.assertIn("delete --force", cleanup["next"])
+        self.assertTrue(any(self.state.iterdir()), "the container's state must survive for recovery")
+        self.assertTrue((self.bundle / "config.json").exists())
+
+    def test_a_timeout_whose_delete_cannot_run_keeps_the_state(self):
+        record = self.go(self.runner(None, delete_raises=subprocess.TimeoutExpired(["runc"], 30)))
+        self.assertFalse(record["cleanup"]["removed"])
+        self.assertTrue(self.state.is_dir())
+
+    def test_a_timeout_whose_delete_succeeds_cleans_up(self):
+        record = self.go(self.runner(None, delete_code=0))
+        self.assertEqual(record["outcome"], "FAIL")
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertFalse(self.state.exists())
+
+    def test_a_failed_cleanup_is_reported_not_ignored(self):
+        with mock.patch.object(runc_gpu.shutil, "rmtree", side_effect=PermissionError("denied")):
+            record = self.go(self.runner(done('{"error": "x"}', 2)))
+        self.assertFalse(record["cleanup"]["removed"])
+        self.assertIn("denied", record["cleanup"]["problem"])
 
 
 if __name__ == "__main__":
