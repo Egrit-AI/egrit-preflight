@@ -435,6 +435,8 @@ def summary(facts):
         add("x", "GPU device node access: no GPU device nodes visible "
                  "(changes only if the device nodes are passed into this environment)")
 
+    if facts.get("opencv_cuda_build", {}).get("value") is False:
+        add("!", "OpenCV reports a build without CUDA; CUDA workloads need a CUDA-enabled OpenCV build")
     clock = facts.get("clock", {}).get("value")
     if clock is None:
         add("!", "Clock: time zone could not be read")
