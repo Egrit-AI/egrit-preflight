@@ -93,7 +93,7 @@
   ],
   "overall": "UNKNOWN",
   "provenance": {
-    "generated_by": "egrit-preflight 0.4.0",
+    "generated_by": "egrit-preflight 0.5.0",
     "inputs": {
       "image_reference": null,
       "target_record_sha256": null
@@ -113,7 +113,7 @@
   "timestamp": "2026-10-26T07:33:20Z",
   "tool": {
     "name": "egrit-preflight",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "uncertainties": [
     {
