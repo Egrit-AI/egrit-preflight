@@ -36,7 +36,7 @@ class ProbeTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.TestCase):
-    def test_only_character_devices_named_nv_count(self):
+    def test_only_character_devices_with_gpu_names_count(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "nvmap").write_text("a regular file, not a device")
             (Path(d) / "nvgpu" / "igpu0").mkdir(parents=True)
@@ -44,6 +44,16 @@ class DeviceTests(unittest.TestCase):
             os.symlink("/dev/null", Path(d) / "nvhost-ctrl")  # a link to a character device counts
             os.symlink("/dev/null", Path(d) / "null")          # not named nv
             self.assertEqual(runc_gpu.gpu_devices(d), [str(Path(d) / "nvhost-ctrl")])
+
+    def test_storage_and_other_nv_names_are_never_taken(self):
+        # Seen on a CI runner (2026-12-05): a prefix match took /dev/nvme0 and /dev/nvme-fabrics as GPU nodes.
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("nvme0", "nvme0n1", "nvme-fabrics", "nvram", "nvhost", "nvmapx", "nvidia",
+                         "nvidia0", "nvidiactl", "nvidia-uvm", "nvhost-ctrl-gpu", "nvmap", "nvsciipc"):
+                os.symlink("/dev/null", Path(d) / name)
+            found = [Path(p).name for p in runc_gpu.gpu_devices(d)]
+        self.assertEqual(found, ["nvhost-ctrl-gpu", "nvidia", "nvidia-uvm", "nvidia0", "nvidiactl", "nvmap",
+                                 "nvsciipc"])
 
     def test_a_missing_dev_folder_gives_nothing(self):
         self.assertEqual(runc_gpu.gpu_devices("/nonexistent"), [])

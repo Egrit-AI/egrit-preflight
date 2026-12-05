@@ -6,8 +6,8 @@ repository; entries after it refer to this repository.
 ## Unreleased
 
 - Board kit: a `runc-gpu` block and `scripts/runc_gpu.py` (#49), shipped in the kit. On a board with no Docker
-  daemon, it starts the pinned Ubuntu base under rootless `runc` with the GPU's character devices (`/dev/nv*` and
-  `/dev/nvgpu/`) and the Jetson Linux driver folders that exist bound in, checks inside that each node arrived as a
+  daemon, it starts the pinned Ubuntu base under rootless `runc` with the GPU's character devices (`nvidia*`, `nvhost-*`,
+  `nvmap`, `nvsciipc` and `/dev/nvgpu/`; never `nvme*` storage) and the Jetson Linux driver folders that exist bound in, checks inside that each node arrived as a
   character device, and runs `gpu-probe`'s CUDA driver probe on the host's interpreter, started through its own
   loader so the base's C library does not matter. One JSON record (`runc-gpu/1`): `PASS` only when `cuInit` succeeds
   and a device is counted; `REQUIRES_HARDWARE` with no GPU node, when nothing is started; `hardware_verified` always

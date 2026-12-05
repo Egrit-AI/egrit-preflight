@@ -5,8 +5,8 @@
 Built for a board where the shell is someone else's container and no Docker daemon answers, as on the hosted Orin of
 2026-12-04 (Egrit #3044, session 1). It writes a rootless OCI spec from `runc spec --rootless`, adds to it:
 
-- the GPU's character devices (every one under /dev whose name starts with `nv`, and everything under /dev/nvgpu),
-  bound in, since a rootless container cannot create device nodes;
+- the GPU's character devices (`nvidia*`, `nvhost-*`, `nvmap`, `nvsciipc` and everything under /dev/nvgpu; never
+  `nvme*` or other storage), bound in, since a rootless container cannot create device nodes;
 - the driver library folders that exist among those Jetson Linux uses, bound in read only;
 - this machine's Python interpreter with the exact libraries it loads, bound in read only and started through its own
   dynamic loader, so the probe does not depend on the C library of the base image,
@@ -64,20 +64,26 @@ SCOPE = ("A PASS establishes that a rootless container started by this user, wit
          "TensorRT, timing or exclusive access, and the interpreter is this machine's, not the base image's.")
 
 
+# The names of NVIDIA GPU device nodes, as a list rather than a prefix: `/dev/nv*` would also take `/dev/nvme0` and
+# `/dev/nvram`, which are storage and must never be bound into a container. Jetson Linux's integrated GPU uses
+# nvhost-*, nvmap, nvsciipc and the /dev/nvgpu tree; the open driver (Thor, discrete GPUs) uses nvidia*.
+# Declared from those drivers' layouts, not observed on a device.
+GPU_NODE = re.compile(r"^(?:nvidia[a-z0-9-]*|nvhost-[a-z0-9-]+|nvmap|nvsciipc)$")
+GPU_TREE = "nvgpu"
+
+
 def gpu_devices(dev="/dev"):
-    """Character devices that carry a Jetson's (or another NVIDIA) GPU: /dev/nv* and everything under /dev/nvgpu."""
+    """Character devices that carry an NVIDIA GPU: the names GPU_NODE matches, and everything under /dev/nvgpu."""
     found = []
     root = Path(dev)
     if not root.is_dir():
         return found
     for entry in sorted(root.iterdir()):
-        if not entry.name.startswith("nv"):
-            continue
-        if entry.is_dir() and not entry.is_symlink():
+        if entry.name == GPU_TREE and entry.is_dir() and not entry.is_symlink():
             for sub in sorted(entry.rglob("*")):
                 if _is_char(sub):
                     found.append(str(sub))
-        elif _is_char(entry):
+        elif GPU_NODE.match(entry.name) and _is_char(entry):
             found.append(str(entry))
     return found
 
