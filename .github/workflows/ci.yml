@@ -228,7 +228,7 @@ jobs:
           grep -qx "exit 0" rootfs.result && rm rootfs.result
           grep -q 'VERSION_ID="22.04"' kit-results/results.txt
           test -s kit-results/model.onnx
-          tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+          python scripts/check_kit_log.py kit-results/results.txt
           # No GPU here: the runc-gpu block must say so and start nothing.
           awk '/^=== runc-gpu /{b=1; next} b && /^=== /{exit} b' kit-results/results.txt | grep -q '"outcome": "REQUIRES_HARDWARE"'
           # The GPU route rehearsed with /dev/null standing in for the GPU (#49): the base starts under rootless runc,
@@ -261,7 +261,6 @@ jobs:
               bash scripts/run-kit.sh
               cat kit-results/results.txt
               if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
-              grep -q "^=== doctor" kit-results/results.txt
-              tail -n 1 kit-results/results.txt | grep -q "^sha256 "
+              python scripts/check_kit_log.py kit-results/results.txt
               bash scripts/run-kit.sh --clean
               test ! -e kit-results'

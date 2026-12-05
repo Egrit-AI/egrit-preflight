@@ -74,6 +74,12 @@ if [ "${1:-}" = "--clean" ]; then
   exit 0
 fi
 
+# Every run block uses this form. Refuse before changing a fresh or resumed results directory.
+if ! timeout --kill-after=5 1 true >/dev/null 2>&1; then
+  echo "Cannot run the board kit: timeout --kill-after must be available on PATH." >&2
+  exit 1
+fi
+
 if [ ! -d "$OUT" ]; then
   mkdir -p -- "$OUT"
   printf '%s\n' "$OUT" > "$CREATED"
