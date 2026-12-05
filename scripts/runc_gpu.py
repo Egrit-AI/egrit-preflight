@@ -1,0 +1,300 @@
+"""Can a rootless container we start ourselves reach a Jetson's GPU, with no Docker? (#49, board kit #122)
+
+    python3 runc_gpu.py --rootfs ROOTFS --bundle DIR --state DIR [--rehearse-device PATH] [--timeout S] [--keep]
+
+Built for a board where the shell is someone else's container and no Docker daemon answers, as on the hosted Orin of
+2026-12-04 (Egrit #3044, session 1). It writes a rootless OCI spec from `runc spec --rootless`, adds to it:
+
+- the GPU's character devices (`nvidia*`, `nvhost-*`, `nvmap`, `nvsciipc` and everything under /dev/nvgpu; never
+  `nvme*` or other storage), bound in, since a rootless container cannot create device nodes;
+- the driver library folders that exist among those Jetson Linux uses, bound in read only;
+- this machine's Python interpreter with the exact libraries it loads, bound in read only and started through its own
+  dynamic loader, so the probe does not depend on the C library of the base image,
+
+then starts the base under `runc` and runs the same CUDA driver probe as `egrit-preflight gpu-probe` inside it.
+
+One JSON record goes to standard output. PASS only when `cuInit` returns 0 and at least one device is counted. With no
+GPU device found it starts nothing and reports REQUIRES_HARDWARE, unless `--rehearse-device` is given: then that one
+character device (for example /dev/null) stands in for the GPU, the container is started all the same, and the record
+says it was a rehearsal. A rehearsal can never PASS. `hardware_verified` is always false: a probe is not an acceptance.
+
+Standard library only. It needs no root and never uses sudo. `--bundle` and `--state` must not exist yet: it creates
+them, and when it finishes removes them and nothing else, unless `--keep` is given. If a timed-out container cannot be
+deleted, both are kept and the record says how to remove it. The record's `cleanup` says what was removed.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+
+SCHEMA = "runc-gpu/1"
+HOST = "/opt/egrit-host"  # where the interpreter and its libraries appear inside the container
+
+# Where Jetson Linux keeps the user-space GPU driver, read from NVIDIA's Jetson Linux layout; only those present are
+# used. Declared, not verified on a device: the first board run says which of them a CUDA call needs.
+DRIVER_DIRS = ("/usr/lib/aarch64-linux-gnu/nvidia", "/usr/lib/aarch64-linux-gnu/tegra",
+               "/usr/lib/aarch64-linux-gnu/tegra-egl", "/usr/local/cuda/lib64", "/usr/local/cuda/compat")
+
+# The probe of egrit_preflight.gpu_probe, kept identical (a test compares them), so both routes ask the same question.
+PROBE_CODE = """import ctypes,json,sys
+try:
+    cuda = ctypes.CDLL("libcuda.so.1")
+    cuda.cuInit.argtypes = [ctypes.c_uint]
+    cuda.cuInit.restype = ctypes.c_int
+    cuda.cuDeviceGetCount.argtypes = [ctypes.POINTER(ctypes.c_int)]
+    cuda.cuDeviceGetCount.restype = ctypes.c_int
+    init = cuda.cuInit(0)
+    count = ctypes.c_int(0)
+    query = cuda.cuDeviceGetCount(ctypes.byref(count)) if init == 0 else None
+    print(json.dumps({"init": init, "query": query, "device_count": count.value}))
+    sys.exit(0 if init == 0 and query == 0 and count.value > 0 else 1)
+except (OSError, AttributeError) as exc:
+    print(json.dumps({"error": str(exc)}))
+    sys.exit(2)
+"""
+
+SCOPE = ("A PASS establishes that a rootless container started by this user, with no Docker, initialised the CUDA "
+         "driver and counted a device through the nodes and libraries listed here. It says nothing about model, "
+         "TensorRT, timing or exclusive access, and the interpreter is this machine's, not the base image's.")
+
+
+# The names of NVIDIA GPU device nodes, as a list rather than a prefix: `/dev/nv*` would also take `/dev/nvme0` and
+# `/dev/nvram`, which are storage and must never be bound into a container. Jetson Linux's integrated GPU uses
+# nvhost-*, nvmap, nvsciipc and the /dev/nvgpu tree; the open driver (Thor, discrete GPUs) uses nvidia*.
+# Declared from those drivers' layouts, not observed on a device.
+GPU_NODE = re.compile(r"^(?:nvidia[a-z0-9-]*|nvhost-[a-z0-9-]+|nvmap|nvsciipc)$")
+GPU_TREE = "nvgpu"
+
+
+def gpu_devices(dev="/dev"):
+    """Character devices that carry an NVIDIA GPU: the names GPU_NODE matches, and everything under /dev/nvgpu."""
+    found = []
+    root = Path(dev)
+    if not root.is_dir():
+        return found
+    for entry in sorted(root.iterdir()):
+        if entry.name == GPU_TREE and entry.is_dir() and not entry.is_symlink():
+            for sub in sorted(entry.rglob("*")):
+                if _is_char(sub):
+                    found.append(str(sub))
+        elif GPU_NODE.match(entry.name) and _is_char(entry):
+            found.append(str(entry))
+    return found
+
+
+def _is_char(path):
+    try:
+        import stat
+        return stat.S_ISCHR(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
+def driver_dirs(candidates=DRIVER_DIRS):
+    return [d for d in candidates if os.path.isdir(d)]
+
+
+LDD_LINE = re.compile(r"^\s*(?:\S+\s+=>\s+)?(/\S+)\s+\(0x[0-9a-f]+\)\s*$")
+
+
+def shared_libraries(binaries, ldd="ldd"):
+    """The absolute paths of every library the given binaries load, read from ldd, and which of them is the loader."""
+    libraries, loader = [], None
+    for binary in binaries:
+        out = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=30)
+        if out.returncode:
+            raise RuntimeError(f"ldd could not read {binary}: {out.stderr.strip() or out.stdout.strip()}")
+        for line in out.stdout.splitlines():
+            match = LDD_LINE.match(line)
+            if not match:
+                continue
+            path = match.group(1)
+            if "=>" not in line:
+                loader = path
+            if path not in libraries:
+                libraries.append(path)
+    if loader is None:
+        raise RuntimeError("ldd named no dynamic loader for the interpreter")
+    return libraries, loader
+
+
+def interpreter():
+    """This Python: its real binary, its standard library folder and the extension modules the probe imports."""
+    binary = os.path.realpath(sys.executable)
+    stdlib = sysconfig.get_paths()["stdlib"]
+    extensions = []
+    for name in ("_ctypes", "_json"):
+        module = sys.modules.get(name) or __import__(name)
+        path = getattr(module, "__file__", None)
+        if path:
+            extensions.append(os.path.realpath(path))
+    return binary, stdlib, extensions
+
+
+def bind(source, destination, *, read_only=True):
+    options = ["rbind", "nosuid"] + (["ro"] if read_only else ["rw"])
+    return {"destination": destination, "type": "bind", "source": source, "options": options}
+
+
+def build_spec(base, *, devices, libraries, loader, binary, stdlib, drivers, version):
+    """Add the GPU nodes, the driver folders and the interpreter to a rootless spec. Pure: the base is not changed."""
+    spec = json.loads(json.dumps(base))
+    mounts = spec.setdefault("mounts", [])
+    for node in devices:
+        # Read-write and without nodev: the driver opens these nodes for reading and writing.
+        mounts.append(bind(node, node, read_only=False))
+    for folder in drivers:
+        mounts.append(bind(folder, folder))
+    lib = f"{HOST}/lib"
+    for path in libraries:
+        mounts.append(bind(path, f"{lib}/{os.path.basename(path)}"))
+    mounts.append(bind(binary, f"{HOST}/bin/python3"))
+    mounts.append(bind(stdlib, f"{lib}/python{version}"))
+    process = spec["process"]
+    process["terminal"] = False
+    # The base's own shell first checks that every node arrived as a character device, then hands over to the probe.
+    check = ("for d in " + " ".join(shlex.quote(n) for n in devices) + "; do test -c \"$d\" || "
+             "{ printf '{\"missing_node\": \"%s\"}\\n' \"$d\"; exit 4; }; done; exec \"$@\"")
+    process["args"] = ["/bin/sh", "-c", check, "sh", f"{lib}/{os.path.basename(loader)}",
+                       "--library-path", ":".join([lib] + drivers), f"{HOST}/bin/python3", "-B", "-S", "-c", PROBE_CODE]
+    env = [e for e in process.get("env", []) if not e.startswith(("PYTHONHOME=", "PYTHONPATH="))]
+    process["env"] = env + [f"PYTHONHOME={HOST}", "PYTHONNOUSERSITE=1"]
+    return spec
+
+
+def judge(completed, *, rehearsal):
+    """The outcome from the probe's own line and exit status. A rehearsal never passes."""
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    try:
+        reported = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        reported = None
+    if not isinstance(reported, dict):
+        return "UNKNOWN", None, "The probe printed no result; the container may not have started."
+    if "missing_node" in reported:
+        return "FAIL", reported, f"{reported['missing_node']} was not a character device inside the container."
+    if rehearsal:
+        return "REQUIRES_HARDWARE", reported, ("Rehearsal: the container started, the stand-in device was a character "
+                                               "device inside it, and the probe ran. No GPU was asked anything.")
+    if completed.returncode == 0 and reported.get("init") == 0 and reported.get("device_count", 0) > 0:
+        return "PASS", reported, "CUDA initialised and counted a device inside a rootless container."
+    if "error" in reported:
+        return "FAIL", reported, "The CUDA driver library could not be loaded inside the container."
+    return "FAIL", reported, "The CUDA driver loaded but did not initialise or count a device."
+
+
+def _cleanup(bundle, state, spec_path, *, keep):
+    """Remove the spec and the two folders this run created. A failure is reported, never ignored."""
+    if keep:
+        return {"removed": False, "kept": [str(bundle), str(state)], "problem": None}
+    problems = []
+    try:
+        spec_path.unlink(missing_ok=True)
+        bundle.rmdir()
+    except OSError as exc:
+        problems.append(f"{bundle}: {exc}")
+    try:
+        shutil.rmtree(state)
+    except OSError as exc:
+        problems.append(f"{state}: {exc}")
+    return {"removed": not problems, "kept": [], "problem": "; ".join(problems) or None}
+
+
+def run(args, *, runner=subprocess.run):
+    record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "rehearsal": False,
+              "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None}
+    devices = gpu_devices(args.dev)
+    if not devices and not args.rehearse_device:
+        return {**record, "outcome": "REQUIRES_HARDWARE", "available_when": "a GPU device node exists under /dev",
+                "reason": "No NVIDIA GPU device node was found, so no container was started."}
+    if args.rehearse_device:
+        if not _is_char(args.rehearse_device):
+            return {**record, "outcome": "FAIL", "reason": f"{args.rehearse_device} is not a character device."}
+        devices, record["rehearsal"] = [args.rehearse_device], True
+    record["devices"] = devices
+    if not (Path(args.rootfs) / "etc/os-release").is_file():
+        return {**record, "reason": f"No unpacked base at {args.rootfs}; run the kit's unpack-rootfs block first."}
+    if shutil.which("runc") is None:
+        return {**record, "reason": "runc is not installed.", "available_when": "runc is on PATH"}
+    drivers = driver_dirs() if not record["rehearsal"] else []
+    record["driver_dirs"] = drivers
+    binary, stdlib, extensions = interpreter()
+    try:
+        libraries, loader = shared_libraries([binary] + extensions)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        return {**record, "reason": f"Could not list the interpreter's libraries: {exc}"}
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    record["interpreter"] = {"binary": binary, "version": version, "loader": loader, "libraries": libraries}
+    bundle, state = Path(args.bundle), Path(args.state)
+    # Both folders must be new, so that everything this removes afterwards is something it made.
+    for label, path in (("--bundle", bundle), ("--state", state)):
+        if path.exists() or path.is_symlink():
+            return {**record, "reason": f"{label} {path} already exists. Give a path that does not exist yet: this "
+                                        "tool creates it and removes only what it created."}
+    made_dirs = []
+    try:
+        for path in (bundle, state):
+            path.mkdir(parents=True)
+            made_dirs.append(path)
+    except OSError as exc:
+        for path in made_dirs:
+            path.rmdir()
+        return {**record, "reason": f"Could not create {path}: {exc}"}
+    spec_path = bundle / "config.json"
+    made = runner(["runc", "spec", "--rootless", "--bundle", str(bundle)], capture_output=True, text=True, timeout=30)
+    if made.returncode:
+        return {**record, "reason": f"runc spec failed: {made.stderr.strip()}",
+                "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+    base = json.loads(spec_path.read_text())
+    base["root"] = {"path": os.path.abspath(args.rootfs), "readonly": True}
+    spec = build_spec(base, devices=devices, libraries=libraries, loader=loader, binary=binary, stdlib=stdlib,
+                      drivers=drivers, version=version)
+    spec_path.write_text(json.dumps(spec, indent=1))
+    name = f"egrit-runc-gpu-{os.getpid()}"
+    try:
+        completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), name],
+                           capture_output=True, text=True, timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        failed = {**record, "outcome": "FAIL", "reason": f"The container did not finish within {args.timeout} s."}
+        try:
+            deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
+                             text=True, timeout=30)
+            problem = (deleted.stderr.strip() or f"exit {deleted.returncode}") if deleted.returncode else None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            problem = str(exc) or type(exc).__name__
+        if problem:
+            # The container may still exist: keep its state and spec so that it can be found and removed by hand.
+            return {**failed, "cleanup": {"removed": False, "kept": [str(bundle), str(state)],
+                                          "problem": f"runc delete --force {name} failed: {problem}",
+                                          "next": f"runc --root {state} delete --force {name}"}}
+        return {**failed, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+    cleanup = _cleanup(bundle, state, spec_path, keep=args.keep)
+    outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
+    return {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
+            "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:], "cleanup": cleanup}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--rootfs", required=True, help="an unpacked base image, as the kit's unpack-rootfs leaves it")
+    parser.add_argument("--bundle", required=True, help="a new folder for the OCI spec; refused if it exists")
+    parser.add_argument("--state", required=True, help="a new folder for runc's state; refused if it exists")
+    parser.add_argument("--dev", default="/dev", help=argparse.SUPPRESS)
+    parser.add_argument("--rehearse-device", help="a character device to stand in for the GPU, off a Jetson")
+    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--keep", action="store_true", help="leave the spec and state for inspection")
+    args = parser.parse_args(argv)
+    record = run(args)
+    print(json.dumps(record, indent=1))
+    return 0 if record["outcome"] == "PASS" else (3 if record["outcome"] == "REQUIRES_HARDWARE" else 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
