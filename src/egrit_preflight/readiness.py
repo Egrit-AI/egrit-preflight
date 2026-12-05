@@ -1,6 +1,7 @@
 """Inspect NVIDIA container prerequisites without running a container."""
 
 from . import outcomes as o, safe
+from .gpu_probe import CDI_DEVICE
 from .runner import run
 
 
@@ -30,9 +31,19 @@ def inspect_readiness(runner=run):
         summary = (f"No Docker daemon answered ({why}), so NVIDIA runtime registration was not read. "
                    "GPU device nodes passed into this environment are a separate fact: see device --inventory.")
     else:
-        summary = "NVIDIA runtime registration was not established; CDI configurations need their own check."
+        summary = "Selected Docker daemon did not establish NVIDIA runtime registration."
     checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE,
                           available_when=o.WHEN_DOCKER_CLI if result.not_found and not configured else None))
+    if usable and not configured:
+        listing = runner(["nvidia-ctk", "cdi", "list"], timeout=5)
+        complete = listing.returncode == 0 and not listing.timed_out and not listing.truncated
+        declared = complete and CDI_DEVICE in listing.stdout.splitlines()
+        checks.append(o.check(
+            "nvidia.cdi", o.PASS if declared else o.UNKNOWN,
+            f"Local CDI configuration lists {CDI_DEVICE}." if declared else
+            f"Local CDI configuration did not establish {CDI_DEVICE}.",
+            evidence=o.DECLARED if declared else o.NONE,
+        ))
     checks.append(o.check(
         "nvidia.gpu", o.REQUIRES_HARDWARE,
         "GPU visibility and execution require an explicit probe on the intended device.",

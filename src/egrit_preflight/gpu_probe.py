@@ -8,6 +8,8 @@ from .image import DIGEST_RE, valid_reference
 from .runner import run
 from .smoke import build_run_argv, daemon_problem, declared_volumes, _remove
 
+CDI_DEVICE = "nvidia.com/gpu=0"
+
 PROBE_CODE = """import ctypes,json,sys
 try:
     cuda = ctypes.CDLL("libcuda.so.1")
@@ -36,7 +38,7 @@ def build_probe_argv(ref, name, access, volumes):
         argv[runtime] = "nvidia"
         argv[argv.index("NVIDIA_VISIBLE_DEVICES=void")] = "NVIDIA_VISIBLE_DEVICES=0"
     else:
-        argv[entry:entry] = ["--device", "nvidia.com/gpu=0"]
+        argv[entry:entry] = ["--device", CDI_DEVICE]
     argv[entry:entry] = ["-e", "NVIDIA_DRIVER_CAPABILITIES=compute,utility"]
     return argv
 

@@ -25,6 +25,30 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual([c["outcome"] for c in result["checks"]], ["UNKNOWN", "UNKNOWN", "REQUIRES_HARDWARE"])
             self.assertEqual(result["checks"][0]["evidence"], "none")
 
+    def test_local_cdi_fallback_requires_a_complete_listing_of_the_probe_device(self):
+        from egrit_preflight.runner import CmdResult
+
+        cases = ((ok("nvidia.com/gpu=0\nnvidia.com/gpu=all\n"), True),
+                 (ok("nvidia.com/gpu=01\n"), False), (ok(""), False),
+                 (bad(stdout="nvidia.com/gpu=0"), False),
+                 (CmdResult([], 0, "nvidia.com/gpu=0", timed_out=True), False),
+                 (CmdResult([], 0, "nvidia.com/gpu=0", truncated=True), False))
+        for listing, declared in cases:
+            with self.subTest(listing=listing):
+                def runner(argv, timeout):
+                    self.assertEqual(timeout, 5)
+                    return {("nvidia-ctk", "--version"): ok("1.18"),
+                            ("docker", "info", "--format", "{{json .Runtimes}}"): ok('{"runc": {}}'),
+                            ("nvidia-ctk", "cdi", "list"): listing}[tuple(argv)]
+
+                record = inspect_readiness(runner)
+                checks = {c["id"]: c for c in record["checks"]}
+                self.assertEqual(checks["nvidia.cdi"]["outcome"], "PASS" if declared else "UNKNOWN")
+                self.assertEqual(checks["nvidia.cdi"]["evidence"], "declared" if declared else "none")
+                self.assertEqual(checks["nvidia.runtime"]["outcome"], "UNKNOWN")
+                self.assertEqual(checks["nvidia.gpu"]["outcome"], "REQUIRES_HARDWARE")
+                self.assertFalse(record["hardware_verified"])
+
     def test_cli_json_and_strict(self):
         device = {"software": {"jetpack": "6.2", "jetson_linux": "36.4.3"}}
         with patch.object(cli, "inspect_device", return_value=device):
