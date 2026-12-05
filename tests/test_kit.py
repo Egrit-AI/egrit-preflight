@@ -92,6 +92,18 @@ class RunKitTests(unittest.TestCase):
         return subprocess.run(["bash", str(SCRIPT), *args], cwd=self.work, env=self.env, capture_output=True,
                               text=True, timeout=600)
 
+    def test_unusable_timeout_refuses_before_recording_any_blocks(self):
+        tools = self.work / "tools"
+        tools.mkdir()
+        timeout = tools / "timeout"
+        timeout.write_text("#!/bin/sh\nexit 127\n")
+        timeout.chmod(0o755)
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        result = self.kit()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("timeout --kill-after", result.stderr)
+        self.assertFalse((self.work / "kit-results").exists())
+
     def test_syntax(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPT)]).returncode, 0)
 
@@ -105,6 +117,9 @@ class RunKitTests(unittest.TestCase):
         self.assertRegex(lines[-1], r"^sha256 [0-9a-f]{64} ")
         body = "".join(line + "\n" for line in lines[:-1])
         self.assertEqual(lines[-1].split()[1], hashlib.sha256(body.encode()).hexdigest())
+        doctor = results.split("=== doctor (", 1)[1].split("=== ", 1)[0]
+        self.assertIn("Environment (read from this process):", doctor)
+        self.assertIn("exit 0", doctor.splitlines())
         self.assertIn("=== observe", results)
         self.assertIn("SKIPPED: needs a Jetson", results)
         for block in ("doctor", "device", "inventory", "target", "assess", "pack", "verify", "engine", "reach",
