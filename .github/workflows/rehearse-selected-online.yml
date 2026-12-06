@@ -78,7 +78,8 @@ jobs:
           set -uo pipefail
           # A stand-in `runc` that overruns: it sleeps far past the outer limit, under a name that can be looked for.
           stub=$(mktemp -d)
-          printf '#!/bin/sh\nexec -a egrit-overrun-probe sleep 600\n' > "$stub/runc"
+          # Every call sleeps 601 s (a value nothing else uses), so `runc --version` and the run both overrun.
+          printf '#!/bin/sh\nexec sleep 601\n' > "$stub/runc"
           chmod +x "$stub/runc"
           gpu_dir=$(mktemp -d)
           start=$(date +%s)
@@ -87,12 +88,14 @@ jobs:
           echo "outer timeout returned $? after $(( $(date +%s) - start )) s"
           awk '/^=== /{b=$2} /^(exit [0-9]+|SKIPPED|TIMED OUT)/{printf "%-16s %s\n", b, substr($0,1,90)}' \
             "$gpu_dir/results/results.txt" 2>/dev/null || true
+          # The stand-in must actually have been running when the outer limit fired, or the test says nothing.
+          grep -q '^=== runc ' "$gpu_dir/results/results.txt" || echo "NOTE: the runc block never started"
           sleep 10
-          left=$(pgrep -fa 'egrit-overrun-probe|run-kit.sh|egrit_preflight' || true)
+          left=$(pgrep -fa 'sleep 601|run-kit.sh|egrit_preflight' || true)
           if [ -n "$left" ]; then
             echo "STILL RUNNING 10 s after the outer timeout returned:"
             echo "$left"
-            pkill -f 'egrit-overrun-probe' || true
+            pkill -f 'sleep 601' || true
           else
             echo "WHOLE TREE STOPPED: nothing from the kit is left 10 s after the outer timeout returned"
           fi
