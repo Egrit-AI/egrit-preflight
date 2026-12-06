@@ -17,11 +17,12 @@
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
 # `runc-gpu` starts it again with the GPU bound in and asks the CUDA driver for a device (runc_gpu.py).
 #
-# KIT_ONLY=gpu-container runs only the blocks of the GPU-in-our-own-container check, for a board session that keeps the
-# full kit offline: `device`, `fetch-rootfs` (the one network block it allows), `unpack-rootfs`, `rootfs`, `runc`,
-# `runc-gpu` and `capture`. Their limits add up to 840 seconds. No model is fetched, no engine is built, no registry is
-# asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused before anything
-# is recorded.
+# KIT_ONLY=gpu-container runs only the blocks of the GPU-in-our-own-container check, for a board session that keeps
+# the full kit offline: `device`, `fetch-rootfs` (the one network block it allows), `unpack-rootfs`, `rootfs`, `runc`,
+# `runc-gpu` and `capture`. Their per-command limits add up to 840 seconds; that bounds the commands, not the whole
+# elapsed time, which also includes the runner's own setup and sealing. No model is fetched, no engine is built, no
+# registry is asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused
+# before anything is recorded.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
 

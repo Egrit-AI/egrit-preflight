@@ -7,9 +7,11 @@ repository; entries after it refer to this repository.
 
 - Board kit: `KIT_ONLY=gpu-container` runs only the GPU-in-our-own-container blocks (`device`, `fetch-rootfs`,
   `unpack-rootfs`, `rootfs`, `runc`, `runc-gpu`, `capture`), so a session that keeps the full kit offline can still
-  run that check as its own bounded step: their limits add up to 840 seconds, the pinned base is the only file
-  fetched, and no model is fetched, no engine built, no registry asked and no image pulled. Any other `KIT_ONLY`
-  value is refused before anything is recorded. CI runs it with the network on, on native arm64. The kit's bytes
+  run that check as its own step: their per-command limits add up to 840 seconds (not an elapsed-time cap), the pinned
+  base is the only file fetched, and no model is fetched, no engine built, no registry asked and no image pulled. Any
+  other `KIT_ONLY` value is refused before anything is recorded. A results directory is bound to the selection that
+  made it: resuming it with a different selection, full to selected or selected to full, is refused before any
+  evidence changes; use a fresh `KIT_RESULTS`. CI runs it with the network on, on native arm64. The kit's bytes
   change, so a kit qualified for a release must be rebuilt.
 
 ## 0.5.0 (2026-12-06)
