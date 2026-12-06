@@ -19,8 +19,10 @@
 #
 # KIT_ONLY=gpu-container runs only the blocks of the GPU-in-our-own-container check, for a board session that keeps
 # the full kit offline: `device`, `fetch-rootfs` (the one network block it allows), `unpack-rootfs`, `rootfs`, `runc`,
-# `runc-gpu` and `capture`. Their per-command limits add up to 840 seconds; that bounds the commands, not the whole
-# elapsed time, which also includes the runner's own setup and sealing. No model is fetched, no engine is built, no
+# `runc-gpu` and `capture`. Their per-command limits add up to 870 seconds, and their stop-to-kill grace periods to
+# 85 more; that bounds the commands, not the runner's own setup and sealing. A stop of the kit itself (an outer
+# timeout, Ctrl-C) is passed on to the running block, which deletes any container it started within its grace period;
+# the log then ends with INTERRUPTED and no checksum line. No model is fetched, no engine is built, no
 # registry is asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused
 # before anything is recorded.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
@@ -120,6 +122,7 @@ else
   printf '%s\n' "$MODE" > "$RESULTS" || exit 1
 fi
 touch "$DONE"
+trap on_stop TERM INT HUP
 # Docker's client keeps state in ~/.docker; note it now so --clean can remove it if this run creates it.
 note_created "$HOME/.docker"
 
@@ -169,8 +172,13 @@ block() {
   if [ -n "$why" ]; then
     echo "SKIPPED: $why" >> "$RESULTS"
   else
-    timeout --kill-after=5 "$limit" "$@" >> "$RESULTS" 2>&1
+    # In the background with its pid noted, so that a stop of the kit itself reaches this block (on_stop). A block
+    # that starts a container is given KILL_AFTER seconds between its stop signal and SIGKILL, to delete it.
+    timeout --kill-after="${KILL_AFTER:-5}" "$limit" "$@" >> "$RESULTS" 2>&1 &
+    CURRENT=$!
+    wait "$CURRENT"
     local code=$?
+    CURRENT=""
     if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
       echo "TIMED OUT after ${limit}s" >> "$RESULTS"
     else
@@ -178,6 +186,23 @@ block() {
     fi
   fi
   printf '%s\n' "$name" >> "$DONE"
+}
+
+CURRENT=""
+on_stop() {
+  # The kit itself was told to stop (an outer timeout, Ctrl-C, a closed console). A block runs in a process group of
+  # its own, so it would not hear that: pass the stop on, wait while it cleans up within its own KILL_AFTER, and leave
+  # the block unmarked in done.txt. The log says so and is not sealed; a resumed run continues it.
+  trap '' TERM INT HUP
+  if [ -n "$CURRENT" ]; then
+    kill -TERM "$CURRENT" 2>/dev/null
+    wait "$CURRENT" 2>/dev/null
+    echo "INTERRUPTED: the kit was stopped during this block; it was told to stop and given its clean-up time" \
+      >> "$RESULTS"
+  fi
+  echo "INTERRUPTED: the kit was stopped; this log is partial and unsealed unless a resumed run seals it below" \
+    >> "$RESULTS"
+  exit 143
 }
 
 fetch() {
@@ -234,7 +259,10 @@ start_rootfs() {
 
 start_runc() {
   # The same base as a rootless OCI container: runc writes its default rootless spec, the kit sets the command.
-  local bundle="$1" state="$2"
+  # If stopped, the container this started is deleted on the way out (the block gives it KILL_AFTER=25 seconds).
+  local bundle="$1" state="$2" name="kit-$$"
+  trap 'exit 143' TERM INT HUP
+  trap 'timeout 20 runc --root "$state" delete --force "$name" >/dev/null 2>&1' EXIT
   mkdir -p -- "$bundle" "$state" || return 1
   cd -- "$bundle" || return 1
   rm -f config.json
@@ -244,7 +272,8 @@ spec = json.load(open(sys.argv[1]))
 spec["process"]["terminal"] = False
 spec["process"]["args"] = ["/bin/cat", "/etc/os-release"]
 json.dump(spec, open(sys.argv[1], "w"))' config.json || return 1
-  runc --root "$state" run "kit-$$"
+  runc --root "$state" run "$name" &
+  wait $!
 }
 export -f fetch reach unpack_rootfs start_rootfs start_runc
 export INPUTS
@@ -287,12 +316,16 @@ if [ -n "$ROOTFS_PIN" ]; then
   block unpack-rootfs 120 unshare,file:"$OUT/rootfs.tar.gz" -- bash -c 'unpack_rootfs "$1" "$2"' bash \
     "$OUT/rootfs.tar.gz" "$OUT/bundle/rootfs"
   block rootfs 30 unshare,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_rootfs "$1"' bash "$OUT/bundle/rootfs"
-  block runc 60 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_runc "$1" "$2"' bash \
+  KILL_AFTER=25 block runc 60 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- bash -c 'start_runc "$1" "$2"' bash \
     "$OUT/bundle" "$OUT/runc-state"
   # The same base under rootless runc with the GPU's device nodes and driver libraries bound in, and a CUDA driver
   # probe inside (#49). With no GPU node under /dev it starts nothing and says REQUIRES_HARDWARE.
-  block runc-gpu 120 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- python3 "$KIT_DIR/runc_gpu.py" \
-    --rootfs "$OUT/bundle/rootfs" --bundle "$OUT/gpu-bundle" --state "$OUT/runc-gpu-state"
+  # Its own --deadline (110 s, the last 30 held back to delete a container that did not finish) ends inside the
+  # block's 150 s; on a stop it gets 35 s to delete before SIGKILL. KIT_REHEARSE_DEVICE (a character device such as
+  # /dev/null) stands in for the GPU off a Jetson, to rehearse the run and its clean-up; a rehearsal never passes.
+  KILL_AFTER=35 block runc-gpu 150 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- python3 "$KIT_DIR/runc_gpu.py" \
+    --rootfs "$OUT/bundle/rootfs" --bundle "$OUT/gpu-bundle" --state "$OUT/runc-gpu-state" --deadline 110 \
+    ${KIT_REHEARSE_DEVICE:+--rehearse-device "$KIT_REHEARSE_DEVICE"}
 fi
 
 # An engine built on the board from a small public model, its build record written by Preflight, then compared.

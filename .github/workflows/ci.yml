@@ -268,6 +268,75 @@ jobs:
           if grep -q "TIMED OUT" "$r"; then echo "a block timed out"; exit 1; fi
           test ! -e "$KIT_RESULTS/model.onnx"
           bash scripts/run-kit.sh --clean
+      - name: Stop the GPU block mid-run, and time it out, with a slow stand-in runtime; nothing may be left
+        env:
+          KIT_INPUTS: examples/kit
+          EGRIT_PREFLIGHT: python -m egrit_preflight
+          PYTHONPATH: src
+          KIT_ONLY: gpu-container
+          KIT_REHEARSE_DEVICE: /dev/null
+        run: |
+          set -uo pipefail
+          # A harmless stand-in for runc that is slow at every step the GPU block uses: `spec` takes 2 s, a `run` with
+          # --bundle (the GPU block's) never finishes, and `delete --force` takes 3 s. It keeps each instance as a
+          # folder under --root, as runc does, and logs every call. The plain `runc` block's run (no --bundle) is quick.
+          stub="$RUNNER_TEMP/stub" && mkdir -p "$stub" && log="$RUNNER_TEMP/stub.log" && : > "$log"
+          cat > "$stub/runc" <<'SH'
+          #!/bin/bash
+          echo "$*" >> "$STUB_LOG"
+          root="" bundle="."
+          args=("$@")
+          for i in "${!args[@]}"; do
+            case "${args[$i]}" in --root) root="${args[$((i+1))]}" ;; --bundle) bundle="${args[$((i+1))]}" ;; esac
+          done
+          case " $* " in
+            *" spec "*) sleep 2; printf '{"process":{"args":["sh"],"env":[]},"mounts":[]}' > "$bundle/config.json" ;;
+            *" run "*)
+              name="${args[$((${#args[@]}-1))]}"; mkdir -p "$root/$name"
+              case " $* " in *" --bundle "*) exec sleep 605 ;; *) rmdir "$root/$name"; echo 'VERSION_ID="22.04"' ;; esac ;;
+            *" delete "*) sleep 3; name="${args[$((${#args[@]}-1))]}"; rmdir "$root/$name" 2>/dev/null; true ;;
+          esac
+          SH
+          chmod +x "$stub/runc"
+          export STUB_LOG="$log" PATH="$stub:$PATH"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          left() { ps -eo pid,pgid,etimes,args | grep -E 'sleep 605|run-kit.sh|runc_gpu.py' | grep -v grep || true; }
+          check() {  # check RESULTS-DIR: no process, no runc instance, a delete was asked for
+            sleep 5
+            if [ -n "$(left)" ]; then echo "STILL RUNNING:"; left; exit 1; fi
+            if [ -e "$1/runc-gpu-state" ] && find "$1/runc-gpu-state" -mindepth 1 | grep -q .; then
+              echo "a runc instance is left:"; find "$1/runc-gpu-state"; exit 1
+            fi
+            grep -q -- 'delete --force egrit-runc-gpu-' "$log" || { echo "no delete was asked for"; exit 1; }
+          }
+
+          # 1. Timed out by its own limit: the run hangs, the helper stops it within its deadline and deletes it.
+          one="$RUNNER_TEMP/stop-one" && start=$(date +%s)
+          KIT_RESULTS="$one" bash scripts/run-kit.sh; rc=$?
+          echo "timed-out run: exit $rc after $(( $(date +%s) - start )) s"
+          r="$one/results.txt"
+          awk '/^=== runc-gpu /{b=1} b' "$r" | head -60
+          awk '/^=== runc-gpu /{b=1; next} b && /^=== /{exit} b' "$r" > one.json.txt
+          grep -q '"outcome": "FAIL"' one.json.txt && grep -q '"rehearsal": true' one.json.txt
+          grep -q 'did not finish within' one.json.txt && grep -q '"removed": true' one.json.txt
+          if grep -q "TIMED OUT" "$r"; then echo "the block hit its own limit: the helper did not keep inside it"; exit 1; fi
+          check "$one"
+          tail -1 "$r" | grep -Eq '^sha256 [0-9a-f]{64} '
+
+          # 2. The kit itself stopped mid-run (the run sheet's outer timeout, shortened): the stop reaches the block.
+          : > "$log"
+          two="$RUNNER_TEMP/stop-two" && start=$(date +%s)
+          KIT_RESULTS="$two" timeout --kill-after=45s 30s bash scripts/run-kit.sh; rc=$?
+          echo "stopped run: outer timeout exit $rc after $(( $(date +%s) - start )) s"
+          r="$two/results.txt"
+          awk '/^=== runc-gpu /{b=1} b' "$r"
+          test "$rc" = 124
+          grep -q 'INTERRUPTED: the kit was stopped during this block' "$r"
+          tail -1 "$r" | grep -q '^INTERRUPTED:'
+          awk '/^=== runc-gpu /{b=1; next} b' "$r" | grep -q '"stopped": true'
+          awk '/^=== runc-gpu /{b=1; next} b' "$r" | grep -q '"removed": true'
+          check "$two"
+          echo "both stops left no process and no runc instance"
       - name: Rehearse a board that allows almost nothing
         # A container with every capability dropped, no new privileges, a small /dev/shm, an unprivileged user and
         # a Docker address nobody answers: the kit must still finish, time nothing out and clean up after itself.

@@ -1,6 +1,7 @@
 """Can a rootless container we start ourselves reach a Jetson's GPU, with no Docker? (#49, board kit #122)
 
-    python3 runc_gpu.py --rootfs ROOTFS --bundle DIR --state DIR [--rehearse-device PATH] [--timeout S] [--keep]
+    python3 runc_gpu.py --rootfs ROOTFS --bundle DIR --state DIR [--rehearse-device PATH] [--timeout S]
+                        [--deadline S] [--keep]
 
 Built for a board where the shell is someone else's container and no Docker daemon answers, as on the hosted Orin of
 2026-12-04 (Egrit #3044, session 1). It writes a rootless OCI spec from `runc spec --rootless`, adds to it:
@@ -21,6 +22,12 @@ says it was a rehearsal. A rehearsal can never PASS. `hardware_verified` is alwa
 Standard library only. It needs no root and never uses sudo. `--bundle` and `--state` must not exist yet: it creates
 them, and when it finishes removes them and nothing else, unless `--keep` is given. If a timed-out container cannot be
 deleted, both are kept and the record says how to remove it. The record's `cleanup` says what was removed.
+
+Time is bounded as a whole (Egrit #3540 review). `--deadline` (default 110 s) covers everything, and the last 30 s of it are held back
+for clean-up: library discovery, `runc spec` and `runc run` each get at most their own limit and never more than is left
+before that reserve, and a step that would start with nothing left is not started. If the container was started and
+did not finish, `runc delete --force` gets the reserve. A SIGTERM (as the kit's block timeout sends) is handled the same
+way: the named container is deleted within the reserve before the tool exits, and the record says it was stopped.
 """
 
 import argparse
@@ -30,11 +37,36 @@ import re
 import shlex
 import shutil
 import subprocess
+import signal
 import sys
 import sysconfig
+import time
 from pathlib import Path
 
 SCHEMA = "runc-gpu/1"
+CLEANUP_RESERVE = 30.0  # seconds held back from --deadline for `runc delete --force` and removing the folders
+
+
+class OutOfTime(Exception):
+    """The next step would start with no time left before the clean-up reserve."""
+
+
+class Stopped(Exception):
+    """A SIGTERM, SIGINT or SIGHUP arrived: delete what was started, then exit."""
+
+
+class Budget:
+    """What is left of --deadline before the clean-up reserve."""
+
+    def __init__(self, deadline, clock=time.monotonic):
+        self.clock = clock
+        self.end = clock() + deadline - CLEANUP_RESERVE
+
+    def limit(self, own, step):
+        left = self.end - self.clock()
+        if left <= 0:
+            raise OutOfTime(f"no time was left for {step} before the {CLEANUP_RESERVE:.0f} s clean-up reserve")
+        return min(own, left)
 HOST = "/opt/egrit-host"  # where the interpreter and its libraries appear inside the container
 
 # Where Jetson Linux keeps the user-space GPU driver, read from NVIDIA's Jetson Linux layout; only those present are
@@ -104,11 +136,11 @@ def driver_dirs(candidates=DRIVER_DIRS):
 LDD_LINE = re.compile(r"^\s*(?:\S+\s+=>\s+)?(/\S+)\s+\(0x[0-9a-f]+\)\s*$")
 
 
-def shared_libraries(binaries, ldd="ldd"):
+def shared_libraries(binaries, ldd="ldd", limit=lambda own, step: own):
     """The absolute paths of every library the given binaries load, read from ldd, and which of them is the loader."""
     libraries, loader = [], None
     for binary in binaries:
-        out = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=30)
+        out = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=limit(30, "ldd"))
         if out.returncode:
             raise RuntimeError(f"ldd could not read {binary}: {out.stderr.strip() or out.stdout.strip()}")
         for line in out.stdout.splitlines():
@@ -207,9 +239,11 @@ def _cleanup(bundle, state, spec_path, *, keep):
     return {"removed": not problems, "kept": [], "problem": "; ".join(problems) or None}
 
 
-def run(args, *, runner=subprocess.run):
+def run(args, *, runner=subprocess.run, clock=time.monotonic):
+    budget = Budget(args.deadline, clock)
     record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "rehearsal": False,
-              "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None}
+              "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None,
+              "deadline_s": args.deadline, "cleanup_reserve_s": CLEANUP_RESERVE}
     devices = gpu_devices(args.dev)
     if not devices and not args.rehearse_device:
         return {**record, "outcome": "REQUIRES_HARDWARE", "available_when": "a GPU device node exists under /dev",
@@ -227,9 +261,11 @@ def run(args, *, runner=subprocess.run):
     record["driver_dirs"] = drivers
     binary, stdlib, extensions = interpreter()
     try:
-        libraries, loader = shared_libraries([binary] + extensions)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        libraries, loader = shared_libraries([binary] + extensions, limit=budget.limit)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired, OutOfTime) as exc:
         return {**record, "reason": f"Could not list the interpreter's libraries: {exc}"}
+    except Stopped:
+        return {**record, "reason": "Stopped by a signal before any folder or container was made."}
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
     record["interpreter"] = {"binary": binary, "version": version, "loader": loader, "libraries": libraries}
     bundle, state = Path(args.bundle), Path(args.state)
@@ -248,37 +284,68 @@ def run(args, *, runner=subprocess.run):
             path.rmdir()
         return {**record, "reason": f"Could not create {path}: {exc}"}
     spec_path = bundle / "config.json"
-    made = runner(["runc", "spec", "--rootless", "--bundle", str(bundle)], capture_output=True, text=True, timeout=30)
-    if made.returncode:
-        return {**record, "reason": f"runc spec failed: {made.stderr.strip()}",
-                "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
-    base = json.loads(spec_path.read_text())
-    base["root"] = {"path": os.path.abspath(args.rootfs), "readonly": True}
-    spec = build_spec(base, devices=devices, libraries=libraries, loader=loader, binary=binary, stdlib=stdlib,
-                      drivers=drivers, version=version)
-    spec_path.write_text(json.dumps(spec, indent=1))
     name = f"egrit-runc-gpu-{os.getpid()}"
+    started = False
     try:
+        made = runner(["runc", "spec", "--rootless", "--bundle", str(bundle)], capture_output=True, text=True,
+                      timeout=budget.limit(30, "runc spec"))
+        if made.returncode:
+            return {**record, "reason": f"runc spec failed: {made.stderr.strip()}",
+                    "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+        base = json.loads(spec_path.read_text())
+        base["root"] = {"path": os.path.abspath(args.rootfs), "readonly": True}
+        spec = build_spec(base, devices=devices, libraries=libraries, loader=loader, binary=binary, stdlib=stdlib,
+                          drivers=drivers, version=version)
+        spec_path.write_text(json.dumps(spec, indent=1))
+        run_limit = budget.limit(args.timeout, "runc run")
+        started = True
         completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), name],
-                           capture_output=True, text=True, timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        failed = {**record, "outcome": "FAIL", "reason": f"The container did not finish within {args.timeout} s."}
-        try:
-            deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
-                             text=True, timeout=30)
-            problem = (deleted.stderr.strip() or f"exit {deleted.returncode}") if deleted.returncode else None
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            problem = str(exc) or type(exc).__name__
-        if problem:
-            # The container may still exist: keep its state and spec so that it can be found and removed by hand.
-            return {**failed, "cleanup": {"removed": False, "kept": [str(bundle), str(state)],
-                                          "problem": f"runc delete --force {name} failed: {problem}",
-                                          "next": f"runc --root {state} delete --force {name}"}}
-        return {**failed, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
-    cleanup = _cleanup(bundle, state, spec_path, keep=args.keep)
-    outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
-    return {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
-            "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:], "cleanup": cleanup}
+                           capture_output=True, text=True, timeout=run_limit)
+    except (subprocess.TimeoutExpired, OutOfTime, Stopped) as exc:
+        if isinstance(exc, Stopped):
+            failed = {**record, "outcome": "UNKNOWN", "stopped": True,
+                      "reason": "Stopped by a signal; what was started was deleted within the clean-up reserve."}
+        elif isinstance(exc, OutOfTime):
+            failed = {**record, "reason": f"Out of time: {exc}."}
+        elif started:
+            failed = {**record, "outcome": "FAIL", "reason": f"The container did not finish within {exc.timeout:g} s."}
+        else:
+            failed = {**record, "reason": f"runc spec did not finish within {exc.timeout:g} s."}
+        if not started:
+            return {**failed, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+        return {**failed, "cleanup": _delete_then_clean(runner, bundle, state, spec_path, name, keep=args.keep)}
+    # `runc run` returned, so the container has exited and runc has removed it. A stop that lands from here on only
+    # cuts the judging short; the folders are still removed.
+    try:
+        outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
+        result = {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
+                  "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:]}
+    except Stopped:
+        result = {**record, "stopped": True, "reason": "Stopped by a signal after the container had exited."}
+    return {**result, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+
+
+def _delete_then_clean(runner, bundle, state, spec_path, name, *, keep):
+    """A container was started and did not finish: delete it within the reserve, then remove the folders."""
+    try:
+        deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
+                         text=True, timeout=CLEANUP_RESERVE - 5)
+        problem = (deleted.stderr.strip() or f"exit {deleted.returncode}") if deleted.returncode else None
+    except (subprocess.TimeoutExpired, OSError, Stopped) as exc:
+        problem = str(exc) or type(exc).__name__
+    if problem:
+        # The container may still exist: keep its state and spec so that it can be found and removed by hand.
+        return {"removed": False, "kept": [str(bundle), str(state)],
+                "problem": f"runc delete --force {name} failed: {problem}",
+                "next": f"runc --root {state} delete --force {name}"}
+    return _cleanup(bundle, state, spec_path, keep=keep)
+
+
+def _on_signal(signum, frame):
+    # Only the first signal interrupts; during clean-up further ones are ignored, so the delete can finish.
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+    raise Stopped()
 
 
 def main(argv=None):
@@ -288,10 +355,21 @@ def main(argv=None):
     parser.add_argument("--state", required=True, help="a new folder for runc's state; refused if it exists")
     parser.add_argument("--dev", default="/dev", help=argparse.SUPPRESS)
     parser.add_argument("--rehearse-device", help="a character device to stand in for the GPU, off a Jetson")
-    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--timeout", type=float, default=60.0, help="the most `runc run` may take")
+    parser.add_argument("--deadline", type=float, default=110.0,
+                        help="the most the whole run may take, its last 30 s held back for clean-up")
     parser.add_argument("--keep", action="store_true", help="leave the spec and state for inspection")
     args = parser.parse_args(argv)
-    record = run(args)
+    if args.deadline <= CLEANUP_RESERVE:
+        parser.error(f"--deadline must be more than the {CLEANUP_RESERVE:.0f} s clean-up reserve")
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _on_signal)
+    try:
+        record = run(args)
+    except Stopped:
+        # Before anything was made, or during the removal of the folders: say so rather than end with a traceback.
+        record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "stopped": True,
+                  "reason": "Stopped by a signal outside the container's run; see the folders named in the kit log."}
     print(json.dumps(record, indent=1))
     return 0 if record["outcome"] == "PASS" else (3 if record["outcome"] == "REQUIRES_HARDWARE" else 1)
 

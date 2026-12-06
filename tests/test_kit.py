@@ -6,10 +6,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -314,6 +316,32 @@ class RunKitTests(unittest.TestCase):
         calls = seen.read_text().splitlines()
         self.assertTrue(calls)
         self.assertEqual(set(calls), {"host=unix:///var/run/docker.sock context="})
+
+    def test_stopping_the_kit_stops_the_running_block_and_leaves_an_unsealed_partial_log(self):
+        # A planted preflight whose `doctor` hangs far past this test, under a name nothing else uses.
+        tools = self.work / "tools"
+        tools.mkdir()
+        fake = tools / "fake-preflight"
+        fake.write_text('#!/bin/sh\n[ "$1" = doctor ] && exec sleep 603\nexit 0\n')
+        fake.chmod(0o755)
+        self.env["EGRIT_PREFLIGHT"] = str(fake)
+        kit = subprocess.Popen(["bash", str(SCRIPT)], cwd=self.work, env=self.env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        results = self.work / "kit-results" / "results.txt"
+        for _ in range(100):
+            if results.exists() and "=== doctor" in results.read_text():
+                break
+            time.sleep(0.1)
+        time.sleep(0.5)
+        kit.send_signal(signal.SIGTERM)
+        self.assertEqual(kit.wait(timeout=30), 143)
+        left = subprocess.run(["pgrep", "-f", "sleep 603"], capture_output=True, text=True)
+        self.assertEqual(left.stdout, "", "the block outlived the stop of the kit")
+        text = results.read_text()
+        self.assertIn("INTERRUPTED: the kit was stopped during this block", text)
+        self.assertTrue(text.rstrip().splitlines()[-1].startswith("INTERRUPTED:"))
+        self.assertNotRegex(text, r"(?m)^sha256 [0-9a-f]{64} ")
+        self.assertNotIn("doctor", (self.work / "kit-results" / "done.txt").read_text().split())
 
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()

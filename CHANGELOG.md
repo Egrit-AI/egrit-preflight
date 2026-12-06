@@ -3,6 +3,21 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- Board kit: a stopped or overrunning GPU block no longer leaves a container behind (Egrit #3540 review).
+  `runc_gpu.py` takes `--deadline` (default 110 s) for the whole run and holds its last 30 s back for clean-up:
+  library discovery, `runc spec` and `runc run` each get no more than is left before that reserve, a `runc spec` that
+  times out is cleaned up, and a SIGTERM deletes the named container within the reserve before the tool exits, with
+  `"stopped": true` in the record. In the kit the `runc-gpu` block's limit is 150 s, with 35 s from its stop signal to
+  SIGKILL, and the `runc` block deletes its own container if stopped (25 s). When the kit itself is stopped (an outer
+  timeout, Ctrl-C, a closed console), it passes the stop to the running block, waits for its clean-up, leaves it
+  unmarked in `done.txt`, and ends the log with `INTERRUPTED` and no checksum line. `KIT_REHEARSE_DEVICE` (a character
+  device such as `/dev/null`) stands in for the GPU off a Jetson to rehearse the run and its clean-up; a rehearsal
+  never passes. CI stops the GPU block both ways with a slow stand-in runtime on native arm64 and requires no process
+  and no runc instance to be left. `KIT_ONLY=gpu-container`'s per-command limits now add up to 870 s, with 85 s of
+  stop-to-kill grace.
+
 ## 0.5.1 (2026-12-06)
 
 The GPU-in-our-own-container check as a step of its own, for a board session that keeps the full kit offline.
