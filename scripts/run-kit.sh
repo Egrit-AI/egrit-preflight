@@ -257,12 +257,29 @@ start_rootfs() {
   unshare -Urm chroot "$1" /bin/cat /etc/os-release
 }
 
+stop_runc() {
+  # Delete the container, then ask runc whether it is gone; only "does not exist" counts. Both commands are killed
+  # if they ignore TERM (15+3 s and 3+1 s), so this ends within 22 s, inside the block's KILL_AFTER=25. The result
+  # is written to the log either way, and the state folder is left in place for anything not confirmed gone.
+  local state="$1" name="$2" code check
+  [ -d "$state" ] || return 0
+  timeout --kill-after=3 15 runc --root "$state" delete --force "$name" >/dev/null 2>&1
+  code=$?
+  check="$(timeout --kill-after=1 3 runc --root "$state" state "$name" 2>&1 >/dev/null)"
+  case $? in
+    0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2 ;;
+    *) case "$check" in
+         *"does not exist"*) echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
+         *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2 ;;
+       esac ;;
+  esac
+}
 start_runc() {
   # The same base as a rootless OCI container: runc writes its default rootless spec, the kit sets the command.
-  # If stopped, the container this started is deleted on the way out (the block gives it KILL_AFTER=25 seconds).
+  # On the way out, stopped or not, stop_runc deletes the container and logs whether runc confirms it is gone.
   local bundle="$1" state="$2" name="kit-$$"
   trap 'exit 143' TERM INT HUP
-  trap 'timeout 20 runc --root "$state" delete --force "$name" >/dev/null 2>&1' EXIT
+  trap 'stop_runc "$state" "$name"' EXIT
   mkdir -p -- "$bundle" "$state" || return 1
   cd -- "$bundle" || return 1
   rm -f config.json
@@ -275,7 +292,7 @@ json.dump(spec, open(sys.argv[1], "w"))' config.json || return 1
   runc --root "$state" run "$name" &
   wait $!
 }
-export -f fetch reach unpack_rootfs start_rootfs start_runc
+export -f fetch reach unpack_rootfs start_rootfs stop_runc start_runc
 export INPUTS
 
 case "$(uname -m)" in

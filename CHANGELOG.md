@@ -17,6 +17,14 @@ repository; entries after it refer to this repository.
   never passes. CI stops the GPU block both ways with a slow stand-in runtime on native arm64 and requires no process
   and no runc instance to be left. `KIT_ONLY=gpu-container`'s per-command limits now add up to 870 s, with 85 s of
   stop-to-kill grace.
+- Board kit: a deletion is reported as done only when runc confirms it (review of #160). After `runc delete --force`,
+  `runc state` is asked, and only its answer that the container does not exist counts; the exit status of the delete
+  does not. Otherwise `runc_gpu.py` reports `"deletion": "unconfirmed"` with the delete's and the check's results,
+  and keeps the state folder and the spec as evidence and as the way back to the container. The `runc` block's
+  clean-up kills a delete that ignores TERM (15 s, then 3 s to SIGKILL), checks the same way, and logs one
+  `runc clean-up:` line saying gone, still present or unconfirmed. CI adds a third case, a stand-in runtime whose
+  delete ignores TERM and removes nothing, and requires both blocks to report it as unconfirmed, keep the state and
+  leave no process; every assertion in that step now fails the step explicitly.
 
 ## 0.5.1 (2026-12-06)
 

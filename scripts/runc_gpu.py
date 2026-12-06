@@ -304,7 +304,8 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
     except (subprocess.TimeoutExpired, OutOfTime, Stopped) as exc:
         if isinstance(exc, Stopped):
             failed = {**record, "outcome": "UNKNOWN", "stopped": True,
-                      "reason": "Stopped by a signal; what was started was deleted within the clean-up reserve."}
+                      "reason": "Stopped by a signal; the container was deleted within the clean-up reserve "
+                                "if cleanup.deletion says confirmed."}
         elif isinstance(exc, OutOfTime):
             failed = {**record, "reason": f"Out of time: {exc}."}
         elif started:
@@ -326,19 +327,32 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
 
 
 def _delete_then_clean(runner, bundle, state, spec_path, name, *, keep):
-    """A container was started and did not finish: delete it within the reserve, then remove the folders."""
+    """A container was started and did not finish: delete it, confirm it is gone, and only then remove the folders.
+
+    The exit status of `runc delete` is not taken as proof. `runc state` is asked afterwards, and only its answer
+    that the container does not exist counts. Anything else leaves the deletion unconfirmed, and the state folder
+    (which is how the container is found again) and the spec are kept as evidence. Both steps fit in the reserve.
+    """
+    evidence = {"delete": None, "state_check": None}
     try:
         deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
-                         text=True, timeout=CLEANUP_RESERVE - 5)
-        problem = (deleted.stderr.strip() or f"exit {deleted.returncode}") if deleted.returncode else None
+                         text=True, timeout=CLEANUP_RESERVE - 12)
+        evidence["delete"] = {"exit": deleted.returncode, "stderr": deleted.stderr.strip()[-500:]}
     except (subprocess.TimeoutExpired, OSError, Stopped) as exc:
-        problem = str(exc) or type(exc).__name__
-    if problem:
+        evidence["delete"] = {"error": str(exc) or type(exc).__name__}
+    try:
+        checked = runner(["runc", "--root", str(state), "state", name], capture_output=True, text=True, timeout=5)
+        evidence["state_check"] = {"exit": checked.returncode, "stderr": checked.stderr.strip()[-500:]}
+        gone = checked.returncode != 0 and "does not exist" in checked.stderr
+    except (subprocess.TimeoutExpired, OSError, Stopped) as exc:
+        evidence["state_check"] = {"error": str(exc) or type(exc).__name__}
+        gone = False
+    if not gone:
         # The container may still exist: keep its state and spec so that it can be found and removed by hand.
-        return {"removed": False, "kept": [str(bundle), str(state)],
-                "problem": f"runc delete --force {name} failed: {problem}",
-                "next": f"runc --root {state} delete --force {name}"}
-    return _cleanup(bundle, state, spec_path, keep=keep)
+        return {"removed": False, "deletion": "unconfirmed", "evidence": evidence, "kept": [str(bundle), str(state)],
+                "problem": f"runc did not confirm that {name} is gone after delete --force",
+                "next": f"runc --root {state} delete --force {name}; then runc --root {state} state {name}"}
+    return {**_cleanup(bundle, state, spec_path, keep=keep), "deletion": "confirmed", "evidence": evidence}
 
 
 def _on_signal(signum, frame):
