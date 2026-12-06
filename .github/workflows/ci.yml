@@ -363,7 +363,7 @@ jobs:
           echo "failed clean-up: exit $rc after $(( $(date +%s) - start )) s"
           r="$three/results.txt"
           awk '/^=== runc /{b=1} b' "$r" | head -80
-          has "$r" 'runc clean-up: delete exit 124; kit-[0-9]* is STILL PRESENT under .* (deletion unconfirmed)'
+          has "$r" 'runc clean-up: delete exit 137; kit-[0-9]* is STILL PRESENT under .* (deletion unconfirmed)'
           gpu_record "$r" > three.json.txt
           for want in '"deletion": "unconfirmed"' '"removed": false' '"kept": \[' 'did not finish within'; do
             has three.json.txt "$want"

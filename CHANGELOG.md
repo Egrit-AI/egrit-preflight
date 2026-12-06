@@ -22,7 +22,8 @@ repository; entries after it refer to this repository.
   does not. Otherwise `runc_gpu.py` reports `"deletion": "unconfirmed"` with the delete's and the check's results,
   and keeps the state folder and the spec as evidence and as the way back to the container. The `runc` block's
   clean-up kills a delete that ignores TERM (15 s, then 3 s to SIGKILL), checks the same way, and logs one
-  `runc clean-up:` line saying gone, still present or unconfirmed. CI adds a third case, a stand-in runtime whose
+  `runc clean-up:` line saying gone, still present or unconfirmed. (In 0.5.1 that block's exit trap read the function's
+  local variables after they were gone, so its delete never ran; the values are now bound when the trap is set.) CI adds a third case, a stand-in runtime whose
   delete ignores TERM and removes nothing, and requires both blocks to report it as unconfirmed, keep the state and
   leave no process; every assertion in that step now fails the step explicitly.
 

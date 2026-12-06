@@ -279,7 +279,10 @@ start_runc() {
   # On the way out, stopped or not, stop_runc deletes the container and logs whether runc confirms it is gone.
   local bundle="$1" state="$2" name="kit-$$"
   trap 'exit 143' TERM INT HUP
-  trap 'stop_runc "$state" "$name"' EXIT
+  # The values are bound now: the trap runs after this function returns, when its locals are gone (they were empty in
+  # 0.5.1, so that delete never ran; found by CI on #160).
+  # shellcheck disable=SC2064
+  trap "stop_runc $(printf '%q %q' "$state" "$name")" EXIT
   mkdir -p -- "$bundle" "$state" || return 1
   cd -- "$bundle" || return 1
   rm -f config.json
