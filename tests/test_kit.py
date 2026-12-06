@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -192,6 +193,7 @@ class RunKitTests(unittest.TestCase):
         (inputs / "pinned-references.json").write_text(json.dumps(pins))
         out = self.work / "kit-results"
         out.mkdir()
+        (out / "results.txt").write_text("KIT_MODE only= offline=0\n")
         # Every block but the two fetches is marked done, so nothing else runs and no host is contacted.
         (out / "done.txt").write_text("".join(name + "\n" for name in (
             "doctor", "device", "inventory", "observe", "container-readiness", "target", "assess", "pack", "verify",
@@ -217,6 +219,101 @@ class RunKitTests(unittest.TestCase):
         out, results = self.fetching_kit(model_sha256="f" * 64)
         self.assertEqual(results.count("REFUSED:"), 2, results)
         self.assertFalse((out / "model.onnx").exists())
+
+    def test_gpu_container_runs_only_its_own_blocks(self):
+        self.env["KIT_ONLY"] = "gpu-container"
+        result = self.kit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        results = (self.work / "kit-results" / "results.txt").read_text()
+        ran = re.findall(r"^=== (\S+) ", results, re.M)
+        self.assertEqual(ran, ["device", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc", "runc-gpu", "capture"])
+        # Offline here, so the one network block says why it fetched nothing, and nothing after it starts a container.
+        self.assertIn("SKIPPED: KIT_OFFLINE is set, so nothing is fetched", results)
+        for name in ("fetch-model", "build-engine", "image", "gpu-probe", "reach"):
+            self.assertNotIn(f"=== {name} ", results)
+        self.assertRegex(results.splitlines()[-1], r"^sha256 [0-9a-f]{64} ")
+
+    def test_an_unknown_selection_is_refused_before_anything_is_recorded(self):
+        self.env["KIT_ONLY"] = "everything"
+        result = self.kit()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("KIT_ONLY=everything", result.stderr)
+        self.assertFalse((self.work / "kit-results").exists())
+
+    def test_changing_selection_preserves_existing_results_and_checkpoint(self):
+        out = self.work / "kit-results"
+        for first, second in (("", "gpu-container"), ("gpu-container", "")):
+            with self.subTest(first=first):
+                self.env["KIT_ONLY"] = first
+                self.assertEqual(self.kit().returncode, 0)
+                files = (out / "results.txt", out / "done.txt", out / "created.txt")
+                original = [path.read_bytes() for path in files]
+                self.env["KIT_ONLY"] = second
+                result = self.kit()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("fresh KIT_RESULTS", result.stderr)
+                self.assertEqual([path.read_bytes() for path in files], original)
+                self.env["KIT_ONLY"] = first
+                self.assertEqual(self.kit().returncode, 0)
+                self.assertEqual([path.read_bytes() for path in files], original)
+                self.assertEqual(self.kit("--clean").returncode, 0)
+
+    def test_changing_offline_mode_preserves_existing_results_and_checkpoint(self):
+        out = self.work / "kit-results"
+        self.env["KIT_ONLY"] = "gpu-container"
+        self.assertEqual(self.kit().returncode, 0)
+        self.assertEqual((out / "results.txt").read_text().splitlines()[0], "KIT_MODE only=gpu-container offline=1")
+        files = (out / "results.txt", out / "done.txt", out / "created.txt")
+        original = [path.read_bytes() for path in files]
+        # Offline then online: the blocks skipped offline are in done.txt and must not count as run.
+        del self.env["KIT_OFFLINE"]
+        result = self.kit()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("fresh KIT_RESULTS", result.stderr)
+        self.assertEqual([path.read_bytes() for path in files], original)
+        # Online then offline, from a log the online run would have started.
+        self.assertEqual(self.kit("--clean").returncode, 0)
+        out.mkdir()
+        online = {"results.txt": b"KIT_MODE only=gpu-container offline=0\n=== device (limit 30s)\nexit 0\n",
+                  "done.txt": b"device\n"}
+        for name, data in online.items():
+            (out / name).write_bytes(data)
+        self.env["KIT_OFFLINE"] = "1"
+        result = self.kit()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, online)
+
+    def test_unidentified_checkpoints_require_fresh_results(self):
+        # An old offline fetch may already be marked done. Its mode cannot be proved.
+        out = self.work / "kit-results"
+        out.mkdir()
+        (out / "done.txt").write_bytes(b"fetch-rootfs\n")
+        del self.env["KIT_OFFLINE"]
+        for header in (None, "=== doctor (limit 60s)", "KIT_ONLY=gpu-container"):
+            with self.subTest(header=header):
+                if header is not None:
+                    (out / "results.txt").write_text(header + "\n")
+                prior = {f.name: f.read_bytes() for f in out.iterdir()}
+                for selection in ("", "gpu-container"):
+                    self.env["KIT_ONLY"] = selection
+                    result = self.kit()
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("fresh KIT_RESULTS", result.stderr)
+                    self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, prior)
+
+    def test_gpu_container_capture_asks_only_this_boards_docker_socket(self):
+        tools = self.work / "tools"
+        tools.mkdir()
+        seen = self.work / "docker-env.txt"
+        docker = tools / "docker"
+        docker.write_text(f'#!/bin/sh\necho "host=${{DOCKER_HOST-}} context=${{DOCKER_CONTEXT-}}" >> {seen}\nexit 1\n')
+        docker.chmod(0o755)
+        self.env.update(PATH=f"{tools}:{self.env['PATH']}", KIT_ONLY="gpu-container",
+                        DOCKER_HOST="tcp://192.0.2.1:2376", DOCKER_CONTEXT="remote")
+        self.assertEqual(self.kit().returncode, 0)
+        calls = seen.read_text().splitlines()
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {"host=unix:///var/run/docker.sock context="})
 
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()

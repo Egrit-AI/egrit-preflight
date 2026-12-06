@@ -16,8 +16,30 @@
 # The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
 # `runc-gpu` starts it again with the GPU bound in and asks the CUDA driver for a device (runc_gpu.py).
+#
+# KIT_ONLY=gpu-container runs only the blocks of the GPU-in-our-own-container check, for a board session that keeps
+# the full kit offline: `device`, `fetch-rootfs` (the one network block it allows), `unpack-rootfs`, `rootfs`, `runc`,
+# `runc-gpu` and `capture`. Their per-command limits add up to 840 seconds; that bounds the commands, not the whole
+# elapsed time, which also includes the runner's own setup and sealing. No model is fetched, no engine is built, no
+# registry is asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused
+# before anything is recorded.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
+
+case "${KIT_ONLY:-}" in
+  ""|gpu-container) ;;
+  *) echo "run-kit.sh: KIT_ONLY=${KIT_ONLY} is not a selection this kit knows (only gpu-container)" >&2; exit 2 ;;
+esac
+
+selected() {
+  # Whether block NAME runs under KIT_ONLY. With KIT_ONLY unset, every block runs.
+  case "${KIT_ONLY:-}" in
+    "") return 0 ;;
+    gpu-container)
+      case "$1" in device|fetch-rootfs|unpack-rootfs|rootfs|runc|runc-gpu|capture) return 0 ;; esac ;;
+  esac
+  return 1
+}
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${KIT_RESULTS:-$PWD/kit-results}"
@@ -84,6 +106,19 @@ if [ ! -d "$OUT" ]; then
   mkdir -p -- "$OUT"
   printf '%s\n' "$OUT" > "$CREATED"
 fi
+# The checkpoint is valid only for the mode that produced it: the selection and whether the network was off. A new
+# run records both before the first block. Older checkpoints cannot prove which network setting produced them.
+MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)"
+if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
+  first=""
+  if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
+  if [ "$first" != "$MODE" ]; then
+    echo "Cannot verify this checkpoint for $MODE. Use a fresh KIT_RESULTS directory." >&2
+    exit 2
+  fi
+else
+  printf '%s\n' "$MODE" > "$RESULTS" || exit 1
+fi
 touch "$DONE"
 # Docker's client keeps state in ~/.docker; note it now so --clean can remove it if this run creates it.
 note_created "$HOME/.docker"
@@ -117,6 +152,7 @@ block() {
   # block NAME SECONDS NEEDS -- COMMAND...   NEEDS is a comma-separated list of the needs `missing` knows.
   local name="$1" limit="$2" needs="$3" need why=""
   shift 4
+  selected "$name" || return 0
   if grep -Fxq -- "$name" "$DONE"; then
     return 0
   fi
@@ -276,7 +312,14 @@ if [ -n "$REF" ]; then
 fi
 
 # One bundle of the read-only results that can leave the board, where this Preflight has `capture`.
-block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
+if [ "${KIT_ONLY:-}" = gpu-container ]; then
+  # Capture's readiness step asks Docker which runtimes it has. Pin that to this board's own socket, whatever
+  # DOCKER_HOST or a Docker context says, so the selection reaches no network beyond the pinned base.
+  block capture 180 help:capture:--paste -- \
+    env -u DOCKER_CONTEXT DOCKER_HOST=unix:///var/run/docker.sock "${P[@]}" capture -d "$OUT/capture"
+else
+  block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
+fi
 
 # One hash line over everything above it, so a copied result can be checked.
 if ! tail -n 1 "$RESULTS" | grep -q '^sha256 '; then
