@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from egrit_preflight import cli
+from egrit_preflight.context import summary
+from egrit_preflight.runner import CmdResult
 from egrit_preflight.inventory import collect_inventory
 from tests.fakes import FakeRunner, ok, bad
 
@@ -63,6 +65,42 @@ class InventoryTests(unittest.TestCase):
                 fact = self.collect(power=output)["inventory"]["facts"]["power_mode"]
                 self.assertEqual(fact["value"], expected)
                 self.assertEqual(fact["status"], "observed" if expected else "unknown")
+
+    def test_opencv_build_information(self):
+        header = "General configuration for OpenCV 4.12.0-dev =====================================\n"
+        yes = "  NVIDIA CUDA: YES (ver 12.6, CUFFT CUBLAS)\n"
+        no = "  NVIDIA CUDA: NO\n"
+        for result, version, cuda in (
+            (ok(header + yes + "  Install to: /private/build/path"), "4.12.0-dev", True),
+            (ok(header + no), "4.12.0-dev", False),
+            (ok(header), "4.12.0-dev", None),
+            (ok(header + yes + no), "4.12.0-dev", None),
+            (ok(header + "  NVIDIA CUDA: requested"), "4.12.0-dev", None),
+            (ok(header + yes + header), None, None),
+            (ok(yes), None, None),
+            (bad(stdout=header + yes), None, None),
+            (CmdResult([], 0, header + yes, truncated=True), None, None),
+            (CmdResult([], 0, header + yes, timed_out=True), None, None),
+        ):
+            with self.subTest(result=result):
+                def runner(argv, timeout):
+                    if argv == ["opencv_version", "--verbose"]:
+                        self.assertEqual(timeout, 5)
+                        return result
+                    return bad()
+                with tempfile.TemporaryDirectory() as directory:
+                    record = collect_inventory(runner, Path(directory))
+                facts = record["inventory"]["facts"]
+                self.assertEqual(facts["opencv_version"]["value"], version)
+                self.assertIs(facts["opencv_cuda_build"]["value"], cuda)
+                self.assertEqual(facts["opencv_cuda_build"]["status"], "unknown" if cuda is None else "observed")
+                if cuda is not None:
+                    self.assertEqual(facts["opencv_cuda_build"]["scope"], "environment")
+                self.assertNotIn("/private/build/path", json.dumps(record))
+                summary_text = "\n".join(summary(facts))
+                self.assertEqual("OpenCV" in summary_text, cuda is False)
+                if cuda is False:
+                    self.assertIn("OpenCV CUDA operations require a CUDA-enabled OpenCV build", summary_text)
 
     def test_memory_reports_only_single_bounded_values(self):
         for output, total in (

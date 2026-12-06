@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Device inventory records the visible OpenCV version and its explicit CUDA build setting (#115).
+
 ## 0.5.0 (2026-12-06)
 
 What the first run on hardware asked for: commands that describe where they are before they judge, a record that
