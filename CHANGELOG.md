@@ -9,10 +9,13 @@ repository; entries after it refer to this repository.
   `unpack-rootfs`, `rootfs`, `runc`, `runc-gpu`, `capture`), so a session that keeps the full kit offline can still
   run that check as its own step: their per-command limits add up to 840 seconds (not an elapsed-time cap), the pinned
   base is the only file fetched, and no model is fetched, no engine built, no registry asked and no image pulled. Any
-  other `KIT_ONLY` value is refused before anything is recorded. A results directory is bound to the selection that
-  made it: resuming it with a different selection, full to selected or selected to full, is refused before any
-  evidence changes; use a fresh `KIT_RESULTS`. CI runs it with the network on, on native arm64. The kit's bytes
-  change, so a kit qualified for a release must be rebuilt.
+  other `KIT_ONLY` value is refused before anything is recorded. A results log now starts with its mode (`KIT_MODE
+  only=... offline=...`): resuming a directory with a different selection or a different `KIT_OFFLINE` setting is
+  refused before any evidence changes, so blocks skipped offline are never taken as run; use a fresh `KIT_RESULTS`. A
+  log from an earlier kit resumes only as a full run. In this selection capture's Docker query is pinned to the
+  board's own socket (`unix:///var/run/docker.sock`), whatever `DOCKER_HOST` or a Docker context says, so the pinned
+  base is the only network call. CI runs it with the network on, on native arm64. The kit's bytes change, so a kit
+  qualified for a release must be rebuilt.
 
 ## 0.5.0 (2026-12-06)
 

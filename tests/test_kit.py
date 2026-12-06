@@ -257,6 +257,56 @@ class RunKitTests(unittest.TestCase):
                 self.assertEqual([path.read_bytes() for path in files], original)
                 self.assertEqual(self.kit("--clean").returncode, 0)
 
+    def test_changing_offline_mode_preserves_existing_results_and_checkpoint(self):
+        out = self.work / "kit-results"
+        self.env["KIT_ONLY"] = "gpu-container"
+        self.assertEqual(self.kit().returncode, 0)
+        self.assertEqual((out / "results.txt").read_text().splitlines()[0], "KIT_MODE only=gpu-container offline=1")
+        files = (out / "results.txt", out / "done.txt", out / "created.txt")
+        original = [path.read_bytes() for path in files]
+        # Offline then online: the blocks skipped offline are in done.txt and must not count as run.
+        del self.env["KIT_OFFLINE"]
+        result = self.kit()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("fresh KIT_RESULTS", result.stderr)
+        self.assertEqual([path.read_bytes() for path in files], original)
+        # Online then offline, from a log the online run would have started.
+        self.assertEqual(self.kit("--clean").returncode, 0)
+        out.mkdir()
+        online = {"results.txt": b"KIT_MODE only=gpu-container offline=0\n=== device (limit 30s)\nexit 0\n",
+                  "done.txt": b"device\n"}
+        for name, data in online.items():
+            (out / name).write_bytes(data)
+        self.env["KIT_OFFLINE"] = "1"
+        result = self.kit()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, online)
+
+    def test_a_log_from_an_earlier_kit_resumes_only_as_a_full_run(self):
+        out = self.work / "kit-results"
+        out.mkdir()
+        earlier = {"results.txt": b"=== doctor (limit 60s)\nexit 0\n", "done.txt": b"doctor\n"}
+        for name, data in earlier.items():
+            (out / name).write_bytes(data)
+        self.env["KIT_ONLY"] = "gpu-container"
+        result = self.kit()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, earlier)
+
+    def test_gpu_container_capture_asks_only_this_boards_docker_socket(self):
+        tools = self.work / "tools"
+        tools.mkdir()
+        seen = self.work / "docker-env.txt"
+        docker = tools / "docker"
+        docker.write_text(f'#!/bin/sh\necho "host=${{DOCKER_HOST-}} context=${{DOCKER_CONTEXT-}}" >> {seen}\nexit 1\n')
+        docker.chmod(0o755)
+        self.env.update(PATH=f"{tools}:{self.env['PATH']}", KIT_ONLY="gpu-container",
+                        DOCKER_HOST="tcp://192.0.2.1:2376", DOCKER_CONTEXT="remote")
+        self.assertEqual(self.kit().returncode, 0)
+        calls = seen.read_text().splitlines()
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {"host=unix:///var/run/docker.sock context="})
+
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()
         for word in ("sudo ", "docker login", "read -s", "password"):

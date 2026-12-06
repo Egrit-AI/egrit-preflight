@@ -106,19 +106,22 @@ if [ ! -d "$OUT" ]; then
   mkdir -p -- "$OUT"
   printf '%s\n' "$OUT" > "$CREATED"
 fi
-# The checkpoint is valid only for the selection that produced it. Existing
-# logs without a selection header belong to the original full-kit mode.
+# The checkpoint is valid only for the mode that produced it: the selection and whether the network was off. A new
+# run's log starts with that mode; resuming with another mode is refused before anything changes. A log without the
+# line is from a kit before this one: it resumes only as a full run, as it did then.
+MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)"
 if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
   first=""
   if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
-  previous=""
-  case "$first" in "KIT_ONLY="*) previous=${first#KIT_ONLY=} ;; esac
-  if [ "$previous" != "${KIT_ONLY:-}" ]; then
-    echo "Kit selection differs from this run. Use a fresh KIT_RESULTS directory." >&2
+  case "$first" in
+    "KIT_MODE "*) [ "$first" = "$MODE" ] ;;
+    *) [ -z "${KIT_ONLY:-}" ] ;;
+  esac || {
+    echo "Kit mode ($MODE) differs from the run in this KIT_RESULTS directory. Use a fresh KIT_RESULTS directory." >&2
     exit 2
-  fi
-elif [ -n "${KIT_ONLY:-}" ]; then
-  printf 'KIT_ONLY=%s\n' "$KIT_ONLY" > "$RESULTS" || exit 1
+  }
+else
+  printf '%s\n' "$MODE" > "$RESULTS" || exit 1
 fi
 touch "$DONE"
 # Docker's client keeps state in ~/.docker; note it now so --clean can remove it if this run creates it.
@@ -313,7 +316,14 @@ if [ -n "$REF" ]; then
 fi
 
 # One bundle of the read-only results that can leave the board, where this Preflight has `capture`.
-block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
+if [ "${KIT_ONLY:-}" = gpu-container ]; then
+  # Capture's readiness step asks Docker which runtimes it has. Pin that to this board's own socket, whatever
+  # DOCKER_HOST or a Docker context says, so the selection reaches no network beyond the pinned base.
+  block capture 180 help:capture:--paste -- \
+    env -u DOCKER_CONTEXT DOCKER_HOST=unix:///var/run/docker.sock "${P[@]}" capture -d "$OUT/capture"
+else
+  block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
+fi
 
 # One hash line over everything above it, so a copied result can be checked.
 if ! tail -n 1 "$RESULTS" | grep -q '^sha256 '; then
