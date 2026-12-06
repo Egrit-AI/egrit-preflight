@@ -171,6 +171,31 @@ class ExitCodesAndOptions(unittest.TestCase):
         self.assertNotIn("Traceback", err)
         self.assertNotIn("/home/bob", err)
 
+    def test_a_closed_reader_is_not_an_internal_error(self):
+        class ClosedPipe(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError(32, "Broken pipe")
+
+        err = io.StringIO()
+        code = cli.main(["target", "--jetpack", "6.2"], out=ClosedPipe(), err=err)
+        self.assertEqual(code, 141)
+        self.assertNotIn("internal error", err.getvalue())
+
+    def test_piping_into_a_reader_that_stops_early_is_quiet(self):
+        import os
+        import subprocess
+        import sys
+        env = dict(os.environ, PYTHONPATH=str(Path(cli.__file__).resolve().parents[1]))
+        env.pop("PYTHONUNBUFFERED", None)
+        for args in (["target", "--jetpack", "6.2"], ["--help"]):
+            with self.subTest(args=args):
+                proc = subprocess.Popen([sys.executable, "-m", "egrit_preflight", *args],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                proc.stdout.close()
+                _, err = proc.communicate(timeout=60)
+                self.assertEqual(err, b"")
+                self.assertEqual(proc.returncode, 141)
+
     def test_debug_env_shows_the_traceback(self):
         class Boom:
             def __call__(self, argv, timeout=30.0):

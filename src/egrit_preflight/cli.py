@@ -261,6 +261,20 @@ def _consent_refusal(args, err):
 def main(argv=None, out=None, err=None, **hooks):
     """hooks (runner=...) let tests replace the subprocess runner."""
     out, err = out or sys.stdout, err or sys.stderr
+    try:
+        try:
+            return _main(argv, out, err, hooks)
+        finally:
+            # Small writes, including argparse help, can stay buffered until interpreter shutdown.
+            if out is sys.stdout:
+                out.flush()
+    except BrokenPipeError:
+        if out is sys.stdout:
+            _silence(out)
+        return 141
+
+
+def _main(argv, out, err, hooks):
     words = list(sys.argv[1:] if argv is None else argv)
     if len(words) == 1 and words[0] in BARE_USAGE:
         print(BARE_USAGE[words[0]](), file=err)
@@ -282,6 +296,8 @@ def main(argv=None, out=None, err=None, **hooks):
     except KeyboardInterrupt:
         print("egrit-preflight: interrupted", file=err)
         return 130
+    except BrokenPipeError:
+        raise
     except Exception as exc:
         # A crash must not look like a failed check (exit 1). Set EGRIT_PREFLIGHT_DEBUG=1 for the traceback.
         if os.environ.get("EGRIT_PREFLIGHT_DEBUG"):
@@ -474,6 +490,18 @@ def _engine_record(args, out, err, hooks):
         out.write(text)
         unknown = [name for name, fact in built["facts"].items() if fact["value"] is None]
     return 3 if args.strict and unknown else 0
+
+
+def _silence(stream):
+    try:
+        fileno = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        with open(os.devnull, "wb") as devnull:
+            os.dup2(devnull.fileno(), fileno)
+    except OSError:
+        pass
 
 
 def _run(args, out, err, hooks):
