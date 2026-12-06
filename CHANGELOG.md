@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Board kit: `KIT_ONLY=gpu-container` runs only the GPU-in-our-own-container blocks (`device`, `fetch-rootfs`,
+  `unpack-rootfs`, `rootfs`, `runc`, `runc-gpu`, `capture`), so a session that keeps the full kit offline can still
+  run that check as its own bounded step: their limits add up to 840 seconds, the pinned base is the only file
+  fetched, and no model is fetched, no engine built, no registry asked and no image pulled. Any other `KIT_ONLY`
+  value is refused before anything is recorded. CI runs it with the network on, on native arm64. The kit's bytes
+  change, so a kit qualified for a release must be rebuilt.
+
 ## 0.5.0 (2026-12-06)
 
 What the first run on hardware asked for: commands that describe where they are before they judge, a record that
