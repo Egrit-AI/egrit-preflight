@@ -97,7 +97,10 @@ class InventoryTests(unittest.TestCase):
                 if cuda is not None:
                     self.assertEqual(facts["opencv_cuda_build"]["scope"], "environment")
                 self.assertNotIn("/private/build/path", json.dumps(record))
-                self.assertEqual("OpenCV" in "\n".join(summary(facts)), cuda is False)
+                summary_text = "\n".join(summary(facts))
+                self.assertEqual("OpenCV" in summary_text, cuda is False)
+                if cuda is False:
+                    self.assertIn("OpenCV CUDA operations require a CUDA-enabled OpenCV build", summary_text)
 
     def test_memory_reports_only_single_bounded_values(self):
         for output, total in (
