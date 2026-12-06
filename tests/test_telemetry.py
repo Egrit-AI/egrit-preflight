@@ -26,10 +26,10 @@ def _logfile(argv):
     return argv[argv.index("--logfile") + 1]
 
 
-def tegrastats(stdout="", log="", code=124, timed_out=True, stderr="", not_found=False):
-    """A scripted tegrastats: writes `log` to the --logfile path it is given and answers with `stdout`."""
+def tegrastats(stdout="", log=None, code=124, timed_out=True, stderr="", not_found=False):
+    """A scripted tegrastats; None leaves no log, while an empty string writes a readable empty log."""
     def answer(argv):
-        if log:
+        if log is not None:
             Path(_logfile(argv)).write_text(log)
         return CmdResult(argv, code, stdout, stderr, timed_out, 0.01, not_found)
     return answer
@@ -76,16 +76,25 @@ class TelemetryTests(unittest.TestCase):
         facts, _ = telemetry(tegrastats(stdout=SAMPLE))
         self.assertIs(facts["telemetry"]["value"], True)
 
-    def test_buffered_pipe_with_nothing_flushed_is_false_never_a_hang(self):
-        facts, _ = telemetry(tegrastats())
+    def test_buffered_pipe_and_empty_readable_log_are_observed_false(self):
+        facts, _ = telemetry(tegrastats(log=""))
         fact = facts["telemetry"]
         self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
         self.assertEqual(fact["reason"], f"no output within {context.TELEMETRY_SECONDS} seconds")
 
-    def test_unparseable_output_is_false(self):
-        facts, _ = telemetry(tegrastats(stdout="tegrastats: something else entirely\n"))
-        self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["reason"]),
-                         (False, "output did not parse as a tegrastats record"))
+    def test_unparseable_output_with_readable_log_is_observed_false(self):
+        facts, _ = telemetry(tegrastats(stdout="tegrastats: something else entirely\n", log=""))
+        fact = facts["telemetry"]
+        self.assertEqual((fact["value"], fact["status"], fact["reason"]),
+                         (False, "observed", "output did not parse as a tegrastats record"))
+
+    def test_missing_log_without_a_recognisable_stdout_record_is_unknown(self):
+        for stdout in ("", "tegrastats: something else entirely\n"):
+            with self.subTest(stdout=bool(stdout)):
+                facts, _ = telemetry(tegrastats(stdout=stdout))
+                fact = facts["telemetry"]
+                self.assertEqual((fact["value"], fact["status"]), (None, "unknown"))
+                self.assertIn("tegrastats log was unavailable", fact["reason"])
 
     def test_permission_denied_is_false_with_that_reason(self):
         facts, _ = telemetry(tegrastats(code=1, timed_out=False, stderr="open /sys/...: Permission denied"))
@@ -99,7 +108,8 @@ class TelemetryTests(unittest.TestCase):
 
     def test_summary_lines(self):
         cases = ((tegrastats(log=SAMPLE), "  [ok] Read board telemetry: tegrastats readable"),
-                 (tegrastats(), "  [x] Read board telemetry: tegrastats is present but not readable here"),
+                 (tegrastats(log=""), "  [x] Read board telemetry: tegrastats is present but not readable here"),
+                 (tegrastats(), "  [!] Read board telemetry: tegrastats log was unavailable"),
                  (None, "  [!] Read board telemetry: tegrastats not found"))
         for rule, expected in cases:
             facts, _ = telemetry(rule, executable=rule is not None)
@@ -127,7 +137,8 @@ class ReapingTests(unittest.TestCase):
             started = time.monotonic()
             fact = context._telemetry(run, Path("/"), scratch)
             self.assertLess(time.monotonic() - started, context.TELEMETRY_SECONDS + 10)
-            self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
+            self.assertEqual((fact["value"], fact["status"]), (None, "unknown"))
+            self.assertIn("tegrastats log was unavailable", fact["reason"])
             pid = int(pidfile.read_text())
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
