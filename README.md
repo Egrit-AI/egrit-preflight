@@ -288,6 +288,11 @@ unknown reason where unavailable. Conflicting installed runtime versions stay un
 the visible installation. GPU execution is a separate check.
 
 `device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
+A local `opencv_version --verbose` query reports `opencv_version` and `opencv_cuda_build`
+for the library used by that executable. The runner waits up to five seconds for the child to exit.
+Draining stdout and stderr can take additional time. Missing or ambiguous CUDA settings stay unknown. The
+query runs no GPU workload and retains only the parsed version and build setting.
+
 The additional `inventory` object has a collection timestamp and collection context. A detected container is
 labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
 its installation. The command reads fixed local files and bounded package/power-mode queries. With

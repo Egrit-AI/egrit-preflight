@@ -197,7 +197,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual([c for c in runner.calls if c[0] == "sudo"], [["sudo", "-n", "true"]])
 
     def test_only_read_only_queries_are_run(self):
-        allowed = {("dpkg-query", "-W"), ("nvpmodel", "-q"), ("sudo", "-n")}
+        allowed = {("dpkg-query", "-W"), ("nvpmodel", "-q"), ("opencv_version", "--verbose"), ("sudo", "-n")}
         opened = []
         real_open = os.open
 
