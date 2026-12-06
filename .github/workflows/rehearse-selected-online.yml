@@ -13,9 +13,6 @@ on:
         default: '0.5.1'
         required: true
         type: string
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/rehearse-selected-online.yml"]
 permissions:
   contents: read
 jobs:
