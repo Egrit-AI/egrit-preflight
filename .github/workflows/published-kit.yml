@@ -56,7 +56,14 @@ jobs:
           result() { awk -v b="$1" '$0 ~ "^=== "b" " {f=1; next} f && /^=== /{exit} f && /^exit /{print; exit}' "$r"; }
           if grep -q "TIMED OUT" "$r"; then echo "a block timed out"; exit 1; fi
           if grep -q "^REFUSED" "$r"; then echo "a fetched file was not the pinned one"; exit 1; fi
-          for b in doctor device inventory container-readiness capture fetch-rootfs unpack-rootfs rootfs runc; do
+          # An x86_64 host without an ARM64 handler is told so by doctor, correctly; that one failure, and only it, is allowed.
+          if [ "$(result doctor)" != "exit 0" ]; then
+            fails=$(awk '/^=== doctor /{f=1; next} f && /^=== /{exit} f && /\[FAIL\]/' "$r")
+            test "$RUNNER_ARCH" = X64 && test "$(printf '%s\n' "$fails" | wc -l)" = 1 &&
+              printf '%s\n' "$fails" | grep -q '\[FAIL\] arm64.execution: x86_64 Linux without an enabled QEMU aarch64 handler' ||
+              { echo "doctor: $(result doctor)"; printf '%s\n' "$fails"; exit 1; }
+          fi
+          for b in device inventory container-readiness capture fetch-rootfs unpack-rootfs rootfs runc; do
             test "$(result "$b")" = "exit 0" || { echo "$b: $(result "$b")"; exit 1; }
           done
           grep -q 'VERSION_ID="22.04"' "$r"
