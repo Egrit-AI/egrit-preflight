@@ -312,7 +312,7 @@ jobs:
 
           # 1. Timed out by its own limit: the run hangs, the helper stops it within its deadline and deletes it.
           one="$RUNNER_TEMP/stop-one" && start=$(date +%s)
-          KIT_RESULTS="$one" bash scripts/run-kit.sh; rc=$?
+          rc=0; KIT_RESULTS="$one" bash scripts/run-kit.sh || rc=$?
           echo "timed-out run: exit $rc after $(( $(date +%s) - start )) s"
           r="$one/results.txt"
           awk '/^=== runc-gpu /{b=1} b' "$r" | head -60
@@ -326,7 +326,7 @@ jobs:
           # 2. The kit itself stopped mid-run (the run sheet's outer timeout, shortened): the stop reaches the block.
           : > "$log"
           two="$RUNNER_TEMP/stop-two" && start=$(date +%s)
-          KIT_RESULTS="$two" timeout --kill-after=45s 30s bash scripts/run-kit.sh; rc=$?
+          rc=0; KIT_RESULTS="$two" timeout --kill-after=45s 30s bash scripts/run-kit.sh || rc=$?
           echo "stopped run: outer timeout exit $rc after $(( $(date +%s) - start )) s"
           r="$two/results.txt"
           awk '/^=== runc-gpu /{b=1} b' "$r"
