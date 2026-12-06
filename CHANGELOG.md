@@ -6,6 +6,12 @@ repository; entries after it refer to this repository.
 ## Unreleased
 
 - Device inventory records the visible OpenCV version and its explicit CUDA build setting (#115).
+
+## 0.5.0 (2026-12-06)
+
+What the first run on hardware asked for: commands that describe where they are before they judge, a record that
+can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
+
 - A reader that stops early (for example `egrit-preflight device --inventory | head -1`) no longer produces
   "internal error (BrokenPipeError)": the command exits quietly with 141, as a shell reports for a broken pipe.
 - Board kit: a `runc-gpu` block and `scripts/runc_gpu.py` (#49), shipped in the kit. On a board with no Docker
@@ -18,12 +24,9 @@ repository; entries after it refer to this repository.
   `--state` must not exist yet: it creates them and removes only those, and keeps both, with the command to finish
   the job, if a timed-out container cannot be deleted. CI rehearses it on native arm64. Not verified on hardware: the device and folder list is declared from the Jetson
   Linux layout, not observed. The kit's bytes change, so a kit already qualified for a release must be rebuilt.
-
-## 0.5.0 (2026-12-05)
-
-What the first run on hardware asked for: commands that describe where they are before they judge, a record that
-can leave the machine, and a board kit that assumes no Docker. See [the release notes](docs/releases/v0.5.0.md).
-
+- `device --container-readiness` reads the local CDI configuration when the NVIDIA Container Toolkit answers and
+  Docker's runtime registration is unknown: a bounded `nvidia-ctk cdi list`, graded declared, keeping no raw device
+  list (#144). GPU execution still needs hardware.
 - The package and report producer version is 0.5.0; synthetic report fixtures are regenerated with it. Their check
   values are unchanged.
 
