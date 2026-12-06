@@ -6,7 +6,8 @@ repository; entries after it refer to this repository.
 ## Unreleased
 
 - Device inventory records the visible OpenCV version and its explicit CUDA build setting (#115).
-
+- A reader that stops early (for example `egrit-preflight device --inventory | head -1`) no longer produces
+  "internal error (BrokenPipeError)": the command exits quietly with 141, as a shell reports for a broken pipe.
 - Board kit: a `runc-gpu` block and `scripts/runc_gpu.py` (#49), shipped in the kit. On a board with no Docker
   daemon, it starts the pinned Ubuntu base under rootless `runc` with the GPU's character devices (`nvidia*`, `nvhost-*`,
   `nvmap`, `nvsciipc` and `/dev/nvgpu/`; never `nvme*` storage) and the Jetson Linux driver folders that exist bound in, checks inside that each node arrived as a
