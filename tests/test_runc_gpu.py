@@ -26,7 +26,7 @@ def done(stdout="", returncode=0, stderr=""):
 
 def args(**overrides):
     base = dict(rootfs="/nonexistent", bundle="/nonexistent", state="/nonexistent", dev="/nonexistent",
-                rehearse_device=None, timeout=10.0, keep=False)
+                rehearse_device=None, timeout=10.0, deadline=110.0, keep=False)
     base.update(overrides)
     return SimpleNamespace(**base)
 
@@ -234,7 +234,10 @@ class FolderTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.calls = []
 
-    def runner(self, run_result=None, delete_code=0, delete_raises=None):
+    def runner(self, run_result=None, delete_code=0, delete_raises=None, delete_removes=None, state_raises=None):
+        """A stand-in runc. `runc state` answers from the folder runc keeps per container under --root, so a delete
+        is confirmed only if the container is really gone. By default a delete that exits 0 removes it."""
+        removes = (delete_code == 0 and not delete_raises) if delete_removes is None else delete_removes
         def fake(argv, **kwargs):
             self.calls.append(argv)
             if argv[1] == "spec":
@@ -247,9 +250,17 @@ class FolderTests(unittest.TestCase):
                     raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
                 return run_result
             if "delete" in argv:
+                if removes:
+                    (self.state / argv[-1]).rmdir()
                 if delete_raises:
                     raise delete_raises
                 return done(returncode=delete_code, stderr="container still running" if delete_code else "")
+            if "state" in argv:
+                if state_raises:
+                    raise state_raises
+                if (self.state / argv[-1]).exists():
+                    return done('{"status": "running"}')
+                return done(returncode=1, stderr=f'container "{argv[-1]}" does not exist')
             raise AssertionError(argv)
         return fake
 
@@ -303,7 +314,8 @@ class FolderTests(unittest.TestCase):
         cleanup = record["cleanup"]
         self.assertFalse(cleanup["removed"])
         self.assertEqual(cleanup["kept"], [str(self.bundle), str(self.state)])
-        self.assertIn("container still running", cleanup["problem"])
+        self.assertEqual(cleanup["deletion"], "unconfirmed")
+        self.assertIn("container still running", cleanup["evidence"]["delete"]["stderr"])
         self.assertIn("delete --force", cleanup["next"])
         self.assertTrue(any(self.state.iterdir()), "the container's state must survive for recovery")
         self.assertTrue((self.bundle / "config.json").exists())
@@ -312,6 +324,28 @@ class FolderTests(unittest.TestCase):
         record = self.go(self.runner(None, delete_raises=subprocess.TimeoutExpired(["runc"], 30)))
         self.assertFalse(record["cleanup"]["removed"])
         self.assertTrue(self.state.is_dir())
+
+    def test_a_delete_that_exits_0_but_leaves_the_container_is_unconfirmed(self):
+        """An exit status is not proof (review of #160 at 3a29aa5): runc state must say the container is gone."""
+        record = self.go(self.runner(None, delete_code=0, delete_removes=False))
+        cleanup = record["cleanup"]
+        self.assertFalse(cleanup["removed"])
+        self.assertEqual(cleanup["deletion"], "unconfirmed")
+        self.assertEqual(cleanup["evidence"]["delete"]["exit"], 0)
+        self.assertEqual(cleanup["evidence"]["state_check"]["exit"], 0)
+        self.assertTrue(any(self.state.iterdir()), "the state that finds the container must be kept")
+        self.assertTrue((self.bundle / "config.json").is_file(), "the spec is kept as evidence")
+
+    def test_a_state_check_that_cannot_run_leaves_the_deletion_unconfirmed(self):
+        record = self.go(self.runner(None, delete_code=0, state_raises=subprocess.TimeoutExpired(["runc"], 5)))
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertIn("error", record["cleanup"]["evidence"]["state_check"])
+        self.assertTrue(self.state.is_dir())
+
+    def test_a_hung_delete_is_confirmed_only_by_the_state_check(self):
+        gone = self.go(self.runner(None, delete_raises=subprocess.TimeoutExpired(["runc"], 18), delete_removes=True))
+        self.assertEqual(gone["cleanup"]["deletion"], "confirmed")
+        self.assertIn("error", gone["cleanup"]["evidence"]["delete"])
 
     def test_a_timeout_whose_delete_succeeds_cleans_up(self):
         record = self.go(self.runner(None, delete_code=0))
@@ -325,6 +359,104 @@ class FolderTests(unittest.TestCase):
         self.assertFalse(record["cleanup"]["removed"])
         self.assertIn("denied", record["cleanup"]["problem"])
 
+
+
+class TimeBoundTests(unittest.TestCase):
+    """--deadline bounds the whole run and keeps a clean-up reserve (Egrit #3540 review)."""
+
+    setUp = FolderTests.setUp
+
+    def clocked_runner(self, *, hang=(), stop_on=None, delete_takes=0.0):
+        """Every step listed in `hang` uses its whole timeout; the clock moves by what each step took."""
+        self.now, self.timeouts = [0.0], []
+
+        def fake(argv, **kwargs):
+            self.calls.append(argv)
+            step = "spec" if argv[1] == "spec" else next(s for s in ("run", "delete", "state") if s in argv)
+            self.timeouts.append((step, kwargs.get("timeout")))
+            if step == stop_on:
+                raise runc_gpu.Stopped()
+            if step in hang:
+                self.now[0] += kwargs["timeout"]
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            if step == "spec":
+                (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
+                    json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+                return done()
+            if step == "run":
+                (self.state / argv[-1]).mkdir()
+                return done('{"error": "x"}', 2)
+            if step == "state":
+                self.now[0] += 1.0
+                if (self.state / argv[-1]).exists():
+                    return done('{"status": "running"}')
+                return done(returncode=1, stderr=f'container "{argv[-1]}" does not exist')
+            self.now[0] += delete_takes
+            if (self.state / argv[-1]).exists():
+                (self.state / argv[-1]).rmdir()
+            return done()
+        return fake
+
+    def go_clocked(self, runner, **overrides):
+        options = dict(rootfs=str(self.tmp / "rootfs"), bundle=str(self.bundle), state=str(self.state),
+                       rehearse_device="/dev/null", timeout=60.0, deadline=110.0)
+        options.update(overrides)
+        return runc_gpu.run(args(**options), runner=runner, clock=lambda: self.now[0])
+
+    def test_a_hung_run_and_its_delete_fit_inside_the_deadline(self):
+        record = self.go_clocked(self.clocked_runner(hang=("run",), delete_takes=runc_gpu.CLEANUP_RESERVE - 12))
+        self.assertEqual(record["outcome"], "FAIL")
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertEqual(record["cleanup"]["deletion"], "confirmed")
+        self.assertEqual([s for s, _ in self.timeouts], ["spec", "run", "delete", "state"])
+        self.assertLessEqual(sum(t for s, t in self.timeouts if s in ("delete", "state")), runc_gpu.CLEANUP_RESERVE)
+        self.assertLessEqual(self.now[0], 110.0)
+
+    def test_a_step_never_gets_more_than_is_left(self):
+        start = [0.0]
+        budget = runc_gpu.Budget(110.0, clock=lambda: start[0])
+        self.assertEqual(budget.limit(60, "runc run"), 60)
+        start[0] = 50.0
+        self.assertEqual(budget.limit(60, "runc run"), 30.0)
+        start[0] = 80.0
+        with self.assertRaises(runc_gpu.OutOfTime):
+            budget.limit(60, "runc run")
+
+    def test_no_time_left_starts_no_container(self):
+        def slow_spec(argv, **kwargs):
+            self.calls.append(argv)
+            (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
+                json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+            self.now[0] += 85.0  # spec returned, but the run would start inside the reserve
+            return done()
+        self.now = [0.0]
+        record = self.go_clocked(slow_spec)
+        self.assertEqual(record["outcome"], "UNKNOWN")
+        self.assertIn("no time was left for runc run", record["reason"])
+        self.assertEqual([c[1] for c in self.calls], ["spec"])
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertFalse(self.state.exists())
+
+    def test_a_spec_that_times_out_is_cleaned_up_and_nothing_is_deleted(self):
+        record = self.go_clocked(self.clocked_runner(hang=("spec",)))
+        self.assertEqual(record["outcome"], "UNKNOWN")
+        self.assertIn("runc spec did not finish", record["reason"])
+        self.assertEqual([s for s, _ in self.timeouts], ["spec"])
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertFalse(self.bundle.exists())
+
+    def test_a_stop_during_the_run_deletes_the_container_within_the_reserve(self):
+        record = self.go_clocked(self.clocked_runner(stop_on="run"))
+        self.assertEqual(record["outcome"], "UNKNOWN")
+        self.assertTrue(record["stopped"])
+        self.assertEqual([s for s, _ in self.timeouts], ["spec", "run", "delete", "state"])
+        self.assertLessEqual(dict(self.timeouts)["delete"] + dict(self.timeouts)["state"], runc_gpu.CLEANUP_RESERVE)
+        self.assertTrue(record["cleanup"]["removed"])
+
+    def test_a_deadline_inside_the_reserve_is_refused(self):
+        with self.assertRaises(SystemExit):
+            with mock.patch("sys.stderr"):
+                runc_gpu.main(["--rootfs", "x", "--bundle", "y", "--state", "z", "--deadline", "30"])
 
 if __name__ == "__main__":
     unittest.main()

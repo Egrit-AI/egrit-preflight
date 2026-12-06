@@ -3,6 +3,30 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- Board kit: a stopped or overrunning GPU block no longer leaves a container behind (Egrit #3540 review).
+  `runc_gpu.py` takes `--deadline` (default 110 s) for the whole run and holds its last 30 s back for clean-up:
+  library discovery, `runc spec` and `runc run` each get no more than is left before that reserve, a `runc spec` that
+  times out is cleaned up, and a SIGTERM deletes the named container within the reserve before the tool exits, with
+  `"stopped": true` in the record. In the kit the `runc-gpu` block's limit is 150 s, with 35 s from its stop signal to
+  SIGKILL, and the `runc` block deletes its own container if stopped (25 s). When the kit itself is stopped (an outer
+  timeout, Ctrl-C, a closed console), it passes the stop to the running block, waits for its clean-up, leaves it
+  unmarked in `done.txt`, and ends the log with `INTERRUPTED` and no checksum line. `KIT_REHEARSE_DEVICE` (a character
+  device such as `/dev/null`) stands in for the GPU off a Jetson to rehearse the run and its clean-up; a rehearsal
+  never passes. CI stops the GPU block both ways with a slow stand-in runtime on native arm64 and requires no process
+  and no runc instance to be left. `KIT_ONLY=gpu-container`'s per-command limits now add up to 870 s, with 85 s of
+  stop-to-kill grace.
+- Board kit: a deletion is reported as done only when runc confirms it (review of #160). After `runc delete --force`,
+  `runc state` is asked, and only its answer that the container does not exist counts; the exit status of the delete
+  does not. Otherwise `runc_gpu.py` reports `"deletion": "unconfirmed"` with the delete's and the check's results,
+  and keeps the state folder and the spec as evidence and as the way back to the container. The `runc` block's
+  clean-up kills a delete that ignores TERM (15 s, then 3 s to SIGKILL), checks the same way, and logs one
+  `runc clean-up:` line saying gone, still present or unconfirmed. (In 0.5.1 that block's exit trap read the function's
+  local variables after they were gone, so its delete never ran; the values are now bound when the trap is set.) CI adds a third case, a stand-in runtime whose
+  delete ignores TERM and removes nothing, and requires both blocks to report it as unconfirmed, keep the state and
+  leave no process; every assertion in that step now fails the step explicitly.
+
 ## 0.5.1 (2026-12-06)
 
 The GPU-in-our-own-container check as a step of its own, for a board session that keeps the full kit offline.
