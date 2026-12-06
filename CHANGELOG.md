@@ -3,7 +3,10 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
-## Unreleased
+## 0.5.2 (2026-12-06)
+
+A stopped or overrunning GPU block leaves no container behind, and a deletion counts only when runc confirms it.
+See [the release notes](docs/releases/v0.5.2.md).
 
 - Board kit: a stopped or overrunning GPU block no longer leaves a container behind (Egrit #3540 review).
   `runc_gpu.py` takes `--deadline` (default 110 s) for the whole run and holds its last 30 s back for clean-up:
