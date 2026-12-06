@@ -193,6 +193,7 @@ class RunKitTests(unittest.TestCase):
         (inputs / "pinned-references.json").write_text(json.dumps(pins))
         out = self.work / "kit-results"
         out.mkdir()
+        (out / "results.txt").write_text("KIT_MODE only= offline=0\n")
         # Every block but the two fetches is marked done, so nothing else runs and no host is contacted.
         (out / "done.txt").write_text("".join(name + "\n" for name in (
             "doctor", "device", "inventory", "observe", "container-readiness", "target", "assess", "pack", "verify",
@@ -282,16 +283,23 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, online)
 
-    def test_a_log_from_an_earlier_kit_resumes_only_as_a_full_run(self):
+    def test_unidentified_checkpoints_require_fresh_results(self):
+        # An old offline fetch may already be marked done. Its mode cannot be proved.
         out = self.work / "kit-results"
         out.mkdir()
-        earlier = {"results.txt": b"=== doctor (limit 60s)\nexit 0\n", "done.txt": b"doctor\n"}
-        for name, data in earlier.items():
-            (out / name).write_bytes(data)
-        self.env["KIT_ONLY"] = "gpu-container"
-        result = self.kit()
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, earlier)
+        (out / "done.txt").write_bytes(b"fetch-rootfs\n")
+        del self.env["KIT_OFFLINE"]
+        for header in (None, "=== doctor (limit 60s)", "KIT_ONLY=gpu-container"):
+            with self.subTest(header=header):
+                if header is not None:
+                    (out / "results.txt").write_text(header + "\n")
+                prior = {f.name: f.read_bytes() for f in out.iterdir()}
+                for selection in ("", "gpu-container"):
+                    self.env["KIT_ONLY"] = selection
+                    result = self.kit()
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("fresh KIT_RESULTS", result.stderr)
+                    self.assertEqual({f.name: f.read_bytes() for f in out.iterdir()}, prior)
 
     def test_gpu_container_capture_asks_only_this_boards_docker_socket(self):
         tools = self.work / "tools"

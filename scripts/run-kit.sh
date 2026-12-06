@@ -107,19 +107,15 @@ if [ ! -d "$OUT" ]; then
   printf '%s\n' "$OUT" > "$CREATED"
 fi
 # The checkpoint is valid only for the mode that produced it: the selection and whether the network was off. A new
-# run's log starts with that mode; resuming with another mode is refused before anything changes. A log without the
-# line is from a kit before this one: it resumes only as a full run, as it did then.
+# run records both before the first block. Older checkpoints cannot prove which network setting produced them.
 MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)"
 if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
   first=""
   if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
-  case "$first" in
-    "KIT_MODE "*) [ "$first" = "$MODE" ] ;;
-    *) [ -z "${KIT_ONLY:-}" ] ;;
-  esac || {
-    echo "Kit mode ($MODE) differs from the run in this KIT_RESULTS directory. Use a fresh KIT_RESULTS directory." >&2
+  if [ "$first" != "$MODE" ]; then
+    echo "Cannot verify this checkpoint for $MODE. Use a fresh KIT_RESULTS directory." >&2
     exit 2
-  }
+  fi
 else
   printf '%s\n' "$MODE" > "$RESULTS" || exit 1
 fi

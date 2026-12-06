@@ -12,7 +12,7 @@ repository; entries after it refer to this repository.
   other `KIT_ONLY` value is refused before anything is recorded. A results log now starts with its mode (`KIT_MODE
   only=... offline=...`): resuming a directory with a different selection or a different `KIT_OFFLINE` setting is
   refused before any evidence changes, so blocks skipped offline are never taken as run; use a fresh `KIT_RESULTS`. A
-  log from an earlier kit resumes only as a full run. In this selection capture's Docker query is pinned to the
+  log from an earlier kit lacks the network setting and also requires a fresh directory. In this selection capture's Docker query is pinned to the
   board's own socket (`unix:///var/run/docker.sock`), whatever `DOCKER_HOST` or a Docker context says, so the pinned
   base is the only network call. CI runs it with the network on, on native arm64. The kit's bytes change, so a kit
   qualified for a release must be rebuilt.
