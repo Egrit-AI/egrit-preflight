@@ -336,7 +336,7 @@ class ConsumerAllowlist(unittest.TestCase):
     def test_the_view_carries_what_the_importer_needs(self):
         view = contract.allowlisted_view(json.loads(valid()["pass-observed"]))
         self.assertEqual(view["schema_version"], "1")
-        self.assertEqual(view["tool"], {"name": "egrit-preflight", "version": "0.5.0"})
+        self.assertEqual(view["tool"], {"name": "egrit-preflight", "version": "0.5.1"})
         self.assertIn("timestamp", view)
         self.assertEqual(view["image"]["digest"], "sha256:" + "a" * 64)
         self.assertEqual(view["host"]["execution_mode"], "linux-arm64-native")

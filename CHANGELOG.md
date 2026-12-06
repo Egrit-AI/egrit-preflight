@@ -3,10 +3,12 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
-## Unreleased
+## 0.5.1 (2026-12-06)
+
+The GPU-in-our-own-container check as a step of its own, for a board session that keeps the full kit offline.
+See [the release notes](docs/releases/v0.5.1.md).
 
 - Device inventory records the visible OpenCV version and its explicit CUDA build setting (#115).
-
 - Board kit: `KIT_ONLY=gpu-container` runs only the GPU-in-our-own-container blocks (`device`, `fetch-rootfs`,
   `unpack-rootfs`, `rootfs`, `runc`, `runc-gpu`, `capture`), so a session that keeps the full kit offline can still
   run that check as its own step: their per-command limits add up to 840 seconds (not an elapsed-time cap), the pinned
@@ -14,10 +16,10 @@ repository; entries after it refer to this repository.
   other `KIT_ONLY` value is refused before anything is recorded. A results log now starts with its mode (`KIT_MODE
   only=... offline=...`): resuming a directory with a different selection or a different `KIT_OFFLINE` setting is
   refused before any evidence changes, so blocks skipped offline are never taken as run; use a fresh `KIT_RESULTS`. A
-  log from an earlier kit lacks the network setting and also requires a fresh directory. In this selection capture's Docker query is pinned to the
-  board's own socket (`unix:///var/run/docker.sock`), whatever `DOCKER_HOST` or a Docker context says, so the pinned
-  base is the only network call. CI runs it with the network on, on native arm64. The kit's bytes change, so a kit
-  qualified for a release must be rebuilt.
+  log from an earlier kit lacks the network setting and also requires a fresh directory. In this selection capture's
+  Docker query is pinned to the board's own socket (`unix:///var/run/docker.sock`), whatever `DOCKER_HOST` or a Docker
+  context says, so the pinned base is the only network call. CI runs it with the network on, on native arm64. The
+  kit's bytes change, so a kit qualified for a release must be rebuilt.
 
 ## 0.5.0 (2026-12-06)
 

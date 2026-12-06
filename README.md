@@ -2,11 +2,11 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Version 0.5.0.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
+**Version 0.5.1.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
 change it), `capture` writes one bundle of results that can leave a machine with no export path, `engine --record`
 writes the build record where the engine is built, and a board kit that assumes no Docker is published beside the
 wheel. The
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.5.0.md) name the qualified wheel and kit.
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.5.1.md) name the qualified wheel and kit.
 
 The CLI works and is tested, including real linux/arm64 container runs in CI. **It has now run on Jetson hardware**:
 on 2026-12-04, the published 0.3.0 and 0.4.0 wheels ran on a hosted Jetson Orin Nano developer kit (Jetson Linux
