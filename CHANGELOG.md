@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Device inventory records the visible OpenCV version and its explicit CUDA build setting (#115).
+
 - Board kit: `KIT_ONLY=gpu-container` runs only the GPU-in-our-own-container blocks (`device`, `fetch-rootfs`,
   `unpack-rootfs`, `rootfs`, `runc`, `runc-gpu`, `capture`), so a session that keeps the full kit offline can still
   run that check as its own step: their per-command limits add up to 840 seconds (not an elapsed-time cap), the pinned

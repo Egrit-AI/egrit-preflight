@@ -39,6 +39,28 @@ def _memory_bytes(text, field):
     return value if value < 2**64 else None
 
 
+def _opencv_build(runner):
+    source = "opencv_version --verbose"
+    version = cuda = None
+    result = runner(["opencv_version", "--verbose"], timeout=5)
+    if result.returncode == 0 and not result.timed_out and not result.truncated:
+        lines = [line.strip(" \t") for line in result.stdout.replace("\r\n", "\n").split("\n")]
+        headers = [line for line in lines if line.startswith("General configuration for OpenCV ")]
+        if len(headers) == 1:
+            match = re.fullmatch(r"General configuration for OpenCV ([0-9]{1,3}(?:\.[0-9]{1,4}){2}(?:-dev)?) +=+",
+                                 headers[0])
+            if match:
+                version = match.group(1)
+        records = [line.partition(":")[2].strip() for line in lines if line.startswith("NVIDIA CUDA:")]
+        if version and len(records) == 1:
+            if records[0] == "NO":
+                cuda = False
+            elif re.fullmatch(r"YES(?:[ \t]+\([^()\r\n]*\))?", records[0]):
+                cuda = True
+    return (_fact(version, source, "no complete recognised OpenCV build header"),
+            _fact(cuda, source, "CUDA build setting unavailable or unclear"))
+
+
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
                       check_sudo=False, context_hooks=None):
     runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
@@ -67,6 +89,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
     facts["cudnn"] = package_version(runner, "libcudnn[0-9]*")
     facts["vpi"] = package_version(runner, "libnvvpi[0-9]*")
+    facts["opencv_version"], facts["opencv_cuda_build"] = _opencv_build(runner)
     mode = runner(["nvpmodel", "-q"], timeout=5)
     mode_value = None
     if mode.returncode == 0 and not mode.timed_out and not mode.truncated:
