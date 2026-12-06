@@ -95,6 +95,11 @@ jobs:
           if [ -n "$left" ]; then
             echo "STILL RUNNING 10 s after the outer timeout returned:"
             echo "$left"
+            # The block's own `timeout --kill-after=5 60` should end it 65 s after the block began.
+            sleep 40
+            later=$(ps -eo pid,pgid,etimes,args | grep -E 'sleep 601|run-kit.sh|egrit_preflight|timeout' | grep -v grep || true)
+            if [ -n "$later" ]; then echo "STILL RUNNING past the block's own limit:"; echo "$later"
+            else echo "ENDED BY THE BLOCK'S OWN LIMIT: nothing left 50 s after the outer timeout returned"; fi
             pkill -f 'sleep 601' || true
           else
             echo "WHOLE TREE STOPPED: nothing from the kit is left 10 s after the outer timeout returned"
