@@ -4,6 +4,7 @@ Last updated: 2026-12-03 (a declared Jetson AGX Orin 64GB module record) · 2026
 
 | Path | What it is |
 |---|---|
+| [Jetson AI design shorts](jetson-design-shorts.md) | Three five-minute worked exercises on model selection, latency and fine-tuning, with a reusable comparison worksheet. |
 | [targets/](targets/README.md) | Declared target records for recent JetPack releases, each citing NVIDIA's page and the date it was read. |
 | [target-agx-orin-64gb-jetpack-6.2.3.json](target-agx-orin-64gb-jetpack-6.2.3.json) | JetPack 6.2.3 named for the Jetson AGX Orin 64GB module, `module_id` `jetson-agx-orin-64gb`: the same release as `targets/jetpack-6.2.3.json`, with NVIDIA's pages re-read on 2026-12-03. NVIDIA's declared release values, not a device reading. NVIDIA's JetPack archive also lists the Jetson Orin family under JetPack 7.2.x; that is a different release and would be a different record. |
 | [target-agx-thor-jetpack-7.2.json](target-agx-thor-jetpack-7.2.json) | JetPack 7.2 named for the Jetson AGX Thor developer kit, `module_id` `jetson-agx-thor-devkit`. NVIDIA's declared release values, not a device or Azure Local image reading. |
