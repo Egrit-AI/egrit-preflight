@@ -16,8 +16,29 @@
 # The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
 # `runc-gpu` starts it again with the GPU bound in and asks the CUDA driver for a device (runc_gpu.py).
+#
+# KIT_ONLY=gpu-container runs only the blocks of the GPU-in-our-own-container check, for a board session that keeps the
+# full kit offline: `device`, `fetch-rootfs` (the one network block it allows), `unpack-rootfs`, `rootfs`, `runc`,
+# `runc-gpu` and `capture`. Their limits add up to 840 seconds. No model is fetched, no engine is built, no registry is
+# asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused before anything
+# is recorded.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
+
+case "${KIT_ONLY:-}" in
+  ""|gpu-container) ;;
+  *) echo "run-kit.sh: KIT_ONLY=${KIT_ONLY} is not a selection this kit knows (only gpu-container)" >&2; exit 2 ;;
+esac
+
+selected() {
+  # Whether block NAME runs under KIT_ONLY. With KIT_ONLY unset, every block runs.
+  case "${KIT_ONLY:-}" in
+    "") return 0 ;;
+    gpu-container)
+      case "$1" in device|fetch-rootfs|unpack-rootfs|rootfs|runc|runc-gpu|capture) return 0 ;; esac ;;
+  esac
+  return 1
+}
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${KIT_RESULTS:-$PWD/kit-results}"
@@ -117,6 +138,7 @@ block() {
   # block NAME SECONDS NEEDS -- COMMAND...   NEEDS is a comma-separated list of the needs `missing` knows.
   local name="$1" limit="$2" needs="$3" need why=""
   shift 4
+  selected "$name" || return 0
   if grep -Fxq -- "$name" "$DONE"; then
     return 0
   fi

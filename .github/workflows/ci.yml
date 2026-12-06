@@ -246,6 +246,28 @@ jobs:
           fi
           bash scripts/run-kit.sh --clean
           test ! -e kit-results
+      - name: Run only the GPU-in-our-own-container blocks (KIT_ONLY=gpu-container), network on
+        env:
+          KIT_INPUTS: examples/kit
+          EGRIT_PREFLIGHT: python -m egrit_preflight
+          PYTHONPATH: src
+          KIT_ONLY: gpu-container
+          KIT_RESULTS: ${{ runner.temp }}/gpu-container
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash scripts/run-kit.sh
+          r="$KIT_RESULTS/results.txt"
+          cat "$r"
+          test "$(grep -o '^=== [a-z-]*' "$r" | cut -c5- | tr '\n' ' ')" = "device fetch-rootfs unpack-rootfs rootfs runc runc-gpu capture "
+          for b in device fetch-rootfs unpack-rootfs rootfs runc capture; do
+            awk -v b="$b" '$0 ~ "^=== "b" " {f=1; next} f && /^=== /{exit} f && /^exit /{print; exit}' "$r" | grep -qx "exit 0" \
+              || { echo "$b did not exit 0"; exit 1; }
+          done
+          grep -q 'VERSION_ID="22.04"' "$r"
+          awk '/^=== runc-gpu /{b=1; next} b && /^=== /{exit} b' "$r" | grep -q '"outcome": "REQUIRES_HARDWARE"'
+          if grep -q "TIMED OUT" "$r"; then echo "a block timed out"; exit 1; fi
+          test ! -e "$KIT_RESULTS/model.onnx"
+          bash scripts/run-kit.sh --clean
       - name: Rehearse a board that allows almost nothing
         # A container with every capability dropped, no new privileges, a small /dev/shm, an unprivileged user and
         # a Docker address nobody answers: the kit must still finish, time nothing out and clean up after itself.

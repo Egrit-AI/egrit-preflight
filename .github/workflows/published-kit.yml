@@ -1,0 +1,105 @@
+name: Published kit
+# Downloads a published release's board kit, refuses it unless its SHA-256 is the qualified one in the release notes,
+# and runs it on x86_64 and native arm64 runners with the network on, so the pinned base is fetched and the rootless
+# container blocks (rootfs, runc, runc-gpu) run. Then checks the results as the receiver would and rejects a one-byte
+# change. Off a Jetson: GPU blocks must skip or report REQUIRES_HARDWARE, never pass. Runs no code from the checkout
+# except reading the release notes.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v0.5.0"
+        required: true
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/published-kit.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  kit:
+    name: published kit (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      TAG: ${{ inputs.tag || 'v0.5.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
+      - name: Download the kit and check it against the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/^- Kit SHA-256: `\([0-9a-f]\{64\}\)`$/\1/p' "docs/releases/$TAG.md")
+          test -n "$want"
+          kit="egrit-preflight-kit-${TAG#v}.tar"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$kit" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$want" "$RUNNER_TEMP/$kit" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/work"
+          tar -xf "$RUNNER_TEMP/$kit" -C "$RUNNER_TEMP/work"
+      - name: Run the kit with the network on
+        working-directory: ${{ runner.temp }}/work
+        run: |
+          set -euo pipefail
+          # Ubuntu 24.04 stops an unprivileged user namespace through AppArmor; a board's stock image does not.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          EGRIT_PREFLIGHT= KIT_INPUTS= bash egrit-preflight-kit/run-kit.sh
+          r=kit-results/results.txt
+          awk '/^=== /{b=$2} /^(exit [0-9]+|SKIPPED|REFUSED|TIMED OUT)/{printf "%-22s %s\n", b, substr($0,1,120)}' "$r"
+          result() { awk -v b="$1" '$0 ~ "^=== "b" " {f=1; next} f && /^=== /{exit} f && /^exit /{print; exit}' "$r"; }
+          if grep -q "TIMED OUT" "$r"; then echo "a block timed out"; exit 1; fi
+          if grep -q "^REFUSED" "$r"; then echo "a fetched file was not the pinned one"; exit 1; fi
+          # An x86_64 host without an ARM64 handler is told so by doctor, correctly; that one failure, and only it, is allowed.
+          if [ "$(result doctor)" != "exit 0" ]; then
+            fails=$(awk '/^=== doctor /{f=1; next} f && /^=== /{exit} f && /\[FAIL\]/' "$r")
+            test "$RUNNER_ARCH" = X64 && test "$(printf '%s\n' "$fails" | wc -l)" = 1 &&
+              printf '%s\n' "$fails" | grep -q '\[FAIL\] arm64.execution: x86_64 Linux without an enabled QEMU aarch64 handler' ||
+              { echo "doctor: $(result doctor)"; printf '%s\n' "$fails"; exit 1; }
+          fi
+          for b in device inventory container-readiness capture fetch-rootfs unpack-rootfs rootfs runc; do
+            test "$(result "$b")" = "exit 0" || { echo "$b: $(result "$b")"; exit 1; }
+          done
+          grep -q 'VERSION_ID="22.04"' "$r"
+          # No GPU here: runc-gpu must say so and start nothing, never pass.
+          grep -q '"outcome": "REQUIRES_HARDWARE"' "$r"
+          if grep -q '"outcome": "PASS"' "$r"; then echo "a GPU block passed off a Jetson"; exit 1; fi
+          grep -q "SKIPPED: needs a Jetson" "$r"
+      - name: Check the results at a receiver, then reject a one-byte change
+        working-directory: ${{ runner.temp }}/work
+        run: |
+          set -euo pipefail
+          (cd kit-results && find results.txt device.json capture -type f -print0 | sort -z | xargs -0 sha256sum > ../source.sha256 &&
+            tar -cf ../originals.tar results.txt device.json capture)
+          rx=$(mktemp -d) && cp source.sha256 originals.tar "$rx/" && cd "$rx"
+          tar -xf originals.tar
+          sha256sum --check --strict --quiet source.sha256
+          (cd capture && sha256sum --check --strict --quiet SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          cap = Path("capture")
+          manifest = json.loads((cap / "manifest.json").read_bytes())
+          files = {p.name: "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in cap.iterdir() if p.name not in ("manifest.json", "SHA256SUMS")}
+          assert manifest["files"] == files and files
+          body, trailer = Path("results.txt").read_bytes().rstrip(b"\n").rsplit(b"\n", 1)
+          assert trailer.split()[:2] == [b"sha256", hashlib.sha256(body + b"\n").hexdigest().encode()]
+          print("receiver checks passed")
+          PY
+          printf 'x' >> capture/device-inventory.json
+          if sha256sum --check --strict --status source.sha256; then echo "a changed file passed"; exit 1; fi
+          echo "one-byte change rejected"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: published-kit-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/work/kit-results/results.txt
+            ${{ runner.temp }}/work/kit-results/capture/

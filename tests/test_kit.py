@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -217,6 +218,26 @@ class RunKitTests(unittest.TestCase):
         out, results = self.fetching_kit(model_sha256="f" * 64)
         self.assertEqual(results.count("REFUSED:"), 2, results)
         self.assertFalse((out / "model.onnx").exists())
+
+    def test_gpu_container_runs_only_its_own_blocks(self):
+        self.env["KIT_ONLY"] = "gpu-container"
+        result = self.kit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        results = (self.work / "kit-results" / "results.txt").read_text()
+        ran = re.findall(r"^=== (\S+) ", results, re.M)
+        self.assertEqual(ran, ["device", "fetch-rootfs", "unpack-rootfs", "rootfs", "runc", "runc-gpu", "capture"])
+        # Offline here, so the one network block says why it fetched nothing, and nothing after it starts a container.
+        self.assertIn("SKIPPED: KIT_OFFLINE is set, so nothing is fetched", results)
+        for name in ("fetch-model", "build-engine", "image", "gpu-probe", "reach"):
+            self.assertNotIn(f"=== {name} ", results)
+        self.assertRegex(results.splitlines()[-1], r"^sha256 [0-9a-f]{64} ")
+
+    def test_an_unknown_selection_is_refused_before_anything_is_recorded(self):
+        self.env["KIT_ONLY"] = "everything"
+        result = self.kit()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("KIT_ONLY=everything", result.stderr)
+        self.assertFalse((self.work / "kit-results").exists())
 
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()
