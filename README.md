@@ -307,11 +307,12 @@ with what would change each `[x]` line. The same facts are in the inventory as `
 opened), `usb_devices` (a count from sysfs; no ids or names), `limits` (soft open-file and process limits),
 `host_file_mounts` and `telemetry`. The inventory also reads `swap_total_bytes` from `/proc/meminfo` and the installed
 `cudnn` and `vpi` package versions, as it reads CUDA and TensorRT. `telemetry` says only whether
-Jetson telemetry is readable from this process: one `tegrastats --interval 1000` sample, stopped after a fixed 3 seconds
-(the process is killed and reaped), read from a temporary log file as well as its output so pipe buffering cannot hide
-it. It is `true` when a line parses as a tegrastats record, `false` with the reason when the binary is present but
-nothing parseable came back, and unknown when there is no `tegrastats`. The sampled numbers are discarded: no load,
-temperature or power figure enters the inventory, a target record or a report. Not yet verified on hardware (#114). `admin_without_password` stays unknown
+Jetson telemetry is readable from this process. It looks for one sample from `tegrastats --interval 1000` in stdout
+and in a temporary log. The child wait is set to three seconds; output handling and cleanup are separate.
+The fact is `true` when a sample matches, `false` on a direct permission denial or when the log is readable but neither
+channel has a matching sample, and unknown when the binary cannot be run, scratch setup fails, or the log is unavailable
+without a matching stdout sample. Sampled numbers are discarded: no load, temperature or power figure enters the
+inventory, a target record or a report. Not yet verified on hardware (#114). `admin_without_password` stays unknown
 unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second limit (it can write a line to the host's
 security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later.
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
