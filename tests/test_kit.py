@@ -239,6 +239,24 @@ class RunKitTests(unittest.TestCase):
         self.assertIn("KIT_ONLY=everything", result.stderr)
         self.assertFalse((self.work / "kit-results").exists())
 
+    def test_changing_selection_preserves_existing_results_and_checkpoint(self):
+        out = self.work / "kit-results"
+        for first, second in (("", "gpu-container"), ("gpu-container", "")):
+            with self.subTest(first=first):
+                self.env["KIT_ONLY"] = first
+                self.assertEqual(self.kit().returncode, 0)
+                files = (out / "results.txt", out / "done.txt", out / "created.txt")
+                original = [path.read_bytes() for path in files]
+                self.env["KIT_ONLY"] = second
+                result = self.kit()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("fresh KIT_RESULTS", result.stderr)
+                self.assertEqual([path.read_bytes() for path in files], original)
+                self.env["KIT_ONLY"] = first
+                self.assertEqual(self.kit().returncode, 0)
+                self.assertEqual([path.read_bytes() for path in files], original)
+                self.assertEqual(self.kit("--clean").returncode, 0)
+
     def test_never_uses_sudo_or_logs_in(self):
         text = SCRIPT.read_text()
         for word in ("sudo ", "docker login", "read -s", "password"):

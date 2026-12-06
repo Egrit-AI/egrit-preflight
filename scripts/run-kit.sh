@@ -105,6 +105,20 @@ if [ ! -d "$OUT" ]; then
   mkdir -p -- "$OUT"
   printf '%s\n' "$OUT" > "$CREATED"
 fi
+# The checkpoint is valid only for the selection that produced it. Existing
+# logs without a selection header belong to the original full-kit mode.
+if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
+  first=""
+  if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
+  previous=""
+  case "$first" in "KIT_ONLY="*) previous=${first#KIT_ONLY=} ;; esac
+  if [ "$previous" != "${KIT_ONLY:-}" ]; then
+    echo "Kit selection differs from this run. Use a fresh KIT_RESULTS directory." >&2
+    exit 2
+  fi
+elif [ -n "${KIT_ONLY:-}" ]; then
+  printf 'KIT_ONLY=%s\n' "$KIT_ONLY" > "$RESULTS" || exit 1
+fi
 touch "$DONE"
 # Docker's client keeps state in ~/.docker; note it now so --clean can remove it if this run creates it.
 note_created "$HOME/.docker"
