@@ -1,16 +1,14 @@
 name: Rehearse the published kit's Block 3 selection online
-# Evidence for the hosted-session run sheet (Egrit #3540): downloads the published kit, refuses it unless its SHA-256 is
-# the qualified one in the release notes, and runs it as the board will in Block 3: KIT_ONLY=gpu-container with the
-# network on, in its own results directory, under the outer `timeout --kill-after=5s 1195s` the run sheet uses. Then a
-# separate stop test: the same command under a short outer timeout while a planted slow `runc` stands in for a block
-# that overruns, to see whether the outer timeout stops the whole process tree. Runs no code from the checkout except
-# reading the release notes.
+# Hosted off-board evidence for Egrit #3566. Both jobs exercise the hash-checked release tar.
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/rehearse-selected-online.yml'
   workflow_dispatch:
     inputs:
       version:
         description: Published version with qualified kit and wheel hashes in the release notes
-        default: '0.5.1'
+        default: '0.5.2'
         required: true
         type: string
 permissions:
@@ -24,7 +22,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     env:
-      VERSION: ${{ inputs.version || '0.5.1' }}
+      VERSION: ${{ inputs.version || '0.5.2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,7 +49,7 @@ jobs:
           start=$(date +%s)
           rc=0
           EGRIT_PREFLIGHT= KIT_INPUTS= KIT_OFFLINE= KIT_ONLY=gpu-container KIT_RESULTS="$gpu_dir/results" \
-            timeout --kill-after=5s 1195s ./run-kit.sh || rc=$?
+            timeout --kill-after=45s 1080s ./run-kit.sh || rc=$?
           echo "wrapper exit $rc after $(( $(date +%s) - start )) s"
           r="$gpu_dir/results/results.txt"
           head -1 "$r"
@@ -72,32 +70,39 @@ jobs:
       - name: Does the outer timeout stop the whole process tree?
         working-directory: ${{ runner.temp }}/work/egrit-preflight-kit
         run: |
-          set +e -uo pipefail
+          set -euo pipefail
           # A stand-in `runc` that overruns: it sleeps far past the outer limit, under a name that can be looked for.
           stub=$(mktemp -d)
           # Every call sleeps 601 s (a value nothing else uses), so `runc --version` and the run both overrun.
-          printf '#!/bin/sh\nexec sleep 601\n' > "$stub/runc"
+          export RUNC_WITNESS="$stub/invoked"
+          printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$RUNC_WITNESS"\nexec sleep 601\n' > "$stub/runc"
           chmod +x "$stub/runc"
           gpu_dir=$(mktemp -d)
           start=$(date +%s)
           PATH="$stub:$PATH" EGRIT_PREFLIGHT= KIT_INPUTS= KIT_OFFLINE= KIT_ONLY=gpu-container \
-            KIT_RESULTS="$gpu_dir/results" timeout --kill-after=5s 25s ./run-kit.sh && rc=0 || rc=$?
+            KIT_RESULTS="$gpu_dir/results" timeout --kill-after=45s 25s ./run-kit.sh && rc=0 || rc=$?
           echo "outer timeout returned $rc after $(( $(date +%s) - start )) s"
           awk '/^=== /{b=$2} /^(exit [0-9]+|SKIPPED|TIMED OUT)/{printf "%-16s %s\n", b, substr($0,1,90)}' \
             "$gpu_dir/results/results.txt" 2>/dev/null || true
-          # The stand-in must actually have been running when the outer limit fired, or the test says nothing.
-          grep -q '^=== runc ' "$gpu_dir/results/results.txt" || echo "NOTE: the runc block never started"
-          sleep 10
-          left=$(ps -eo pid,pgid,etimes,args | grep -E 'sleep 601|run-kit.sh|egrit_preflight|timeout' | grep -v grep || true)
-          if [ -n "$left" ]; then
-            echo "STILL RUNNING 10 s after the outer timeout returned:"
-            echo "$left"
-            # The block's own `timeout --kill-after=5 60` should end it 65 s after the block began.
-            sleep 40
-            later=$(ps -eo pid,pgid,etimes,args | grep -E 'sleep 601|run-kit.sh|egrit_preflight|timeout' | grep -v grep || true)
-            if [ -n "$later" ]; then echo "STILL RUNNING past the block's own limit:"; echo "$later"
-            else echo "ENDED BY THE BLOCK'S OWN LIMIT: nothing left 50 s after the outer timeout returned"; fi
-            pkill -f 'sleep 601' || true
-          else
-            echo "WHOLE TREE STOPPED: nothing from the kit is left 10 s after the outer timeout returned"
-          fi
+          test "$rc" = 124
+          test -s "$RUNC_WITNESS"
+          grep -q '^=== runc ' "$gpu_dir/results/results.txt"
+          tail -1 "$gpu_dir/results/results.txt" | grep -q '^INTERRUPTED:'
+          # Check the specific run across process groups, including children reparented after timeout.
+          python3 - "$gpu_dir/results" <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          marker = os.fsencode("KIT_RESULTS=" + sys.argv[1])
+          survivors = []
+          for env in Path("/proc").glob("[0-9]*/environ"):
+              try:
+                  values = env.read_bytes().split(b"\0")
+              except (FileNotFoundError, ProcessLookupError, PermissionError):
+                  continue
+              if marker in values:
+                  survivors.append(env.parent.name)
+          if survivors:
+              raise SystemExit(f"Kit processes still present after wrapper exit: {survivors}")
+          PY
