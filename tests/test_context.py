@@ -1,5 +1,6 @@
 """Execution-context facts (#115), from planted files and a scripted runner. Not hardware verification."""
 
+import errno
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,6 +111,60 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(facts["clock"]["value"], {"utc_offset": "UTC+05:30", "time_zone": "IST"})
         self.assertEqual(facts["shm_total_bytes"]["value"], 64 * 1024 * 1024)
         self.assertEqual(runner.calls, [])
+
+    def test_telemetry_scratch_failure_retains_inventory_context(self):
+        root = Path("/__synthetic_egrit_context_115__")
+        runner = RecordingRunner([])
+        with patch.object(context, "_tegrastats_binary", return_value="/synthetic/tegrastats"), \
+                patch.object(context.tempfile, "TemporaryDirectory",
+                             side_effect=OSError(errno.ENOSPC, "private scratch location")):
+            facts = collect_context(runner, root, **hooks_2026_12_04())
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(facts["shm_total_bytes"]["value"], 64 * 1024 * 1024)
+        self.assertEqual(facts["clock"]["value"]["utc_offset"], "UTC+05:30")
+        self.assertEqual(facts["telemetry"], {
+            "value": None, "source": "tegrastats (not run)", "status": "unknown",
+            "reason": "could not create a temporary directory for tegrastats",
+        })
+        self.assertNotIn("private scratch location", json.dumps(facts))
+
+    def test_telemetry_distinguishes_unavailable_log_from_observed_outcome(self):
+        root = Path("/__synthetic_egrit_context_115__")
+        private_sample = "RAM 123/456MB CPU [10%@100,off] GPU 78% private-sample\n"
+        cases = (
+            ("unreadable", OSError(errno.EACCES, "private sample path"), "", "", None, "unknown",
+             "tegrastats log was unavailable and stdout had no recognisable record"),
+            ("missing", FileNotFoundError("private sample path"), "", "", None, "unknown",
+             "tegrastats log was unavailable and stdout had no recognisable record"),
+            ("readable empty", b"", "", "", False, "observed", "no output within 3 seconds"),
+            ("stderr denied", OSError(errno.EACCES, "private sample path"), "", "Permission denied: private sample path",
+             False, "observed", "permission denied"),
+            ("stdout fallback", OSError(errno.EACCES, "private sample path"), private_sample, "",
+             True, "observed", None),
+            ("readable record", private_sample.encode(), "", "", True, "observed", None),
+        )
+        real_read = context.safe.read_small_file
+        for label, log, stdout, stderr, value, status, reason in cases:
+            def read(path, *args, **kwargs):
+                if Path(path).name != "sample.log":
+                    return real_read(path, *args, **kwargs)
+                if isinstance(log, OSError):
+                    raise log
+                return log
+
+            result = SimpleNamespace(returncode=-9, stdout=stdout, stderr=stderr, timed_out=True, not_found=False)
+            runner = RecordingRunner([(("/synthetic/tegrastats",), result)])
+            with self.subTest(label=label), \
+                    patch.object(context, "_tegrastats_binary", return_value="/synthetic/tegrastats"), \
+                    patch.object(context.tempfile, "TemporaryDirectory", return_value=nullcontext("/synthetic/scratch")), \
+                    patch.object(context.safe, "read_small_file", side_effect=read):
+                facts = collect_context(runner, root, **hooks_2026_12_04())
+                self.assertEqual(runner.timeouts, [3])
+                self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["status"],
+                                  facts["telemetry"]["reason"]), (value, status, reason))
+                self.assertEqual(facts["shm_total_bytes"]["value"], 64 * 1024 * 1024)
+                self.assertNotIn("private sample path", json.dumps(facts))
+                self.assertNotIn("private-sample", json.dumps(facts))
 
     def test_summary_of_2026_12_04(self):
         with ContainerCase() as root:

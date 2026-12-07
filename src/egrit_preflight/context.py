@@ -224,7 +224,11 @@ def _telemetry(runner, root, path_env):
     source = f"tegrastats --interval {TELEMETRY_INTERVAL_MS}, one sample, stopped after {TELEMETRY_SECONDS} seconds"
     if binary is None:
         return _fact(None, "tegrastats (not run)", "tegrastats not found: not a Jetson, or not installed here")
-    with tempfile.TemporaryDirectory(prefix="egrit-telemetry-") as scratch:
+    try:
+        scratch_dir = tempfile.TemporaryDirectory(prefix="egrit-telemetry-")
+    except OSError:
+        return _fact(None, "tegrastats (not run)", "could not create a temporary directory for tegrastats")
+    with scratch_dir as scratch:
         # tegrastats buffers a pipe; the log file is read too, so buffering cannot hide a sample.
         logfile = os.path.join(scratch, "sample.log")
         result = runner([binary, "--interval", str(TELEMETRY_INTERVAL_MS), "--logfile", logfile],
@@ -232,14 +236,16 @@ def _telemetry(runner, root, path_env):
         try:
             logged = safe.read_small_file(Path(logfile), limit=65536).decode("utf-8", "replace")
         except OSError:
-            logged = ""
+            logged = None
     if getattr(result, "not_found", False):
         return _fact(None, source, "tegrastats could not be started")
-    text = logged + "\n" + (result.stdout or "")
+    text = (logged or "") + "\n" + (result.stdout or "")
     if any(TEGRASTATS_LINE.search(line) for line in text.splitlines()):
         return _fact(True, source)
     if "permission denied" in (result.stderr or "").lower():
         reason = "permission denied"
+    elif logged is None:
+        return _fact(None, source, "tegrastats log was unavailable and stdout had no recognisable record")
     elif text.strip():
         reason = "output did not parse as a tegrastats record"
     elif result.timed_out:
