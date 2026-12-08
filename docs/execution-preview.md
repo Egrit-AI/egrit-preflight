@@ -38,5 +38,37 @@ egrit-preflight report --dry-run --image ubuntu:24.04 --json -o next-report.json
   real run. The plan does not grant execution authority, test images, or
   promise a writable destination, a successful pull or a result.
 
-This preview covers the `report` command only. It does not preview
-`capture` or replace the report JSON contract.
+The preview does not replace the report JSON contract.
+
+# Previewing a capture
+
+`capture --dry-run` prints the ordered steps a live capture would select.
+Use `--json` with `--dry-run` to receive a separate
+`egrit-preflight.capture-plan/1` object. The plan does not read capture inputs
+or inspect the host, workspace, Docker, or capture environment; it does not
+check the destination, write a bundle, or produce paste lines. Exit 0 means
+the plan was printed. No result, hardware or readiness is verified.
+
+```sh
+egrit-preflight capture --dry-run
+egrit-preflight capture --dry-run --json --directory next-capture --paste
+```
+
+- Capture selects inventory, then container readiness. They use the
+  configured Docker endpoint, which might be remote.
+- The optional image step is selected only for a valid, digest-pinned
+  reference. It inspects metadata from the Linux system Docker socket only;
+  no registry metadata request, pull, image streaming or container run is
+  planned. A live image check can create and clean up temporary local client
+  configuration. None of this establishes host or daemon network isolation.
+- An engine comparison needs `--engine`, `--build-record` and
+  `--engine-target` together. Workload assessment needs `--workload` and
+  `--assess-target` together and reads a version 2 workload in a live run.
+  Partial groups are refused before capture. Selected steps can still fail
+  or be skipped when executed; paths and runtime availability are not tested.
+- `--directory` is shown as intent only. If omitted, the plan prints the
+  template `preflight-capture-<UTC time>` without reading a clock. `--paste`
+  records intent to print the bundle as paste-safe lines after a successful
+  write; the preview never prints a paste block.
+- `--restore` is not supported in preview. Ordinary capture and restore keep
+  their existing output and bundle formats; `capture --json` alone is refused.
