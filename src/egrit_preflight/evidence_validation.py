@@ -3,10 +3,11 @@
 import json
 import math
 
-from . import assessment, assessment_v2, contract, profile
+from . import assessment, assessment_v2, contract, pack, profile
 
 MAX_EVIDENCE_BYTES = min(contract.MAX_REPORT_BYTES, profile.MAX_PROFILE_BYTES)
 _ASSESSMENT_PREFIX = assessment.FORMAT.rsplit("/", 1)[0] + "/"
+_PACK_PREFIX = pack.FORMAT.rsplit("/", 1)[0] + "/"
 
 
 def _unique_object(pairs):
@@ -58,11 +59,25 @@ def _validate_assessment(document, version, expected_reference_sha256):
     return None
 
 
+def _validate_pack(document, expected_reference_sha256):
+    if expected_reference_sha256 is not None:
+        return "unexpected_reference_pin"
+    try:
+        pack.check_pack(document)
+    except pack.PackRefused as exc:
+        return {"digest_mismatch": "pack_digest_mismatch", "expired": "pack_expired",
+                "not_yet_valid": "pack_not_yet_valid"}.get(exc.reason, "invalid_evidence")
+    except RecursionError:
+        return "invalid_evidence"
+    return None
+
+
 def validate_evidence(data, *, expected_reference_sha256=None):
     """Return a stable validation result for bytes or text; never return input fields.
 
     Assessment v2 additionally requires an independently supplied reference digest.
-    Only the installed evaluator's allowlisted reference may be read.
+    Only the installed evaluator's allowlisted reference may be read. A target pack
+    is checked at the current clock time; its signature and record claims are not verified.
     """
     if not isinstance(data, (bytes, str)):
         return _outcome("invalid_input_type")
@@ -97,6 +112,10 @@ def validate_evidence(data, *, expected_reference_sha256=None):
         return _outcome("invalid_evidence" if checker(document) else None, kind, version)
 
     record_format = document.get("format")
+    if isinstance(record_format, str) and record_format.startswith(_PACK_PREFIX):
+        if record_format != pack.FORMAT:
+            return _outcome("unsupported_version", "target-pack")
+        return _outcome(_validate_pack(document, expected_reference_sha256), "target-pack", "1")
     if isinstance(record_format, str) and record_format.startswith(_ASSESSMENT_PREFIX):
         if record_format not in (assessment.FORMAT, assessment_v2.FORMAT):
             return _outcome("unsupported_version", "target-assessment")
