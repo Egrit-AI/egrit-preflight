@@ -1,0 +1,16 @@
+# Egrit-Preflight
+
+> Standalone Python 3.9+ CLI for ARM64 image and runtime preflight, including NVIDIA Jetson targets. No Egrit account or hosted service is required. A catalogue result or CPU-only rehearsal does not verify GPU execution.
+
+## Install and use
+
+- [Public PyPI package](https://pypi.org/project/egrit-preflight/): Downloadable release files and Python requirements.
+- [GitHub repository and README](https://github.com/Egrit-AI/egrit-preflight): Installation, CLI examples, outcomes and exit codes.
+- [GitHub releases](https://github.com/Egrit-AI/egrit-preflight/releases): Version-specific download hashes and offline board kits.
+
+## Evidence and contribution
+
+- [Report v1 contract](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/report-contract.md): Evidence statuses and version policy for reports; not all JSON output is report v1.
+- [Verification record](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/verification.md): Recorded software and hardware runs and gaps.
+- [Limitations](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/limitations.md): What the CLI does not verify.
+- [Contributor guide](https://github.com/Egrit-AI/egrit-preflight/blob/main/CONTRIBUTING.md): Test instructions, safety boundaries and contract changes.
