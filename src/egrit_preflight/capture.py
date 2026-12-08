@@ -28,14 +28,28 @@ PASTE_HEADER = "egrit-preflight capture paste/1"
 PASTE_END = "egrit-preflight capture paste end"
 CHUNK = 48  # base64 characters a line; with the number and checksum a line stays under 70 characters
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-LINE_RE = re.compile(r"^(\d{4,6}) ([A-Za-z0-9+/=]{1,%d}) ([0-9a-f]{8})$" % CHUNK)
-HEADER_RE = re.compile(r"^%s lines=(\d{1,6}) bytes=(\d{1,9})$" % re.escape(PASTE_HEADER))
+# Seven line digits cover the declared decoded-byte bound at the writer's chunk width.
+LINE_RE = re.compile(r"^([0-9]{4,7}) ([A-Za-z0-9+/=]{1,%d}) ([0-9a-f]{8})$" % CHUNK)
+HEADER_RE = re.compile(r"^%s lines=([0-9]{1,7}) bytes=([0-9]{1,9})$" % re.escape(PASTE_HEADER))
 HASH_RE = re.compile(r"^sha256 ([0-9a-f]{64})$")
 MAX_RESTORE_BYTES = 64 * 1024 * 1024
+MAX_PASTE_TEXT_CHARS = 4 * MAX_RESTORE_BYTES
+MAX_PASTE_MEMBERS = 8192
+MAX_PASTE_NAME_BYTES = 64
+_LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+_SUM_ROW = re.compile(rb"([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]{0,63})")
+_DEVICE_STEMS = {"CON", "PRN", "AUX", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)}
 
 
 class Damaged(ValueError):
     """A paste that cannot be rebuilt exactly. The message names the line."""
+
+
+class RestoreIncomplete(RuntimeError):
+    """The destination was created, but writing or verifying it did not succeed."""
+
+    def __init__(self):
+        super().__init__("the restored output could not be verified")
 
 
 def _sha256(data):
@@ -119,78 +133,151 @@ def paste_lines(directory):
     return lines
 
 
-def restore(text, directory):
-    """Rebuild a bundle from pasted text into a new directory. Text around the block is ignored.
+def _paste_lines(text):
+    """Yield numbered splitlines without allocating an index of the entire console transcript."""
+    start, number = 0, 0
+    for number, separator in enumerate(_LINE_BREAK.finditer(text), 1):
+        yield number, text[start:separator.start()].strip()
+        start = separator.end()
+    if start < len(text):
+        yield number + 1, text[start:].strip()
 
-    Raises Damaged naming the line (its number in the paste and in the text given) when anything does not agree.
-    Returns the hash line value of the rebuilt bundle.
+
+def _paste_files(payload):
+    files, folded, at = {}, set(), 0
+    view = memoryview(payload)
+    decimal_width = len(str(MAX_RESTORE_BYTES))
+    while at < len(payload):
+        if len(files) >= MAX_PASTE_MEMBERS:
+            raise Damaged("the paste names more files than restore accepts")
+        name_end = payload.find(b"\n", at, at + MAX_PASTE_NAME_BYTES + 1)
+        if name_end < 0 or not payload[at:name_end].isascii():
+            raise Damaged("a paste member has a damaged name")
+        name = payload[at:name_end].decode("ascii")
+        key = name.lower()
+        if (not NAME_RE.fullmatch(name) or name.endswith(".") or name.split(".", 1)[0].upper() in _DEVICE_STEMS
+                or key in folded):
+            raise Damaged("the paste names a bad or repeated file")
+        at = name_end + 1
+        length_end = payload.find(b"\n", at, at + decimal_width + 1)
+        if length_end < 0 or not payload[at:length_end].isdigit():
+            raise Damaged("a paste member has a damaged byte count")
+        length = int(payload[at:length_end])
+        at = length_end + 1
+        if length > len(payload) - at:
+            raise Damaged("a paste member ends before its declared byte count")
+        files[name] = bytes(view[at:at + length])
+        folded.add(key)
+        at += length
+    return files
+
+
+def _check_paste_sums(files, digest):
+    sums = files.get(SUMS)
+    if sums is None or _sha256(sums) != digest:
+        raise Damaged("the rebuilt bundle's hash does not agree with the header")
+    pending = set(files) - {SUMS}
+    # 64 hex, two spaces, basename, optional CR and LF.
+    max_sum_bytes = len(pending) * (64 + 2 + MAX_PASTE_NAME_BYTES + 2)
+    if len(sums) > max_sum_bytes:
+        raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
+    for line in sums.splitlines():
+        row = _SUM_ROW.fullmatch(line)
+        if row is None:
+            raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
+        name = row.group(2).decode("ascii")
+        if name not in pending or _sha256(files[name]).encode("ascii") != row.group(1):
+            raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
+        pending.remove(name)
+    if pending:
+        raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
+
+
+def decode_paste(text):
+    """Check one bounded native console paste in memory and return (sha256, member_bytes).
+
+    Raises Damaged for inconsistent input. This verifies framing and included
+    checksums, not authorship, manifest semantics or hardware.
     """
-    raw = text.splitlines()
-    start = next((i for i, line in enumerate(raw) if line.strip().startswith(PASTE_HEADER)), None)
-    if start is None:
+    if not isinstance(text, str) or len(text) > MAX_PASTE_TEXT_CHARS:
+        raise Damaged("the paste is not bounded text")
+
+    lines = _paste_lines(text)
+    for start, line in lines:
+        if line.startswith(PASTE_HEADER):
+            break
+    else:
         raise Damaged("no paste header found; copy from the line that starts with "
                       f"'{PASTE_HEADER}'")
-    header = HEADER_RE.match(raw[start].strip())
+    header = HEADER_RE.fullmatch(line)
     if not header:
-        raise Damaged(f"text line {start + 1}: the header is damaged")
+        raise Damaged(f"text line {start}: the header is damaged")
     count, size = int(header.group(1)), int(header.group(2))
     if size > MAX_RESTORE_BYTES:
-        raise Damaged(f"text line {start + 1}: the header names {size} bytes, more than restore accepts")
-    hashed = HASH_RE.match(raw[start + 1].strip()) if start + 1 < len(raw) else None
+        raise Damaged(f"text line {start}: the header names {size} bytes, more than restore accepts")
+    encoded_size = 4 * ((size + 2) // 3)
+    if size == 0 or count != (encoded_size + CHUNK - 1) // CHUNK:
+        raise Damaged(f"text line {start}: the header's line and byte counts do not agree")
+    _, hash_line = next(lines, (None, ""))
+    hashed = HASH_RE.fullmatch(hash_line)
     if not hashed:
-        raise Damaged(f"text line {start + 2}: the sha256 line after the header is missing or damaged")
+        raise Damaged(f"text line {start + 1}: the sha256 line after the header is missing or damaged")
     digest = hashed.group(1)
-    chunks, expected = [], 1
-    for index in range(start + 2, len(raw)):
-        line = raw[index].strip()
+    payload, expected = bytearray(), 1
+    for index, line in lines:
         if not line:
             continue
         if line == PASTE_END:
             break
-        where = f"text line {index + 1}"
-        match = LINE_RE.match(line)
+        where = f"text line {index}"
+        match = LINE_RE.fullmatch(line)
         if not match:
             raise Damaged(f"{where} (expected paste line {expected:04d}): not a paste line; it may have been wrapped "
                           "or cut")
-        number, chunk, check = int(match.group(1)), match.group(2), match.group(3)
+        number, chunk, check = int(match.group(1)), match.group(2).encode("ascii"), match.group(3)
         if number != expected:
             raise Damaged(f"{where}: paste line {number:04d} found where {expected:04d} was expected; a line is "
                           "missing, repeated or wrapped")
-        if _sha256(chunk.encode("ascii"))[:8] != check:
+        if _sha256(chunk)[:8] != check:
             raise Damaged(f"{where} (paste line {number:04d}): its checksum does not agree; a character was changed "
                           "or dropped")
-        chunks.append(chunk)
+        if number > count or len(chunk) != min(CHUNK, encoded_size - (number - 1) * CHUNK):
+            raise Damaged(f"{where}: paste line {number:04d} does not fit the declared byte count")
+        try:
+            if number < count and b"=" in chunk:
+                raise ValueError("padding before the final paste line")
+            payload.extend(base64.b64decode(chunk, validate=True))
+        except ValueError:
+            raise Damaged(f"{where}: paste line {number:04d} is not valid base64") from None
+        if len(payload) > size:
+            raise Damaged("the decoded paste exceeds its declared byte count")
         expected += 1
     else:
         raise Damaged(f"no end line found after paste line {expected - 1:04d}; copy through '{PASTE_END}'")
-    if len(chunks) != count:
-        raise Damaged(f"the header names {count} paste lines and {len(chunks)} were found")
-    try:
-        payload = base64.b64decode("".join(chunks), validate=True)
-    except ValueError as exc:
-        raise Damaged(f"the paste lines do not decode ({exc})") from None
+    if expected != count + 1:
+        raise Damaged(f"the header names {count} paste lines and {expected - 1} were found")
     if len(payload) != size:
         raise Damaged(f"the header names {size} bytes and the paste decodes to {len(payload)}")
-    files, at = {}, 0
-    while at < len(payload):
-        name_end = payload.index(b"\n", at)
-        name = payload[at:name_end].decode("ascii")
-        length_end = payload.index(b"\n", name_end + 1)
-        length = int(payload[name_end + 1:length_end])
-        if not NAME_RE.match(name) or name in files:
-            raise Damaged(f"the paste names a bad or repeated file {name[:64]!r}")
-        files[name] = payload[length_end + 1:length_end + 1 + length]
-        at = length_end + 1 + length
-    if SUMS not in files or "sha256:" + _sha256(files[SUMS]) != "sha256:" + digest:
-        raise Damaged("the rebuilt bundle's hash does not agree with the header")
+
+    files = _paste_files(payload)
+    _check_paste_sums(files, digest)
+    return "sha256:" + digest, files
+
+
+def restore(text, directory):
+    """Rebuild a verified paste into a new directory; reject damage before creating it."""
+    digest, files = decode_paste(text)
     directory = Path(directory)
     directory.mkdir(parents=False, exist_ok=False)
-    for name, data in sorted(files.items()):
-        with open(directory / name, "xb") as stream:
-            stream.write(data)
-    rebuilt = bundle_hash(directory)
-    if rebuilt != "sha256:" + digest:
-        raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
+    try:
+        for name, data in sorted(files.items()):
+            with open(directory / name, "xb") as stream:
+                stream.write(data)
+        rebuilt = bundle_hash(directory)
+    except (OSError, ValueError):
+        raise RestoreIncomplete() from None
+    if rebuilt != digest:
+        raise RestoreIncomplete()
     return rebuilt
 
 

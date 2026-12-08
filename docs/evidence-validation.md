@@ -1,9 +1,40 @@
 # Offline evidence validation
 
-The Python library can check selected saved Preflight JSON records without an
+The CLI and Python library can check selected saved Preflight JSON records without an
 Egrit account, network access, or starting a process. This is a format and
 consistency check. A valid record can contain failed or unknown checks; a valid
-assessment is not proof of compatibility, authorship, or hardware execution.
+assessment, pack or manifest is not proof of compatibility, authorship, or hardware execution.
+
+## Command line
+
+```sh
+egrit-preflight validate report.json
+egrit-preflight validate assessment.json --json --reference-sha256 'sha256:<64 lowercase hex>'
+```
+
+Supply a local filesystem path to a regular JSON file of up to 1 MiB. The
+command refuses standard input (`-`), URI and UNC-style operands,
+directories, special files and oversized input. It does not unpack archives
+or restore paste text. As with other Preflight file readers, a filesystem
+symlink can resolve to a regular file; supply files on trusted local
+storage. No network client is called, but this does not verify how the OS
+mounts a path. The input contents, the path and any underlying file error
+are not echoed in results.
+
+- `0`: evidence passes the supported format and consistency checks.
+- `1`: the file was read, but the evidence or supplied reference pin failed
+  validation (including malformed JSON, unsupported format, or missing pin).
+- `2`: command-line misuse, or input could not be read as a bounded local
+  regular file. With `--json`, a refused file returns the four result keys
+  with `valid: false`, null `kind` and `version`, and `code: "unreadable_input"`.
+  Parser-level usage errors remain ordinary CLI usage errors.
+
+`--json` prints the same four result keys as the library, including on an
+invalid record or file refusal. The optional reference pin is only for
+version 2 target assessments, and must come from an independent trusted
+source, not from the file being checked.
+
+## Python library
 
 ```python
 from egrit_preflight.evidence_validation import validate_evidence
@@ -24,10 +55,34 @@ versions are returned as null, and no supplied field values are echoed.
 | `vendor-profile` | `1` | Uses the existing vendor-profile validator. |
 | `target-assessment` | `1` | Replays the existing Serval evaluator. |
 | `target-assessment` | `2` | Requires an independently trusted `expected_reference_sha256` argument (`sha256:<64 lowercase hex>`) and replays with the installed evaluator's allowlisted reference. It does not follow any locator from the record. Do not copy the pin from the object being checked. |
+| `target-pack` | `1` | Uses the existing JSON pack validator's outer checks: structure, unique IDs, canonical content digest and validity window at the current UTC clock. Does not read any file named inside the pack. |
+| `gpu-probe` | `1` | Checks a saved Docker GPU probe record's platform, outcome and evidence shape, with `hardware_verified` exactly false. Does not run a probe or inspect command metadata. |
+| `capture-manifest` | `1` | Checks the capture writer's `manifest.json` metadata: UTC creation time to the second, run and skipped rows, their file map, and the form of digest tokens. Environment details are opaque. It does not open any listed file. |
+
+The pack result checks only that the supplied envelope is internally consistent
+and current. It does not check the meaning or provenance of its record objects,
+independently pin the entire input file or verify a signature. An embedded
+signature is ignored. A matching embedded digest is not authentication; the
+author can change the content and recalculate it.
+
+For capture, the input must be the manifest JSON alone; a step cannot list the
+manifest itself as a result. This check does not
+read or rehash any result or `SHA256SUMS`, verify a bundle hash, or restore a
+paste. This applies to the JSON entry points above. A valid manifest does not establish that its listed files exist, that
+its digest declarations are correct, or that the listed steps actually ran.
+
+For `gpu-probe/1`, a valid record can describe a refusal or failure. A valid
+`PASS` is only the saved writer's claim that CUDA initialised and enumerated
+a positive number of devices on its selected Docker endpoint. The validator
+does not replay or trust the command, child stdout, paths or explanatory text.
+If the writer
+sets an image digest, it must match the pinned reference in the record; that
+consistency does not authenticate the image or its execution. It does not
+verify a Jetson's identity, model or TensorRT compatibility, or device readiness.
 
 Newer versions are not assumed compatible. Ordinary target records, workload
-declarations by themselves, GPU-probe records, capture archives and signature
-verification are not covered by this entry point. There is no new CLI flag.
+declarations by themselves, `runc-gpu/1` records, capture archives and signature
+verification are not covered by either entry point.
 
 On success `code` is null. Refusal codes are:
 
@@ -35,9 +90,36 @@ On success `code` is null. Refusal codes are:
   be read as bounded JSON bytes or text.
 - `unsupported_format`, `ambiguous_format`, `unsupported_version`: the
   input did not identify one supported contract and version.
-- `invalid_evidence`: the selected existing validator refused the record.
+- `invalid_evidence`: the selected record or manifest checks refused the input.
 - `reference_required`, `invalid_reference_pin`, `reference_mismatch`,
   `reference_unavailable`: v2 requires a valid independent pin, a matching
   record binding, and the installed reference for replay.
+- `pack_digest_mismatch`, `pack_not_yet_valid`, `pack_expired`: the pack's
+  content digest or date window failed the existing pack checks. Its lower-level
+  error details are suppressed.
 - `unexpected_reference_pin`: a reference pin was supplied for an otherwise
   supported record that does not accept one.
+
+## Native console paste validation in Python
+
+The native console paste is separate from `capture/1` manifest JSON. The
+library's `egrit_preflight.capture.decode_paste(text)` checks the
+`egrit-preflight capture paste/1` framing, numbered chunks, declared lengths,
+portable member names (unique even on case-insensitive filesystems) and exact
+membership of the `SHA256SUMS` table. It checks
+both the table's digest and the digest of each named member in memory; it
+does not follow a name as a path or write a file. On success it returns the
+`sha256:` digest and a mapping from member names to bytes. On refusal it raises
+`capture.Damaged`. Input is bounded to 64 MiB of decoded bytes, at most
+8,192 members, and 268,435,456 transcript characters. Surrounding console text
+is not part of the bundle.
+
+A caller should bound acquisition of the console text before handing it to
+the library. The existing `capture --restore` checks the same transport
+before creating its destination and keeps its separate disk read-back check.
+If writing or verifying that destination fails after creation, the output
+may remain and is not verified. Restore does not automatically remove it.
+The `validate FILE` command remains JSON-only; it does not accept paste
+text, ZIP/TAR or other archive formats. Internal checksums do not authenticate
+the sender, validate the manifest or result contents, or establish that a
+probe executed.

@@ -566,6 +566,10 @@ def _runtime_sources(deps_env, keys, observed, read):
         missing["declared"] = "the image environment sets none of " + ", ".join(keys)
     if not seen:
         missing["observed_in_image"] = observed.get("reason") or "not established"
+        reason_code = observed.get("reason_code")
+        # Ordinary absence already has a human diagnostic and is not an inspection failure.
+        if reason_code and reason_code not in {"database_absent", "package_absent"}:
+            detail["not_established_codes"] = {"observed_in_image": reason_code}
         if observed.get("packages"):
             detail["packages_found"] = observed["packages"]
     if missing:

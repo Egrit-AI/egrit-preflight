@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from . import assessment, engine
 from . import capture as capturemod
 from . import catalogue
 from . import envid
+from . import evidence_validation as evidencemod
 from . import profile as profilemod
 from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
@@ -99,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report,capture}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -133,6 +135,8 @@ def build_parser():
     device.add_argument("--check-sudo", action="store_true",
                         help="with --inventory: run 'sudo -n true' once to see whether admin rights need a password "
                              "(it can write a line to the host's security log; no other sudo command is ever run)")
+    device.add_argument("--check-network", action="store_true",
+                        help="with --inventory: explicitly contact four public package/registry hosts using HTTPS HEAD")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
@@ -171,6 +175,12 @@ def build_parser():
     vf.add_argument("--trust-roots", required=True, help="JSON file of key ids to public keys and their roles")
     vf.add_argument("--json", action="store_true", help="print the answer as JSON")
 
+    val = sub.add_parser("validate", help="check a saved Preflight evidence JSON file offline")
+    val.add_argument("file", metavar="FILE", help="a local regular evidence JSON file (not standard input)")
+    val.add_argument("--reference-sha256", metavar="PIN",
+                     help="independently supplied reference digest, only for a version 2 target assessment")
+    val.add_argument("--json", action="store_true", help="print the validation result as JSON")
+
     def target_options(sp):
         sp.add_argument("--target-id", help="with a target-record pack as --target: the id of the record to use")
         sp.add_argument("--target-pack-sha256", help="with a pack as --target: refuse it unless the file's SHA-256 is this")
@@ -194,6 +204,7 @@ def build_parser():
 
     r = sub.add_parser("report", help="doctor (+ image, + smoke) as one report")
     r.add_argument("--image")
+    r.add_argument("--dry-run", action="store_true", help="preview report steps without running or writing anything")
     r.add_argument("--local-only", action="store_true",
                    help="inspect metadata using only the Linux system Docker socket; no registry lookup or image save")
     r.add_argument("--target")
@@ -212,6 +223,9 @@ def build_parser():
                                          "machine, with a hash line and a paste-safe form")
     cap.add_argument("-d", "--directory", help="the new bundle directory (default preflight-capture-<UTC time>); "
                                                "never an existing path")
+    cap.add_argument("--dry-run", action="store_true",
+                     help="preview capture steps without running or writing anything")
+    cap.add_argument("--json", action="store_true", help="print the machine-readable capture plan (with --dry-run)")
     cap.add_argument("--image", help="also inspect this digest-pinned image from the local Docker only (no registry)")
     cap.add_argument("--engine", help="also compare this engine (with --build-record and --engine-target)")
     cap.add_argument("--build-record", help="the engine's build record")
@@ -285,7 +299,7 @@ def _main(argv, out, err, hooks):
               "ubuntu:24.04@sha256:<digest> (see the README for how to find a digest).", file=err)
         return 2
     try:
-        makes_report = args.command == "report" or (
+        makes_report = (args.command == "report" and not args.dry_run) or (
             args.command in {"doctor", "image", "smoke"} and args.json)
         if makes_report and "SOURCE_DATE_EPOCH" in os.environ:
             reportmod.timestamp()  # Fail before Docker operations or report output writes.
@@ -305,6 +319,109 @@ def _main(argv, out, err, hooks):
         print(f"egrit-preflight: internal error ({type(exc).__name__}); no result was produced. "
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
+
+
+def _report_problem(args):
+    """Report usage/consent checks that require only the parsed arguments."""
+    if args.local_only and (not valid_reference(args.image) or not DIGEST_RE.search(args.image)
+                            or args.smoke or args.pull or args.allow_mutable):
+        return "report --local-only needs a digest-pinned --image and forbids --smoke, --pull and --allow-mutable."
+    if args.smoke and not (args.image and args.yes):
+        return "report --smoke needs --image and --yes (consent to run the image)."
+    return None
+
+
+def _report_steps(args):
+    return ("doctor",) + (("image",) if args.image else ()) + (("smoke",) if args.smoke else ())
+
+
+def _run_report_steps(args, steps, runner_kw):
+    """Run the same ordered selection exposed by the preview."""
+    kw = dict(runner_kw, local_only=True) if args.local_only else runner_kw
+    results = {}
+    for step in steps:
+        if step == "doctor":
+            results[step] = run_doctor(**kw)
+        elif step == "image":
+            results[step] = inspect_image(args.image, args.target, args.local_only or args.require_digest,
+                                          target_id=args.target_id, pack_sha256=args.target_pack_sha256, **kw)
+        elif step == "smoke":
+            results[step] = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
+                                       module=args.module, **kw)
+    return results["doctor"], results.get("image"), results.get("smoke")
+
+
+def _report_preview(args, steps, out):
+    planned = []
+    for step in steps:
+        if step == "doctor":
+            planned.append({"id": step, "intent": "Read host facts and check the Docker client and daemon."})
+        elif step == "image":
+            reference_valid = valid_reference(args.image)
+            registry = not args.local_only and reference_valid
+            if not reference_valid:
+                intent = "Check image reference syntax; an invalid reference cannot be inspected."
+            elif args.local_only:
+                intent = "Inspect local image metadata only, without a registry lookup or image save."
+            else:
+                intent = "Inspect image metadata, with possible registry queries and local image streaming."
+            planned.append({"id": step, "intent": intent, "registry_metadata": "conditional" if registry else "disabled",
+                            "local_image_stream": "conditional" if registry else "disabled",
+                            "pull": "disabled", "container_run": "disabled"})
+        elif step == "smoke":
+            refusal, _ = smokemod.argument_preflight(args.image, args.test, args.allow_mutable, args.module)
+            blocked = {
+                "reference.valid": "invalid image reference",
+                "smoke.test": "unknown smoke test",
+                "smoke.module": "python-import requires a valid module name",
+                "reference.pinned": "image is not pinned and mutable tags were not allowed",
+            }
+            action = "disabled" if refusal else "conditional"
+            intent = ("No smoke Docker actions: " + blocked[refusal] + "." if refusal else
+                      "Attempt the consented CPU-only test if smoke's own daemon and image checks allow it.")
+            planned.append({
+                "id": step, "test": args.test, "intent": intent, "blocked_reason": refusal,
+                "pull": action if args.pull else "disabled", "container_run": action,
+                "cleanup": action, "timeout_seconds": args.timeout,
+            })
+    endpoint = "system-unix-socket" if args.local_only else "configured"
+    if args.local_only:
+        endpoint_note = ("A live run uses the Linux system Docker socket and may create temporary client "
+                         "configuration. This is not proof of daemon network isolation.")
+    else:
+        endpoint_note = "A live run uses the configured Docker endpoint, which may be remote."
+    plan = {
+        "format": "egrit-preflight.report-plan/1",
+        "executed": False,
+        "docker_endpoint": endpoint,
+        "docker_note": endpoint_note,
+        "steps": planned,
+        "image_reference": args.image if valid_reference(args.image) else None,
+        "target_input_requested": bool(args.target),
+        "output": {"file": args.output or None, "file_checked": False, "stdout": "json" if args.json else "text"},
+        "notes": ["--pull has no effect without --smoke."] if args.pull and "smoke" not in steps else [],
+        "scope": "Report plan only: no checks executed, external requests made or report files written.",
+    }
+    if args.json:
+        out.write(json.dumps(plan, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
+        return 0
+    print(plan["scope"], file=out)
+    print(endpoint_note, file=out)
+    if plan["image_reference"]:
+        print("Image reference: " + plan["image_reference"], file=out)
+    for row in planned:
+        print(f"  {row['id']}: {row['intent']}", file=out)
+        if row["id"] == "smoke":
+            print(f"    Docker pull: {row['pull']}; container cleanup: {row['cleanup']}.", file=out)
+    if plan["target_input_requested"]:
+        print("  Report assembly: a live run may read the requested target input.", file=out)
+    for note in plan["notes"]:
+        print("  " + note, file=out)
+    if args.output:
+        print("  Output intent: write " + safe.clean(args.output) + " (path not checked).", file=out)
+    else:
+        print("  Output intent: standard output.", file=out)
+    return 0
 
 
 def _environment(hooks):
@@ -336,6 +453,9 @@ def _capture_restore(args, out, err):
     except capturemod.Damaged as exc:
         print(safe.clean(f"Restore failed, nothing was written: {exc}"), file=err)
         return 1
+    except capturemod.RestoreIncomplete:
+        print("Restore failed: output may remain and is not verified.", file=err)
+        return 1
     except FileExistsError:
         print(f"Restore: {safe.clean(args.directory)} already exists; choose a new directory", file=err)
         return 2
@@ -343,14 +463,91 @@ def _capture_restore(args, out, err):
     return 0
 
 
+def _capture_steps(args):
+    """Select capture steps without inspecting paths, clocks, the environment or Docker."""
+    if not args.image:
+        image_reason = "not requested: give --image REF@sha256:DIGEST"
+    elif not (valid_reference(args.image) and DIGEST_RE.search(args.image)):
+        image_reason = ("the image reference is not pinned by digest; capture inspects only a "
+                        "digest-pinned image in the local Docker, with no registry lookup")
+    else:
+        image_reason = None
+    return (
+        ("device-inventory", None),
+        ("device-container-readiness", None),
+        ("image", image_reason),
+        ("engine", None if args.engine else "not requested: give --engine, --build-record and --engine-target"),
+        ("assess", None if args.workload else "not requested: give --workload and --assess-target"),
+    )
+
+
+def _capture_preview(args, steps, out):
+    descriptions = {
+        "device-inventory": "Read host and workspace inventory and query the configured Docker client.",
+        "device-container-readiness": "Check the configured Docker client and daemon without running a container.",
+        "image": "Inspect only local image metadata through the Linux system Docker socket.",
+        "engine": "Read the requested local engine and comparison records.",
+        "assess": "Read and assess the requested local version 2 workload.",
+    }
+    rows = [
+        {"id": step, "selection": "skipped" if reason else "selected", "intent": reason or descriptions[step],
+         "docker_endpoint": ("configured" if step in {"device-inventory", "device-container-readiness"}
+                             else "system-unix-socket" if step == "image" and not reason else None)}
+        for step, reason in steps
+    ]
+    directory = args.directory or "preflight-capture-<UTC time>"
+    image_selected = any(step == "image" and reason is None for step, reason in steps)
+    plan = {
+        "format": "egrit-preflight.capture-plan/1",
+        "executed": False,
+        "steps": rows,
+        "image_reference": args.image if image_selected else None,
+        "actions": {"registry_metadata": "disabled", "local_image_stream": "disabled",
+                    "pull": "disabled", "container_run": "disabled",
+                    "local_docker_client_cleanup": "conditional" if image_selected else "disabled"},
+        "output": {"directory": directory, "directory_is_template": not bool(args.directory),
+                   "directory_checked": False, "paste": args.paste},
+        "notes": [
+            "Inventory and readiness may use a remote configured Docker endpoint.",
+            "Runtime availability, input readability and outcomes are unknown until execution.",
+        ],
+        "scope": "Capture plan only: no checks executed, input paths read or bundle written.",
+    }
+    if args.json:
+        out.write(json.dumps(plan, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
+        return 0
+    print(plan["scope"], file=out)
+    for row in rows:
+        print(f"  {row['id']} ({row['selection']}): {row['intent']}", file=out)
+    for note in plan["notes"]:
+        print("  " + note, file=out)
+    if plan["image_reference"]:
+        print("  Image reference: " + plan["image_reference"], file=out)
+        print("  Local Docker client temporary configuration cleanup: conditional.", file=out)
+    print("  No registry metadata request, Docker pull or container run is planned.", file=out)
+    print("  Output intent: write " + safe.clean(directory) + " (path not checked).", file=out)
+    if args.paste:
+        print("  Also print paste-safe bundle lines if capture writes a bundle.", file=out)
+    return 0
+
+
 def _capture(args, out, err, hooks):
     """capture (#129): the read-only commands once, into one bundle."""
+    if args.dry_run and args.restore is not None:
+        print("capture: --dry-run does not support --restore", file=err)
+        return 2
+    if args.json and not args.dry_run:
+        print("capture: --json needs --dry-run", file=err)
+        return 2
     if args.restore:
         return _capture_restore(args, out, err)
     engine_inputs = (args.engine, args.build_record, args.engine_target)
     if any(engine_inputs) and not all(engine_inputs) or bool(args.workload) != bool(args.assess_target):
         print("capture: --engine needs --build-record and --engine-target; --workload needs --assess-target", file=err)
         return 2
+    selected = _capture_steps(args)
+    if args.dry_run:
+        return _capture_preview(args, selected, out)
     now = hooks.get("now")
     directory = Path(args.directory) if args.directory else capturemod.default_directory(now)
     if os.path.lexists(directory):
@@ -362,47 +559,40 @@ def _capture(args, out, err, hooks):
     docker_dir_before = (home / ".docker").exists()
     results, steps = {}, {}
 
-    results["device-inventory"] = collect_inventory(root=root, workspace=".", **kw)
-    results["device-container-readiness"] = inspect_readiness(**kw)
-
-    if not args.image:
-        steps["image"] = capturemod.not_run("not requested: give --image REF@sha256:DIGEST")
-    elif not (valid_reference(args.image) and DIGEST_RE.search(args.image)):
-        steps["image"] = capturemod.not_run("the image reference is not pinned by digest; capture inspects only a "
-                                            "digest-pinned image in the local Docker, with no registry lookup")
-    else:
-        try:
-            if runner:
-                results["image"] = inspect_image(args.image, None, True, runner=runner, local_only=True)
-            else:
-                with local_docker() as local_runner:
-                    results["image"] = inspect_image(args.image, None, True, runner=local_runner, local_only=True)
-        except LocalDockerUnavailable as exc:
-            steps["image"] = capturemod.not_run(f"the local Docker could not be used: {safe.clean(exc)}")
-
-    if not args.engine:
-        steps["engine"] = capturemod.not_run("not requested: give --engine, --build-record and --engine-target")
-    else:
-        try:
-            checks = engine.compare(args.engine, args.build_record, args.engine_target)
-            results["engine"] = {"checks": checks, "overall": o.overall(checks)}
-        except (ValueError, OSError) as exc:
-            steps["engine"] = capturemod.not_run(
-                "an input could not be read: " + (_file_problem(exc) if isinstance(exc, OSError)
-                                                  else safe.clean(str(exc))))
-
-    if not args.workload:
-        steps["assess"] = capturemod.not_run("not requested: give --workload and --assess-target")
-    else:
-        try:
-            workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
-            if not (isinstance(workload, dict) and "format" in workload):
-                raise ValueError("capture assesses a version 2 workload only")
-            results["assess"] = assessment_v2.assess(workload, args.assess_target)
-        except (ValueError, OSError) as exc:
-            steps["assess"] = capturemod.not_run(
-                "the workload could not be read or assessed: " + (_file_problem(exc) if isinstance(exc, OSError)
-                                                                   else safe.clean(str(exc))))
+    for step, reason in selected:
+        if reason:
+            steps[step] = capturemod.not_run(reason)
+        elif step == "device-inventory":
+            results[step] = collect_inventory(root=root, workspace=".", **kw)
+        elif step == "device-container-readiness":
+            results[step] = inspect_readiness(**kw)
+        elif step == "image":
+            try:
+                if runner:
+                    results["image"] = inspect_image(args.image, None, True, runner=runner, local_only=True)
+                else:
+                    with local_docker() as local_runner:
+                        results["image"] = inspect_image(args.image, None, True, runner=local_runner, local_only=True)
+            except LocalDockerUnavailable as exc:
+                steps["image"] = capturemod.not_run(f"the local Docker could not be used: {safe.clean(exc)}")
+        elif step == "engine":
+            try:
+                checks = engine.compare(args.engine, args.build_record, args.engine_target)
+                results["engine"] = {"checks": checks, "overall": o.overall(checks)}
+            except (ValueError, OSError) as exc:
+                steps["engine"] = capturemod.not_run(
+                    "an input could not be read: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                      else safe.clean(str(exc))))
+        elif step == "assess":
+            try:
+                workload = safe.loads(safe.read_small_file(args.workload).decode("utf-8"))
+                if not (isinstance(workload, dict) and "format" in workload):
+                    raise ValueError("capture assesses a version 2 workload only")
+                results["assess"] = assessment_v2.assess(workload, args.assess_target)
+            except (ValueError, OSError) as exc:
+                steps["assess"] = capturemod.not_run(
+                    "the workload could not be read or assessed: " + (_file_problem(exc) if isinstance(exc, OSError)
+                                                                       else safe.clean(str(exc))))
 
     try:
         digest, written = capturemod.write_bundle(directory, results, steps, _environment(hooks), now)
@@ -425,6 +615,34 @@ def _capture(args, out, err, hooks):
         for line in capturemod.paste_lines(directory):
             print(line, file=out)
     return 0
+
+
+def _validate_file(args, out, err):
+    """Read one bounded, named file and let the offline evidence library decide validity."""
+    path = args.file
+    try:
+        # Do not turn URI, UNC, or stdin syntax into a file operation.
+        if (not path or path == "-" or path.replace("\\", "/").startswith("//")
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", path)
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", os.path.splitdrive(path)[1])):
+            raise ValueError("expected a local file path")
+        raw = safe.read_small_file(path, limit=evidencemod.MAX_EVIDENCE_BYTES)
+    except (OSError, ValueError):
+        result = {"valid": False, "kind": None, "version": None, "code": "unreadable_input"}
+        code = 2
+    else:
+        result = evidencemod.validate_evidence(raw, expected_reference_sha256=args.reference_sha256)
+        code = 0 if result["valid"] else 1
+    if args.json:
+        out.write(json.dumps(result, sort_keys=True, ensure_ascii=True) + "\n")
+    elif code == 2:
+        print("Could not read a bounded local regular file (unreadable_input).", file=err)
+    elif code == 1:
+        print(f"Invalid evidence: {result['code']}.", file=out)
+    else:
+        print(f"Valid evidence structure: {result['kind']} version {result['version']} "
+              "(not proof of authenticity or hardware execution).", file=out)
+    return code
 
 
 def _target_from_profile(path, out, err):
@@ -511,6 +729,9 @@ def _run(args, out, err, hooks):
     if args.command == "capture":
         return _capture(args, out, err, hooks)
 
+    if args.command == "validate":
+        return _validate_file(args, out, err)
+
     if args.command == "engine":
         if args.record:
             return _engine_record(args, out, err, hooks)
@@ -569,7 +790,7 @@ def _run(args, out, err, hooks):
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
-        if args.inventory or args.container_readiness or args.strict or args.check_sudo:
+        if args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network:
             print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
             return 2
         try:
@@ -602,11 +823,14 @@ def _run(args, out, err, hooks):
         return 0
 
     if args.command == "device":
+        if args.check_network and not args.inventory:
+            print("--check-network needs --inventory", file=err or out)
+            return 2
         if args.check_sudo and not args.inventory:
             print("--check-sudo needs --inventory", file=err or out)
             return 2
         if args.inventory:
-            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, **kw)
+            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, check_network=args.check_network, **kw)
         else:
             record = inspect_device(**kw)
             record["environment"] = _environment(hooks)
@@ -774,14 +998,13 @@ def _run(args, out, err, hooks):
         return _exit(sm["checks"], args.strict)
 
     # report
-    if args.local_only and (not valid_reference(args.image) or not DIGEST_RE.search(args.image)
-                            or args.smoke or args.pull or args.allow_mutable):
-        print("report --local-only needs a digest-pinned --image and forbids --smoke, --pull and --allow-mutable.",
-              file=err)
+    problem = _report_problem(args)
+    if problem:
+        print(problem, file=err)
         return 2
-    if args.smoke and not (args.image and args.yes):
-        print("report --smoke needs --image and --yes (consent to run the image).", file=err)
-        return 2
+    steps = _report_steps(args)
+    if args.dry_run:
+        return _report_preview(args, steps, out)
     if args.output:
         problem = safe.output_path_problem(args.output)
         if problem:
@@ -789,16 +1012,9 @@ def _run(args, out, err, hooks):
             return 2
     if args.local_only:
         with local_docker() as local_runner:
-            doc = run_doctor(runner=local_runner, local_only=True)
-            img = inspect_image(args.image, args.target, True, target_id=args.target_id,
-                                pack_sha256=args.target_pack_sha256, runner=local_runner, local_only=True)
-        sm = None
+            doc, img, sm = _run_report_steps(args, steps, {"runner": local_runner})
     else:
-        doc = run_doctor(**kw)
-        img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
-                            pack_sha256=args.target_pack_sha256, **kw) if args.image else None
-        sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
-                       module=args.module, **kw) if args.smoke else None
+        doc, img, sm = _run_report_steps(args, steps, kw)
     rep = reportmod.build_report(doc, img, sm, args.target, environment=_environment(hooks))
     text = reportmod.dumps(rep)
     if args.output:

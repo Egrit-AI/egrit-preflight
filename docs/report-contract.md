@@ -111,8 +111,8 @@ Use `section` and `id` together when you need to tell them apart.
 
 ## The outcome vocabulary
 
-Every command uses one small set of words for what it found, and a program that reads Preflight's output needs no
-other (#135).
+Commands that report checks use one small set of outcome words (#135). Offline readers can return a separate
+verdict without emitting any report-check outcome words.
 
 | Word | Meaning | Example | Exit status |
 |---|---|---|---|
@@ -177,9 +177,10 @@ output. A test runs every command where nothing can run and fails if a command s
 | `capture` | `PASS`, `FAIL`, `UNKNOWN`, `NOT_AVAILABLE_HERE`, `REQUIRES_HARDWARE` (inside the files of the steps it ran; a step that did not run is recorded as not run, with its reason) | 0; 2 when the bundle cannot be written |
 | `pack` | none: a pack is usable or refused | 0, 1 |
 | `verify` | none: `trusted` or `untrusted`, with a reason | 0 only for `trusted`, otherwise 1 |
+| `validate` | none: [offline evidence validation](evidence-validation.md) returns a validity verdict, not the outcomes in the retained evidence | 0 for valid evidence structure; 1 for invalid evidence; 2 for unreadable input or usage |
 | `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
 
-`gpu-probe` is the one command whose exit status does not follow the first table: it exits 0 only when the probe
+Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe
 ran and passed, so a script that gates on it never proceeds on a probe that did not run. Its exit status is
 unchanged by this vocabulary.
 

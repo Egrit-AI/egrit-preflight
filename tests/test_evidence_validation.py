@@ -1,11 +1,15 @@
 """Validate retained record fixtures through the public library entry point."""
 
 from contextlib import ExitStack
+import datetime
+from io import BytesIO
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from egrit_preflight import capture, pack
 from egrit_preflight.evidence_validation import MAX_EVIDENCE_BYTES, validate_evidence
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -121,3 +125,179 @@ class EvidenceValidationTests(unittest.TestCase):
             self.assertEqual(validate_evidence(encode(document), expected_reference_sha256=REFERENCE_SHA256)["code"],
                              "invalid_evidence")
         root.joinpath.assert_not_called()
+
+
+class TargetPackEvidenceValidationTests(unittest.TestCase):
+    def setUp(self):
+        # Read only the repository's existing signed test fixture before blocking file I/O.
+        self.raw = (FIXTURES.parents[1] / "examples" / "kit" / "sample-pack.json").read_bytes()
+        guard = ExitStack()
+        self.addCleanup(guard.close)
+        for name in ("socket.socket", "socket.getaddrinfo", "subprocess.Popen",
+                     "builtins.open", "pathlib.Path.open"):
+            guard.enter_context(patch(name, side_effect=AssertionError(name)))
+
+    def validate_at(self, data, year=2026, month=12, day=15, **kwargs):
+        now = datetime.datetime(year, month, day, tzinfo=datetime.timezone.utc)
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                assert tz is datetime.timezone.utc
+                return now
+
+        with patch.object(pack, "datetime", SimpleNamespace(datetime=Clock, timezone=datetime.timezone,
+                                                            timedelta=datetime.timedelta)):
+            return validate_evidence(data, **kwargs)
+
+    def seal(self, **overrides):
+        document = json.loads(self.raw)
+        document.update(overrides)
+        return pack.seal(document)
+
+    def test_existing_pack_and_sealed_pack(self):
+        expected = {"valid": True, "kind": "target-pack", "version": "1", "code": None}
+        self.assertEqual(self.validate_at(self.raw), expected)
+        self.assertEqual(self.validate_at(encode(self.seal()).decode()), expected)
+        # The pack's signature is deliberately not checked by this envelope reader.
+        signed = dict(self.seal(), signature="not an accepted signature")
+        self.assertEqual(self.validate_at(encode(signed)), expected)
+        # Nested records only have to be objects here, not valid standalone records.
+        arbitrary_record = self.seal(records=[{"id": "example", "record": {}}])
+        self.assertEqual(self.validate_at(encode(arbitrary_record)), expected)
+
+    def test_current_clock_at_validity_bounds(self):
+        self.assertEqual(self.validate_at(self.raw, day=3)["code"], "pack_not_yet_valid")
+        self.assertTrue(self.validate_at(self.raw, day=4)["valid"])
+        self.assertTrue(self.validate_at(self.raw, year=2036, day=3)["valid"])
+        self.assertEqual(self.validate_at(self.raw, year=2036, day=4)["code"], "pack_expired")
+
+    def test_malformed_sealed_pack_is_refused(self):
+        for changes in ({"issued_at": "2026-02-30T00:00:00Z"},
+                        {"expires_at": "2026-12-04T00:00:00Z"},
+                        {"records": []},
+                        {"records": [{"id": "a", "record": "not an object"}]},
+                        {"records": [{"id": "a", "record": {}}, {"id": "a", "record": {}}]}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.validate_at(encode(self.seal(**changes))),
+                                 {"valid": False, "kind": "target-pack", "version": "1", "code": "invalid_evidence"})
+
+    def test_digest_mismatch_does_not_return_pack_contents(self):
+        document = json.loads(self.raw)
+        document["pack_id"] = "changed-after-sealing"
+        self.assertEqual(self.validate_at(encode(document)),
+                         {"valid": False, "kind": "target-pack", "version": "1", "code": "pack_digest_mismatch"})
+
+    def test_unknown_pack_version_and_ambiguous_tags(self):
+        self.assertEqual(self.validate_at(encode(self.seal(format="egrit-preflight.target-pack/99"))),
+                         {"valid": False, "kind": "target-pack", "version": None, "code": "unsupported_version"})
+        ambiguous = self.seal(schema_version="1", tool={"name": "egrit-preflight"})
+        self.assertEqual(self.validate_at(encode(ambiguous))["code"], "ambiguous_format")
+        duplicate = b'{"format":"another-format/1",' + self.raw.lstrip()[1:]
+        self.assertEqual(self.validate_at(duplicate)["code"], "invalid_json")
+
+    def test_assessment_reference_pin_is_not_a_pack_pin(self):
+        self.assertEqual(self.validate_at(self.raw, expected_reference_sha256=REFERENCE_SHA256)["code"],
+                         "unexpected_reference_pin")
+
+
+class CaptureManifestValidationTests(unittest.TestCase):
+    def setUp(self):
+        guard = ExitStack()
+        self.addCleanup(guard.close)
+        for name in ("socket.socket", "socket.getaddrinfo", "subprocess.Popen",
+                     "builtins.open", "pathlib.Path.open", "egrit_preflight.capture.bundle_hash",
+                     "egrit_preflight.capture.restore"):
+            guard.enter_context(patch(name, side_effect=AssertionError(name)))
+
+    def manifest(self, results, steps, environment=None):
+        # Invoke the real writer, but replace its exclusive file writes by BytesIO.
+        output = {}
+
+        class File(BytesIO):
+            def __init__(self, name):
+                super().__init__()
+                self.name = name
+
+            def close(self):
+                if not self.closed:
+                    output[self.name] = self.getvalue()
+                super().close()
+
+        def open_output(path, mode):
+            self.assertEqual(mode, "xb")
+            self.assertNotIn(path.name, output)
+            return File(path.name)
+
+        now = datetime.datetime(2026, 12, 8, tzinfo=datetime.timezone.utc)
+        with patch.object(capture.Path, "mkdir"), patch.object(capture, "open", side_effect=open_output, create=True):
+            capture.write_bundle("mock-output-only", results, dict(steps), environment, now=now)
+        return output[capture.MANIFEST]
+
+    def mixed(self):
+        return self.manifest({"device-inventory": {"overall": "UNKNOWN"}},
+                             {"image": capture.not_run("not requested")},
+                             {"kind": "synthetic", "future_field": [None, 7]})
+
+    def test_accepts_writer_manifest_for_mixed_empty_and_all_skipped_steps(self):
+        expected = {"valid": True, "kind": "capture-manifest", "version": "1", "code": None}
+        for data in (self.mixed(), self.manifest({}, {}),
+                     self.manifest({}, {"image": capture.not_run("not requested")})):
+            with self.subTest(data=data):
+                self.assertEqual(validate_evidence(data), expected)
+
+    def test_refuses_logically_inconsistent_writer_references(self):
+        for fault in ("missing file entry", "unreferenced file entry", "wrong result filename",
+                      "non-null skip file", "blank skip reason", "ran flag is integer",
+                      "non-null run reason", "bad digest token", "missing environment"):
+            with self.subTest(fault=fault):
+                manifest = json.loads(self.mixed())
+                steps, files = manifest["steps"], manifest["files"]
+                if fault == "missing file entry":
+                    del files["device-inventory.json"]
+                elif fault == "unreferenced file entry":
+                    files["report.json"] = files["device-inventory.json"]
+                elif fault == "wrong result filename":
+                    steps["device-inventory"]["file"] = "report.json"
+                    files["report.json"] = files.pop("device-inventory.json")
+                elif fault == "non-null skip file":
+                    steps["image"]["file"] = "image.json"
+                elif fault == "blank skip reason":
+                    steps["image"]["reason"] = " "
+                elif fault == "ran flag is integer":
+                    steps["device-inventory"]["ran"] = 1
+                elif fault == "non-null run reason":
+                    steps["device-inventory"]["reason"] = "not requested"
+                elif fault == "bad digest token":
+                    files["device-inventory.json"] = "not-a-sha256-token"
+                else:
+                    del manifest["environment"]
+                self.assertEqual(validate_evidence(encode(manifest)),
+                                 {"valid": False, "kind": "capture-manifest", "version": "1",
+                                  "code": "invalid_evidence"})
+
+    def test_refuses_invalid_utc_creation_timestamps(self):
+        for invalid in ("not a timestamp", "2026-02-30T00:00:00Z", "2026-12-08T24:00:00Z",
+                        "2026-12-08T00:00:00+00:00", "２０２６-12-08T00:00:00Z"):
+            with self.subTest(invalid=invalid):
+                manifest = json.loads(self.mixed())
+                manifest["created_at"] = invalid
+                self.assertEqual(validate_evidence(encode(manifest))["code"], "invalid_evidence")
+
+    def test_refuses_a_run_reference_to_the_manifest_itself(self):
+        # The writer's manifest takes this reserved filename rather than the step payload.
+        data = self.manifest({"manifest": {"overall": "UNKNOWN"}}, {})
+        self.assertIn("manifest.json", json.loads(data)["files"])
+        self.assertEqual(validate_evidence(data)["code"], "invalid_evidence")
+
+    def test_is_metadata_only_and_refuses_unsupported_version_or_pin(self):
+        manifest = json.loads(self.mixed())
+        # Correctly shaped digest tokens are declarations, not comparisons with result bytes.
+        manifest["files"]["device-inventory.json"] = "sha256:" + "0" * 64
+        self.assertTrue(validate_evidence(encode(manifest))["valid"])
+        self.assertEqual(validate_evidence(encode(manifest), expected_reference_sha256=REFERENCE_SHA256)["code"],
+                         "unexpected_reference_pin")
+        manifest["format"] = "egrit-preflight.capture/99"
+        self.assertEqual(validate_evidence(encode(manifest)),
+                         {"valid": False, "kind": "capture-manifest", "version": None,
+                          "code": "unsupported_version"})
