@@ -297,10 +297,23 @@ class FolderTests(unittest.TestCase):
         (self.tmp / "sentinel").write_text("beside, not inside")
         record = self.go(self.runner(done('{"error": "libcuda.so.1: cannot open"}', 2)))
         self.assertEqual(record["outcome"], "REQUIRES_HARDWARE")
-        self.assertEqual(record["cleanup"], {"removed": True, "kept": [], "problem": None})
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertEqual(record["cleanup"]["deletion"], "confirmed")
         self.assertFalse(self.bundle.exists())
         self.assertFalse(self.state.exists())
         self.assertEqual((self.tmp / "sentinel").read_text(), "beside, not inside")
+
+    def test_normal_return_with_surviving_container_is_unconfirmed(self):
+        record = self.go(self.runner(done('{"init": 0, "device_count": 1}'), delete_removes=False))
+        self.assertEqual(record["outcome"], "UNKNOWN")
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+        self.assertTrue((self.bundle / "config.json").exists())
+
+    def test_error_return_still_checks_oci_state(self):
+        record = self.go(self.runner(done('{"error": "x"}', 2), delete_removes=False))
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(any("state" in call for call in self.calls))
 
     def test_keep_leaves_both(self):
         record = self.go(self.runner(done('{"error": "x"}', 2)), keep=True)
@@ -411,6 +424,19 @@ class TimeBoundTests(unittest.TestCase):
         self.assertEqual([s for s, _ in self.timeouts], ["spec", "run", "delete", "state"])
         self.assertLessEqual(sum(t for s, t in self.timeouts if s in ("delete", "state")), runc_gpu.CLEANUP_RESERVE)
         self.assertLessEqual(self.now[0], 110.0)
+
+    def test_cleanup_uses_remaining_absolute_budget(self):
+        fake = self.clocked_runner()
+        def late_run(argv, **kwargs):
+            result = fake(argv, **kwargs)
+            if "run" in argv:
+                self.now[0] = 105.0
+            return result
+        record = self.go_clocked(late_run)
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+        self.assertNotIn("delete", dict(self.timeouts))
+        self.assertNotIn("state", dict(self.timeouts))
 
     def test_a_step_never_gets_more_than_is_left(self):
         start = [0.0]
