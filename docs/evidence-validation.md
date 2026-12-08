@@ -56,6 +56,7 @@ versions are returned as null, and no supplied field values are echoed.
 | `target-assessment` | `1` | Replays the existing Serval evaluator. |
 | `target-assessment` | `2` | Requires an independently trusted `expected_reference_sha256` argument (`sha256:<64 lowercase hex>`) and replays with the installed evaluator's allowlisted reference. It does not follow any locator from the record. Do not copy the pin from the object being checked. |
 | `target-pack` | `1` | Uses the existing JSON pack validator's outer checks: structure, unique IDs, canonical content digest and validity window at the current UTC clock. Does not read any file named inside the pack. |
+| `gpu-probe` | `1` | Checks a saved Docker GPU probe record's platform, outcome and evidence shape, with `hardware_verified` exactly false. Does not run a probe or inspect command metadata. |
 | `capture-manifest` | `1` | Checks the capture writer's `manifest.json` metadata: UTC creation time to the second, run and skipped rows, their file map, and the form of digest tokens. Environment details are opaque. It does not open any listed file. |
 
 The pack result checks only that the supplied envelope is internally consistent
@@ -70,8 +71,17 @@ read or rehash any result or `SHA256SUMS`, verify a bundle hash, or restore a
 paste. A valid manifest does not establish that its listed files exist, that
 its digest declarations are correct, or that the listed steps actually ran.
 
+For `gpu-probe/1`, a valid record can describe a refusal or failure. A valid
+`PASS` is only the saved writer's claim that CUDA initialised and enumerated
+a positive number of devices on its selected Docker endpoint. The validator
+does not replay or trust the command, child stdout, paths or explanatory text.
+If the writer
+sets an image digest, it must match the pinned reference in the record; that
+consistency does not authenticate the image or its execution. It does not
+verify a Jetson's identity, model or TensorRT compatibility, or device readiness.
+
 Newer versions are not assumed compatible. Ordinary target records, workload
-declarations by themselves, GPU-probe records, capture archives and signature
+declarations by themselves, `runc-gpu/1` records, capture archives and signature
 verification are not covered by either entry point.
 
 On success `code` is null. Refusal codes are:
