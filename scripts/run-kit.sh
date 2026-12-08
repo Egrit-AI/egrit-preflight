@@ -285,17 +285,19 @@ stop_runc() {
   # Delete the container, then ask runc whether it is gone; only "does not exist" counts. Both commands are killed
   # if they ignore TERM (15+3 s and 3+1 s), so this ends within 22 s, inside the block's KILL_AFTER=25. The result
   # is written to the log either way, and the state folder is left in place for anything not confirmed gone.
-  local state="$1" name="$2" code check
+  local state="$1" name="$2" code check check_code
   [ -d "$state" ] || return 0
   timeout --kill-after=3 15 runc --root "$state" delete --force "$name" >/dev/null 2>&1
   code=$?
   check="$(timeout --kill-after=1 3 runc --root "$state" state "$name" 2>&1 >/dev/null)"
-  case $? in
+  check_code=$?
+  case "$check_code" in
     0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2; return 4 ;;
-    *) case "$check" in
-         *"does not exist"*) echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
+    1) case "$check" in
+         "container \"$name\" does not exist"|"container $name does not exist") echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
          *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2; return 4 ;;
        esac ;;
+    *) echo "runc clean-up: state exit $check_code (deletion unconfirmed)" >&2; return 4 ;;
   esac
 }
 start_runc() {
