@@ -144,6 +144,28 @@
       "provenance": "not-run",
       "result": "UNKNOWN",
       "evidence": "verification.md#not-verified"
+    },
+    {
+      "id": "orin-host-telemetry",
+      "command": "device telemetry",
+      "environment": "host shell",
+      "hardware": "Jetson",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "verification.md#not-verified"
+    },
+    {
+      "id": "orin-registry",
+      "command": "image",
+      "environment": "hosted container",
+      "hardware": "Orin Nano",
+      "version": "unknown",
+      "date": "2026-12-04",
+      "provenance": "observed",
+      "result": "registry-read-only",
+      "evidence": "verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04"
     }
   ]
 }
