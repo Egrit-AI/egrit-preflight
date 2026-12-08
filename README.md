@@ -60,7 +60,7 @@ command you could read or run yourself, and its output can be checked that way. 
    tool or a reviewer, reads the same file you did, with each fact's source and status still attached, and nobody
    retypes a version number from a screen.
 9. **It is safe to run on a machine that is not yours.** It installs nothing, starts nothing, needs no account and
-   sends no telemetry, and it makes no network connections of its own (Docker may, when you ask it to pull or
+   sends no telemetry, and it makes no network connections of its own unless you explicitly request `device --inventory --check-network` (Docker may, when you ask it to pull or
    inspect a registry). On a borrowed board or a hosted one, that is the difference between looking and leaving a
    mark.
 10. **It tells you what would change the answer.** Every `[x]` line in the `device --inventory` summary carries its
@@ -317,6 +317,8 @@ unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second l
 security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later.
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
+
+**Optional connectivity check (#115).** `device --inventory --check-network` makes one direct, TLS-verified HTTPS HEAD request each to `pypi.org`, `github.com`, `nvcr.io` and `registry-1.docker.io`. Each child has a five-second execution limit. No proxy discovery, credentials, redirects, response body or raw error text is retained. An HTTP response (including 401 or 403) establishes only that an endpoint responded, not that a pull or install is authorised. A failed request does not prove a network is air-gapped. Without the flag, no such requests are made. The additive inventory fact is environment-scoped; hardware validation remains outstanding.
 
 **Scope and environment identity** (#131, optional fields). Each inventory fact that was read carries `scope`: what it
 describes, one of `device`, `environment` (this process's own container or host), `image`, `declared-target`, or

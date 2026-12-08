@@ -487,6 +487,11 @@ def summary(facts):
     else:
         add("!", "Read board telemetry: " + (telemetry.get("reason") or "not established"))
 
+    if "network" in facts:
+        for host, outcome in facts["network"]["value"].items():
+            code = outcome.get("http_status")
+            add("ok" if code is not None else "!",
+                f"HTTPS HEAD {host}: " + (f"HTTP {code} (response only)" if code is not None else outcome["reason"]))
     lines.append("  Not visible from here: the host's identity, whether access is exclusive, "
                  "and what the provider keeps.")
     return lines
