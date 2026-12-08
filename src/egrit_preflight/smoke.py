@@ -111,36 +111,50 @@ def declared_volumes(ref, runner):
     return sorted(set(paths)), None
 
 
+def argument_preflight(ref, test, allow_mutable, module):
+    """Return (refused check ID, digest) before any Docker or filesystem action."""
+    if not valid_reference(ref):
+        return "reference.valid", None
+    if test not in TESTS:
+        return "smoke.test", None
+    if test == "python-import" and not valid_module(module):
+        return "smoke.module", None
+    pinned = DIGEST_RE.search(ref)
+    if not pinned and not allow_mutable:
+        return "reference.pinned", None
+    return None, pinned.group(1) if pinned else None
+
+
 def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=False, runner=default_run,
               name=None, module=None):
     checks = []
     res = {"reference": ref, "digest": None, "test": test, "platform": PLATFORM, "isolation": ISOLATION,
            "executed": False, "checks": checks}
-    if not valid_reference(ref):
+    refusal, digest = argument_preflight(ref, test, allow_mutable, module)
+    if refusal == "reference.valid":
         checks.append(o.check("reference.valid", o.FAIL, "Not a valid image reference.", detail=repr(ref)[:120],
                               remediation="Use name[:tag][@sha256:<64 hex digits>]."))
         return res
-    if test not in TESTS:
+    if refusal == "smoke.test":
         checks.append(o.check("smoke.test", o.FAIL, f"Unknown test {test!r}.", detail=sorted(TESTS)))
         return res
-    if test == "python-import" and not valid_module(module):
+    if refusal == "smoke.module":
         checks.append(o.check("smoke.module", o.FAIL, "python-import needs a valid --module name.",
                               detail=repr(module)[:120],
                               remediation="Use a dotted Python module name such as numpy or os.path."))
         return res
     if module is not None:
         res["module"] = module
-    m = DIGEST_RE.search(ref)
-    res["digest"] = m.group(1) if m else None
-    if not m and not allow_mutable:
+    res["digest"] = digest
+    if refusal == "reference.pinned":
         checks.append(o.check(
             "reference.pinned", o.FAIL, "Refusing to run a mutable tag: the result would not be reproducible.",
             remediation="Pin it: docker buildx imagetools inspect " + ref + " ; then use name:tag@sha256:<digest>. "
                         "Or pass --allow-mutable to run anyway."))
         return res
-    checks.append(o.check("reference.pinned", o.PASS if m else o.UNKNOWN,
-                          "Reference is pinned by digest." if m else "Running a mutable tag (--allow-mutable).",
-                          evidence=o.OBSERVED if m else o.NONE))
+    checks.append(o.check("reference.pinned", o.PASS if digest else o.UNKNOWN,
+                          "Reference is pinned by digest." if digest else "Running a mutable tag (--allow-mutable).",
+                          evidence=o.OBSERVED if digest else o.NONE))
 
     problem = daemon_problem(runner)
     if problem:
