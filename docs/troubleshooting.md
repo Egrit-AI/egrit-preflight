@@ -29,3 +29,34 @@ hardware verification. The probe still requires explicit consent and a trusted d
 Timeouts are reported first. For container launch errors or incomplete, malformed or unexpected probe
 results, a generic failure is retained rather than inferring a CUDA diagnosis from incidental output.
 These cases do not change the existing outcome, exit code or evidence flags.
+
+## Runtime package evidence diagnostics
+
+`image --json` and `report --json` can include an optional failure code at
+`detail.not_established_codes.observed_in_image` on `runtime.cuda` or
+`runtime.tensorrt`. Use this code, not the neighbouring free-text reason, in
+scripts. The existing text in `detail.not_established.observed_in_image`
+remains for operators and may include local command or path details. The
+report's check outcomes, evidence grades and hardware flags are unchanged.
+
+| Code | What prevented a package version from being established |
+|---|---|
+| `architecture_unknown` | No supported package architecture was established for the image. |
+| `stream_unavailable` | The runner could not stream the local image export. |
+| `export_timeout` | The export or archive read reached its time limit. |
+| `export_failed` | The local export failed; the code does not infer permissions from Docker stderr. |
+| `archive_unreadable` | The exported tar archive was unreadable. |
+| `manifest_unusable` | The export had no usable description of a single image and its layers. |
+| `layer_unavailable` | A selected layer was missing or was not recognised as a readable layer. |
+| `layer_unreadable` | A selected layer had an unsupported encoding or could not be read as tar. |
+| `archive_limit` | The existing archive reader's metadata retention limits were reached. |
+| `database_unreadable` | A Debian package database path could not be read as the expected file or directory. |
+| `package_version_inconsistent` | A recognised package's version did not agree with its name. |
+| `package_versions_ambiguous` | More than one installed version remained and none was selected. |
+
+Ordinary absence of the database or a recognised package keeps the existing
+human-only report detail. A caller of the lower-level package reader can also
+receive `database_absent` or `package_absent` for those cases. Metadata-only
+(`report --local-only`) and non-local images do not acquire codes pretending
+that an image export ran. These diagnostics do not alter retries, fetch or
+pull layers, run an image, or verify compatibility or a device.

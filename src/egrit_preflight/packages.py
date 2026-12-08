@@ -57,8 +57,8 @@ ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
 class _Unreadable:
-    def __init__(self, reason):
-        self.reason = reason
+    def __init__(self, reason, code):
+        self.reason = _ArchiveReason(reason, code)
 
 
 class _Layer:
@@ -90,7 +90,16 @@ class _Limit(Exception):
     pass
 
 
-class _LimitReason(str):
+class _ArchiveReason(str):
+    """Human archive reason plus a stable code, without changing the reader's tuple."""
+
+    def __new__(cls, reason, code):
+        obj = super().__new__(cls, reason)
+        obj.code = code
+        return obj
+
+
+class _LimitReason(_ArchiveReason):
     """A quota refusal survives the export process being stopped and must not trigger another export."""
 
 
@@ -133,7 +142,7 @@ def _read_member(tf, member, path, budget):
     f = tf.extractfile(member)
     data = f.read(MAX_DB_FILE + 1) if f else None
     if data is None or len(data) > MAX_DB_FILE:
-        return _Unreadable(f"/{path} is larger than {MAX_DB_FILE} bytes or unreadable")
+        return _Unreadable(f"/{path} is larger than {MAX_DB_FILE} bytes or unreadable", "database_unreadable")
     return data
 
 
@@ -158,7 +167,8 @@ def _scan_layer(stream, mode, deadline, budget):
                     layer.deleted.add(target)
             elif path in DB_DIRS:
                 if not member.isdir():
-                    layer.problem = f"/{path} is not a directory in one of the image's layers"
+                    layer.problem = _ArchiveReason(f"/{path} is not a directory in one of the image's layers",
+                                                   "database_unreadable")
             elif _is_db_file(path):
                 if path != STATUS and path not in layer.files and \
                         sum(1 for p in layer.files if p != STATUS) >= MAX_STATUS_D_FILES:
@@ -167,7 +177,8 @@ def _scan_layer(stream, mode, deadline, budget):
                     layer.files[path] = _read_member(tf, member, path, budget)
                 else:
                     budget.keep()
-                    layer.files[path] = _Unreadable(f"/{path} is not a regular file in one of the image's layers")
+                    layer.files[path] = _Unreadable(f"/{path} is not a regular file in one of the image's layers",
+                                                    "database_unreadable")
     return layer
 
 
@@ -181,11 +192,12 @@ def _blob(outer, member, deadline, budget):
         if head[:2] == GZIP_MAGIC:
             return _scan_layer(_Prefixed(head, f), "r|gz", deadline, budget)
         if head[:4] == ZSTD_MAGIC:
-            return _Unreadable("a layer is zstd-compressed, which this tool cannot read with the Python standard library")
+            return _Unreadable("a layer is zstd-compressed, which this tool cannot read with the Python standard library",
+                               "layer_unreadable")
         if head[257:262] == b"ustar" or (len(head) >= 1024 and not head[:1024].strip(b"\0")):
             return _scan_layer(_Prefixed(head, f), "r|", deadline, budget)
     except (tarfile.TarError, EOFError, OSError, zlib.error):
-        return _Unreadable("a layer could not be read as a tar archive")
+        return _Unreadable("a layer could not be read as a tar archive", "layer_unreadable")
     if member.size <= MAX_JSON and head.lstrip()[:1] in (b"{", b"["):
         budget.keep(member.size)
         data = head + f.read(MAX_JSON)
@@ -277,15 +289,18 @@ def read_archive(stream, deadline=None, architecture="arm64"):
                     elif found is not None:
                         blobs[name] = found
     except _Timeout:
-        return None, [], f"reading the image archive took longer than {int(SAVE_TIMEOUT)} seconds"
+        return None, [], _ArchiveReason(f"reading the image archive took longer than {int(SAVE_TIMEOUT)} seconds",
+                                       "export_timeout")
     except _Limit as exc:
-        return None, [], _LimitReason(str(exc))
+        return None, [], _LimitReason(str(exc), "archive_limit")
     except (tarfile.TarError, EOFError, OSError, zlib.error):
-        return None, [], "the exported image is not a readable tar archive"
+        return None, [], _ArchiveReason("the exported image is not a readable tar archive", "archive_unreadable")
 
     order = _layer_order(jsons, architecture)
     if not order:
-        return None, [], "the exported archive names no single image and its layers (no usable index.json or manifest.json)"
+        return None, [], _ArchiveReason(
+            "the exported archive names no single image and its layers (no usable index.json or manifest.json)",
+            "manifest_unusable")
     state = {}
     for path in order:
         for _ in range(8):
@@ -295,7 +310,9 @@ def read_archive(stream, deadline=None, architecture="arm64"):
         if isinstance(layer, _Unreadable):
             return None, [], layer.reason
         if not isinstance(layer, _Layer):
-            return None, [], "a layer the manifest names is missing from the archive or is not a tar archive"
+            return None, [], _ArchiveReason(
+                "a layer the manifest names is missing from the archive or is not a tar archive",
+                "layer_unavailable")
         for d in layer.opaque:
             state = {p: v for p, v in state.items() if d and not p.startswith(d + "/")}
         for t in layer.deleted:
@@ -308,7 +325,8 @@ def read_archive(stream, deadline=None, architecture="arm64"):
         return None, [], bad[0]
     paths = ([STATUS] if STATUS in state else []) + sorted(p for p in state if p != STATUS)
     if not paths:
-        return None, [], "the image has no Debian package database (/var/lib/dpkg/status or status.d)"
+        return None, [], _ArchiveReason("the image has no Debian package database (/var/lib/dpkg/status or status.d)",
+                                       "database_absent")
     text = "\n\n".join(state[p].decode("utf-8", errors="replace") for p in paths)
     return text, ["/" + p for p in paths], None
 
@@ -361,13 +379,16 @@ def runtime_versions(text, paths, architecture="arm64"):
         entry = {"database": paths, "packages": sorted(packages + inconsistent, key=lambda p: p["name"])}
         values = sorted({upstream(p["version"]) for p in packages})
         if inconsistent:
-            entry.update(value=None, reason="a recognised package's version does not match the version in its name")
+            entry.update(value=None, reason="a recognised package's version does not match the version in its name",
+                         reason_code="package_version_inconsistent")
         elif len(values) > 1:
-            entry.update(value=None, reason="several installed packages give different versions: " + ", ".join(values))
+            entry.update(value=None, reason="several installed packages give different versions: " + ", ".join(values),
+                         reason_code="package_versions_ambiguous")
         elif values:
             entry.update(value=values[0], reason=None)
         else:
-            entry.update(value=None, reason=f"no installed {shape} package in the image's package database")
+            entry.update(value=None, reason=f"no installed {shape} package in the image's package database",
+                         reason_code="package_absent")
         out[key] = entry
     return out
 
@@ -375,18 +396,22 @@ def runtime_versions(text, paths, architecture="arm64"):
 def read_image_packages(ref, runner, architecture=None):
     """Export the local image with `docker image save` and read its runtime packages.
 
-    Returns {"cuda": entry, "tensorrt": entry}. Each entry has `value` (a version or None) and `reason`. The runner must
-    offer `stream(argv, consume, timeout)`; one that does not reads as not established, never as absent.
+    Returns {"cuda": entry, "tensorrt": entry}. Each entry has `value` (a version or None) and `reason`; a
+    missing version also carries a stable `reason_code`. The runner must offer `stream(argv, consume, timeout)`;
+    one that does not reads as not established, never as absent.
     """
     stream = getattr(runner, "stream", None)
 
-    def unknown(reason):
-        return {k: {"value": None, "reason": reason, "packages": [], "database": []} for k in RECOGNISED}
+    def unknown(reason, code):
+        return {k: {"value": None, "reason": str(reason), "reason_code": code, "packages": [], "database": []}
+                for k in RECOGNISED}
 
     if architecture not in PACKAGE_ARCHITECTURES:
-        return unknown("the image's package database was not read: its package architecture is not established")
+        return unknown("the image's package database was not read: its package architecture is not established",
+                       "architecture_unknown")
     if stream is None:
-        return unknown("the image's package database was not read: this runner cannot stream an image export")
+        return unknown("the image's package database was not read: this runner cannot stream an image export",
+                       "stream_unavailable")
     last = None
     for argv in (["docker", "image", "save", ref],
                  ["docker", "image", "save", "--platform", "linux/" + architecture, ref]):
@@ -395,13 +420,13 @@ def read_image_packages(ref, runner, architecture=None):
         last = r
         if r.timed_out:
             return unknown(f"the image's package database was not read: 'docker image save' took longer than "
-                           f"{int(SAVE_TIMEOUT)} seconds")
+                           f"{int(SAVE_TIMEOUT)} seconds", "export_timeout")
         if got is not None and isinstance(got[2], _LimitReason):
-            return unknown(str(got[2]))
+            return unknown(got[2], got[2].code)
         if r.returncode == 0 and got is not None:
             text, paths, reason = got
             if reason:
-                return unknown(reason)
+                return unknown(reason, getattr(reason, "code", "archive_unreadable"))
             return runtime_versions(text, paths, architecture)
     why = safe.clean((last.stderr or "").strip()[-200:]) or "no output"
-    return unknown(f"the image's package database was not read: 'docker image save' failed ({why})")
+    return unknown(f"the image's package database was not read: 'docker image save' failed ({why})", "export_failed")
