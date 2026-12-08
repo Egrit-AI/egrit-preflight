@@ -1,0 +1,156 @@
+"""CPU-only unit tests for read-only Nix and NixOS capability discovery (#197)."""
+
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from egrit_preflight.inventory import collect_inventory
+from egrit_preflight.nix import collect_nix_capability, inspect_flake_lock
+
+
+def _ok(stdout="", stderr="", returncode=0):
+    return SimpleNamespace(argv=[], returncode=returncode, stdout=stdout, stderr=stderr, timed_out=False, truncated=False)
+
+
+def _timeout():
+    return SimpleNamespace(argv=[], returncode=-1, stdout="", stderr="", timed_out=True, truncated=False)
+
+
+class NixCapabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _make_nix_bin(self, rel_path="/usr/local/bin/nix"):
+        p = self.root / rel_path.lstrip("/")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("#!/bin/sh\n")
+        p.chmod(0o755)
+        return rel_path
+
+    def test_nix_absent_non_nixos(self):
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text('ID=ubuntu\nPRETTY_NAME="Ubuntu 22.04"\n')
+        (self.root / "proc/1").mkdir(parents=True)
+        (self.root / "proc/1/cgroup").write_text("0::/init.scope\n")
+
+        fact = collect_nix_capability(runner=lambda *a, **k: _ok(), root=self.root)
+        val = fact["value"]
+        self.assertEqual(fact["status"], "observed")
+        self.assertEqual(val["state"], "missing")
+        self.assertFalse(val["nix_installed"])
+        self.assertFalse(val["nixos"]["detected"])
+        self.assertEqual(val["scope"]["scope"], "host")
+
+    def test_nix_on_non_nixos(self):
+        self._make_nix_bin("/nix/var/nix/profiles/default/bin/nix")
+        (self.root / "nix/store").mkdir(parents=True)
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text("ID=debian\n")
+        (self.root / "proc/1").mkdir(parents=True)
+        (self.root / "proc/1/cgroup").write_text("0::/init.scope\n")
+
+        fact = collect_nix_capability(
+            runner=lambda argv, **k: _ok("nix (Nix) 2.24.9\n"),
+            root=self.root,
+        )
+        val = fact["value"]
+        self.assertEqual(val["state"], "observed")
+        self.assertTrue(val["nix_installed"])
+        self.assertEqual(val["nix_version"], "2.24.9")
+        self.assertEqual(val["nix_version_state"], "observed")
+        self.assertFalse(val["nixos"]["detected"])
+        self.assertEqual(val["nixos"]["state"], "missing")
+
+    def test_nixos_detected_with_active_system(self):
+        self._make_nix_bin("/nix/store/abc123-nixos-system-test/sw/bin/nix")
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text('ID=nixos\nPRETTY_NAME="NixOS 24.11"\n')
+        (self.root / "etc/NIXOS").write_text("")
+        (self.root / "run").mkdir(exist_ok=True)
+        os.symlink("/nix/store/abc123-nixos-system-test", self.root / "run/current-system")
+
+        fact = collect_nix_capability(
+            runner=lambda argv, **k: _ok("nix (Nix) 2.24.10\n"),
+            root=self.root,
+        )
+        val = fact["value"]
+        self.assertTrue(val["nix_installed"])
+        self.assertTrue(val["nixos"]["detected"])
+        self.assertEqual(val["nixos"]["state"], "observed")
+        self.assertEqual(val["nixos"]["active_system_path"], "/nix/store/abc123-nixos-system-test")
+        self.assertEqual(val["nixos"]["active_system_state"], "observed")
+
+    def test_container_and_ambiguous_scope(self):
+        (self.root / ".dockerenv").write_text("")
+        (self.root / "proc/1").mkdir(parents=True)
+        (self.root / "proc/1/cgroup").write_text("0::/docker/123456\n")
+        fact_container = collect_nix_capability(runner=lambda *a, **k: _ok(), root=self.root)
+        self.assertEqual(fact_container["value"]["scope"]["scope"], "container")
+        self.assertEqual(fact_container["value"]["scope"]["state"], "observed")
+
+        (self.root / "proc/1/cgroup").write_text("0::/init.scope\n")
+        fact_ambiguous = collect_nix_capability(runner=lambda *a, **k: _ok(), root=self.root)
+        self.assertEqual(fact_ambiguous["value"]["scope"]["scope"], "ambiguous")
+        self.assertEqual(fact_ambiguous["value"]["scope"]["state"], "ambiguous")
+
+    def test_timeout_and_malformed_version(self):
+        self._make_nix_bin("/usr/local/bin/nix")
+        fact_to = collect_nix_capability(runner=lambda *a, **k: _timeout(), root=self.root)
+        self.assertEqual(fact_to["status"], "unknown")
+        self.assertEqual(fact_to["value"]["state"], "timeout")
+        self.assertEqual(fact_to["value"]["nix_version_state"], "timeout")
+
+        fact_bad = collect_nix_capability(runner=lambda *a, **k: _ok("garbage output\n"), root=self.root)
+        self.assertEqual(fact_bad["value"]["nix_version"], None)
+        self.assertEqual(fact_bad["value"]["nix_version_state"], "error")
+
+    def test_permission_denied_runner(self):
+        self._make_nix_bin("/usr/local/bin/nix")
+
+        def _denied(*a, **k):
+            raise PermissionError("denied")
+
+        fact = collect_nix_capability(runner=_denied, root=self.root)
+        self.assertEqual(fact["status"], "unknown")
+        self.assertEqual(fact["value"]["state"], "denied")
+        self.assertEqual(fact["value"]["nix_version_state"], "denied")
+
+    def test_flake_lock_digest_and_malformed(self):
+        lock_file = self.root / "flake.lock"
+        payload = json.dumps({"version": 7, "nodes": {"root": {}, "nixpkgs": {}}}).encode("utf-8")
+        lock_file.write_bytes(payload)
+        res = inspect_flake_lock(lock_file)
+        self.assertEqual(res["state"], "observed")
+        self.assertEqual(res["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(res["node_count"], 2)
+
+        bad_file = self.root / "bad.lock"
+        bad_file.write_text("{not-json")
+        res_bad = inspect_flake_lock(bad_file)
+        self.assertEqual(res_bad["state"], "error")
+
+        res_missing = inspect_flake_lock(self.root / "nonexistent.lock")
+        self.assertEqual(res_missing["state"], "missing")
+
+    def test_deterministic_json_and_inventory_integration(self):
+        self._make_nix_bin("/usr/local/bin/nix")
+        f1 = collect_nix_capability(runner=lambda *a, **k: _ok("nix (Nix) 2.24.9\n"), root=self.root)
+        f2 = collect_nix_capability(runner=lambda *a, **k: _ok("nix (Nix) 2.24.9\n"), root=self.root)
+        self.assertEqual(json.dumps(f1, sort_keys=True), json.dumps(f2, sort_keys=True))
+
+        with patch("egrit_preflight.inventory.check_network_hosts"):
+            inv = collect_inventory(runner=lambda *a, **k: _ok("nix (Nix) 2.24.9\n"), root=self.root, workspace=self.root)
+        self.assertIn("nix", inv["inventory"]["facts"])
+
+
+if __name__ == "__main__":
+    unittest.main()

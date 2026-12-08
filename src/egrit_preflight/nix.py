@@ -1,0 +1,260 @@
+"""Read-only Nix and NixOS capability discovery (#197).
+
+Discovers Nix installation separately from NixOS, host/container scope,
+architecture, Nix version, active system generation/store path where observable,
+and optional supplied flake.lock digest. Never evaluates untrusted flakes,
+never fetches from the network, and never writes or runs privileged commands.
+"""
+
+import hashlib
+import json
+import os
+import platform
+import re
+from pathlib import Path
+
+from . import safe
+from .runner import run
+
+NIX_TIMEOUT = 5
+NIX_VERSION_RE = re.compile(r"^nix \(Nix\) ([0-9]+(?:\.[0-9]+)+(?:[a-zA-Z0-9._-]*)?)$")
+FLAKE_LOCK_MAX_BYTES = 1024 * 1024  # 1 MiB bounded read
+
+NIX_SEARCH_PATHS = (
+    "/run/current-system/sw/bin/nix",
+    "/nix/var/nix/profiles/default/bin/nix",
+    "/usr/local/bin/nix",
+    "/usr/bin/nix",
+)
+
+
+def _under(root, path):
+    return Path(root) / path.lstrip("/")
+
+
+def _read_text(root, path, limit=65536):
+    target = _under(root, path)
+    try:
+        return safe.read_small_file(target, limit=limit).decode("utf-8", errors="replace"), None
+    except PermissionError:
+        return None, "denied"
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "error"
+
+
+def _detect_scope(root):
+    """Determine host/container scope without inferring more than observable."""
+    markers = []
+    for marker in (".dockerenv", "run/.containerenv"):
+        if _under(root, marker).exists():
+            markers.append("/" + marker)
+    cgroup_text, _ = _read_text(root, "/proc/1/cgroup")
+    cgroup_container = False
+    if cgroup_text:
+        for line in cgroup_text.splitlines():
+            if any(tok in line for tok in ("docker", "kubepods", "containerd", "lxc", "podman")):
+                cgroup_container = True
+                break
+    if markers and cgroup_container:
+        return {"scope": "container", "state": "observed", "markers": markers}
+    if markers or cgroup_container:
+        return {"scope": "ambiguous", "state": "ambiguous", "markers": markers}
+    if _under(root, "/proc/1/cgroup").exists():
+        return {"scope": "host", "state": "observed", "markers": []}
+    return {"scope": "unestablished", "state": "unknown", "markers": []}
+
+
+def _find_nix_binary(root, path_env=None):
+    """Locate nix binary under root without executing anything."""
+    search_dirs = [d for d in (path_env or "").split(os.pathsep) if d.startswith("/")]
+    candidates = [str(Path(d) / "nix") for d in search_dirs] + list(NIX_SEARCH_PATHS)
+    seen = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        target = _under(root, candidate)
+        try:
+            if target.is_file() and os.access(target, os.X_OK):
+                return candidate, "observed"
+        except PermissionError:
+            return candidate, "denied"
+        except OSError:
+            continue
+    return None, "missing"
+
+
+def _query_nix_version(runner, nix_bin):
+    """Run bounded `nix --offline --version` and parse version."""
+    try:
+        result = runner([nix_bin, "--offline", "--version"], timeout=NIX_TIMEOUT)
+    except PermissionError:
+        return None, "denied", "permission denied running nix"
+    except FileNotFoundError:
+        return None, "missing", "nix binary not found"
+    except OSError as exc:
+        return None, "error", f"os error: {exc}"
+
+    if result.timed_out:
+        return None, "timeout", "nix --version timed out"
+    if result.returncode != 0:
+        stderr = (result.stderr or "").strip()
+        if "permission denied" in stderr.lower():
+            return None, "denied", stderr or "permission denied"
+        return None, "error", f"exit code {result.returncode}"
+    if result.truncated:
+        return None, "error", "nix --version output truncated"
+
+    line = (result.stdout or "").strip().splitlines()[0].strip() if (result.stdout or "").strip() else ""
+    match = NIX_VERSION_RE.match(line)
+    if not match:
+        return None, "error", "malformed nix --version output"
+    return match.group(1), "observed", None
+
+
+def _detect_nixos(root):
+    """Detect NixOS separately from Nix installation."""
+    os_release, os_err = _read_text(root, "/etc/os-release")
+    nixos_id = False
+    if os_release:
+        if re.search(r'^ID=(?:"nixos"|nixos)\s*$', os_release, re.MULTILINE):
+            nixos_id = True
+
+    etc_nixos_exists = False
+    etc_nixos_err = None
+    try:
+        etc_nixos_exists = _under(root, "/etc/NIXOS").exists()
+    except PermissionError:
+        etc_nixos_err = "denied"
+    except OSError:
+        etc_nixos_err = "error"
+
+    current_system_target = None
+    current_system_state = "missing"
+    current_sys_path = _under(root, "/run/current-system")
+    try:
+        if current_sys_path.is_symlink():
+            current_system_target = os.readlink(current_sys_path)
+            current_system_state = "observed"
+        elif current_sys_path.exists():
+            current_system_target = str(current_sys_path)
+            current_system_state = "observed"
+    except PermissionError:
+        current_system_state = "denied"
+    except OSError:
+        current_system_state = "error"
+
+    is_nixos = nixos_id or etc_nixos_exists or current_system_state == "observed"
+    if os_err == "denied" or etc_nixos_err == "denied" or current_system_state == "denied":
+        state = "denied"
+    elif is_nixos:
+        state = "observed"
+    else:
+        state = "missing"
+
+    return {
+        "detected": is_nixos,
+        "state": state,
+        "os_release_nixos": nixos_id,
+        "etc_nixos_marker": etc_nixos_exists,
+        "active_system_path": current_system_target,
+        "active_system_state": current_system_state,
+    }
+
+
+def inspect_flake_lock(flake_lock_path):
+    """Read-only SHA-256 digest and lock metadata of a supplied flake.lock."""
+    if flake_lock_path is None:
+        return None
+    path = Path(flake_lock_path)
+    try:
+        raw = safe.read_small_file(path, limit=FLAKE_LOCK_MAX_BYTES)
+    except FileNotFoundError:
+        return {"state": "missing", "path": str(path), "sha256": None, "reason": "flake.lock not found"}
+    except PermissionError:
+        return {"state": "denied", "path": str(path), "sha256": None, "reason": "permission denied"}
+    except OSError as exc:
+        return {"state": "error", "path": str(path), "sha256": None, "reason": str(exc)}
+
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {"state": "error", "path": str(path), "sha256": digest, "reason": "malformed flake.lock JSON"}
+
+    if not isinstance(data, dict) or "nodes" not in data or not isinstance(data.get("nodes"), dict):
+        return {"state": "error", "path": str(path), "sha256": digest, "reason": "malformed flake.lock structure"}
+
+    return {
+        "state": "observed",
+        "path": str(path),
+        "sha256": digest,
+        "version": data.get("version"),
+        "node_count": len(data["nodes"]),
+        "reason": None,
+    }
+
+
+def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None):
+    """Collect bounded, read-only Nix and NixOS capability evidence."""
+    root = Path(root)
+    nix_bin, bin_state = _find_nix_binary(root, path_env=path_env)
+
+    store_state = "missing"
+    try:
+        if _under(root, "/nix/store").is_dir():
+            store_state = "observed"
+    except PermissionError:
+        store_state = "denied"
+    except OSError:
+        store_state = "error"
+
+    version = None
+    version_state = bin_state
+    version_reason = None
+    if nix_bin and bin_state == "observed":
+        version, version_state, version_reason = _query_nix_version(runner, nix_bin)
+    elif bin_state == "missing":
+        version_reason = "nix binary not found"
+    elif bin_state == "denied":
+        version_reason = "permission denied locating nix binary"
+
+    nixos = _detect_nixos(root)
+    scope = _detect_scope(root)
+    flake_lock = inspect_flake_lock(flake_lock_path)
+
+    nix_installed = bin_state == "observed" or store_state == "observed"
+    if bin_state == "denied" or store_state == "denied" or version_state == "denied":
+        overall_status = "unknown"
+        overall_state = "denied"
+    elif version_state == "timeout":
+        overall_status = "unknown"
+        overall_state = "timeout"
+    elif nix_installed or nixos["detected"]:
+        overall_status = "observed"
+        overall_state = "observed"
+    else:
+        overall_status = "observed"
+        overall_state = "missing"
+
+    value = {
+        "nix_installed": nix_installed,
+        "nix_binary": nix_bin,
+        "nix_store_state": store_state,
+        "nix_version": version,
+        "nix_version_state": version_state,
+        "nix_version_reason": version_reason,
+        "nixos": nixos,
+        "architecture": platform.machine() or None,
+        "scope": scope,
+        "flake_lock": flake_lock,
+        "state": overall_state,
+    }
+    return {
+        "value": value,
+        "source": "nix --offline --version; /etc/os-release; /run/current-system",
+        "status": overall_status,
+        "reason": version_reason if overall_status != "observed" else None,
+    }

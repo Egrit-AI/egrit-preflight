@@ -10,6 +10,7 @@ from . import safe
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
+from .nix import collect_nix_capability
 from .runner import run
 from .network import check_network_hosts
 
@@ -108,6 +109,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
         facts["network"] = check_network_hosts(runner)
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
+    facts["nix"] = collect_nix_capability(runner=runner, root=root)
     record["environment"] = environment(root)
     container = facts["container"]["value"]
     record["inventory"] = {
