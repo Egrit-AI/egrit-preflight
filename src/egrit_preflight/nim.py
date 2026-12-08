@@ -20,17 +20,22 @@ def _version(value):
 
 
 def _text(value, name):
-    if not isinstance(value, str) or not value or len(value) > 300:
+    if not isinstance(value, str) or not value.strip() or len(value) > 300:
         raise ValueError("expected " + name)
     return value
+
+
+def _optional_boolean(value, name):
+    if value is not None and type(value) is not bool:
+        raise ValueError(name + " must be true, false or unknown")
 
 
 def assess(candidate, target):
     candidate_fields = {
         "format", "nim_version", "image_digest", "model", "profile_id",
         "cpu_architectures", "supported_gpu_skus", "min_cuda", "min_driver",
-        "minimum_memory_mib", "access", "access_authorized", "cache_complete",
-        "manifest_present", "assets_present", "source_url", "retrieved",
+        "minimum_memory_mib", "access", "access_authorized", "offline_mode",
+        "cache_complete", "manifest_present", "assets_present", "source_url", "retrieved",
     }
     target_fields = {"architecture", "gpu_sku", "cuda", "driver", "memory_mib"}
     if not isinstance(candidate, dict) or set(candidate) != candidate_fields:
@@ -46,14 +51,18 @@ def assess(candidate, target):
     for field in ("cpu_architectures", "supported_gpu_skus"):
         values = candidate[field]
         if (not isinstance(values, list) or len(values) > 64
-                or any(not isinstance(value, str) or not value for value in values)
+                or any(not isinstance(value, str) or not value.strip() for value in values)
                 or len(set(values)) != len(values)):
             raise ValueError("expected distinct " + field)
     if candidate["access"] not in ("public", "credential-required", "unknown"):
         raise ValueError("invalid access")
+    if candidate["offline_mode"] not in ("cached-manifest", "local-assets", "unknown"):
+        raise ValueError("invalid offline_mode")
     for field in ("access_authorized", "cache_complete", "manifest_present", "assets_present"):
-        if candidate[field] not in (True, False, None):
-            raise ValueError(field + " must be true, false or unknown")
+        _optional_boolean(candidate[field], field)
+    offline_fields = ("cache_complete", "manifest_present", "assets_present")
+    if candidate["offline_mode"] != "cached-manifest" and any(candidate[field] is not None for field in offline_fields):
+        raise ValueError("cache, manifest and asset flags only apply to cached-manifest mode")
     minimum_memory = candidate["minimum_memory_mib"]
     if minimum_memory is not None and (type(minimum_memory) is not int or minimum_memory < 1):
         raise ValueError("minimum_memory_mib must be a positive integer or unknown")
@@ -88,10 +97,7 @@ def assess(candidate, target):
             "Exact target GPU is listed for the selected profile" if match else
             "Selected profile does not list the exact target GPU")
 
-    for check_id, required, observed in (
-        ("cuda", min_cuda, target_cuda),
-        ("driver", min_driver, target_driver),
-    ):
+    for check_id, required, observed in (("cuda", min_cuda, target_cuda), ("driver", min_driver, target_driver)):
         if required is None or observed is None:
             add(check_id, "unknown", check_id.upper() + " requirement or target version is unestablished")
         else:
@@ -108,13 +114,16 @@ def assess(candidate, target):
             "Declared target memory meets the profile minimum" if match else
             "Declared target memory is below the profile minimum")
 
-    offline = [candidate[field] for field in ("cache_complete", "manifest_present", "assets_present")]
-    if False in offline:
-        add("offline-assets", "mismatch", "Required offline cache, manifest or model asset is absent")
-    elif None in offline:
-        add("offline-assets", "unknown", "Offline cache, manifest and model assets are not all established")
+    if candidate["offline_mode"] == "cached-manifest":
+        offline = [candidate[field] for field in offline_fields]
+        if False in offline:
+            add("offline-assets", "mismatch", "Required offline cache, manifest or model asset is absent")
+        elif None in offline:
+            add("offline-assets", "unknown", "Offline cache, manifest and model assets are not all established")
+        else:
+            add("offline-assets", "match", "Offline cache, manifest and model assets are declared present")
     else:
-        add("offline-assets", "match", "Offline cache, manifest and model assets are declared present")
+        add("offline-assets", "unknown", "Local-asset offline compatibility is outside the cached-manifest assessment")
 
     if candidate["access"] == "public":
         add("access", "match", "Candidate is declared public; image and model terms still require review")
@@ -129,12 +138,5 @@ def assess(candidate, target):
 
     outcomes = {check["outcome"] for check in checks}
     decision = "reject" if "mismatch" in outcomes else "static-candidate" if outcomes == {"match"} else "unresolved"
-    return {
-        "format": ASSESSMENT_FORMAT,
-        "scope": "static-declarations",
-        "hardware_verified": False,
-        "candidate": candidate,
-        "target": target,
-        "checks": checks,
-        "decision": decision,
-    }
+    return {"format": ASSESSMENT_FORMAT, "scope": "static-declarations", "hardware_verified": False,
+            "candidate": candidate, "target": target, "checks": checks, "decision": decision}
