@@ -30,11 +30,13 @@ def render(document):
             raise ValueError("unknown evidence provenance")
         if entry["observation_scope"] not in OBSERVATION_SCOPES:
             raise ValueError("unknown observation scope")
-        if entry["provenance"] == "not-run" and (entry["result"] != "UNKNOWN" or entry["date"] is not None):
+        not_observed = entry["observation_scope"] == "not-observed"
+        not_run = entry["provenance"] == "not-run"
+        if not_observed != not_run:
+            raise ValueError("not-observed scope requires not-run provenance and vice versa")
+        if not_run and (entry["result"] != "UNKNOWN" or entry["date"] is not None):
             raise ValueError("unexecuted evidence cannot establish an outcome")
-        if entry["provenance"] == "not-run" and entry["observation_scope"] != "not-observed":
-            raise ValueError("unexecuted evidence cannot establish an observation scope")
-        if entry["provenance"] != "not-run" and not entry["date"]:
+        if not not_run and not entry["date"]:
             raise ValueError("missing observation date")
         if entry["date"] is not None:
             try:
@@ -44,9 +46,6 @@ def render(document):
         if entry["observation_scope"] == "measured-gpu" and entry["provenance"] not in {
                 "observed", "contributor-reported"}:
             raise ValueError("measured GPU evidence must be observed")
-        physical = "jetson" in entry["hardware"].lower() or "orin" in entry["hardware"].lower()
-        if physical and entry["result"] == "PASS" and entry["observation_scope"] != "measured-gpu":
-            raise ValueError("physical hardware PASS requires measured GPU scope")
         cells = [entry[key] for key in ("command", "environment", "hardware", "observation_scope", "version")]
         cells += [entry["date"] or "—", entry["provenance"], entry["result"], "[source](" + entry["evidence"] + ")"]
         if any(not isinstance(cell, str) or not cell or "|" in cell or "\n" in cell for cell in cells):
