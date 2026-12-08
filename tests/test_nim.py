@@ -1,44 +1,26 @@
 """Hardware-free NIM compatibility controls for issue #165."""
 
 import unittest
-
 from egrit_preflight.nim import FORMAT, assess
 
 DIGEST = "sha256:" + "a" * 64
 
 
 def candidate(**changes):
-    value = {
-        "format": FORMAT,
-        "nim_version": "fixture-1",
-        "image_digest": DIGEST,
-        "model": "synthetic-model",
-        "profile_id": "synthetic-profile",
-        "cpu_architectures": ["arm64"],
-        "supported_gpu_skus": ["synthetic-gpu"],
-        "min_cuda": "12.9",
-        "min_driver": "580",
-        "minimum_memory_mib": 8192,
-        "access": "public",
-        "access_authorized": None,
-        "cache_complete": True,
-        "manifest_present": True,
-        "assets_present": True,
-        "source_url": "https://example.invalid/synthetic",
-        "retrieved": "2026-12-08",
-    }
+    value = {"format": FORMAT, "nim_version": "fixture-1", "image_digest": DIGEST,
+             "model": "synthetic-model", "profile_id": "synthetic-profile",
+             "cpu_architectures": ["arm64"], "supported_gpu_skus": ["synthetic-gpu"],
+             "min_cuda": "12.9", "min_driver": "580", "minimum_memory_mib": 8192,
+             "access": "public", "access_authorized": None, "offline_mode": "cached-manifest",
+             "cache_complete": True, "manifest_present": True, "assets_present": True,
+             "source_url": "https://example.invalid/synthetic", "retrieved": "2026-12-08"}
     value.update(changes)
     return value
 
 
 def target(**changes):
-    value = {
-        "architecture": "arm64",
-        "gpu_sku": "synthetic-gpu",
-        "cuda": "12.9",
-        "driver": "580",
-        "memory_mib": 8192,
-    }
+    value = {"architecture": "arm64", "gpu_sku": "synthetic-gpu", "cuda": "12.9",
+             "driver": "580", "memory_mib": 8192}
     value.update(changes)
     return value
 
@@ -73,6 +55,31 @@ class NimCompatibility(unittest.TestCase):
                 self.assertEqual(outcome(result, "offline-assets"), "mismatch")
         self.assertEqual(outcome(assess(candidate(cache_complete=None), target()), "offline-assets"), "unknown")
 
+    def test_boolean_flags_reject_json_numbers(self):
+        for field in ("access_authorized", "cache_complete", "manifest_present", "assets_present"):
+            for invalid in (1, 1.0, 0, 0.0):
+                with self.subTest(field=field, invalid=invalid):
+                    with self.assertRaisesRegex(ValueError, "must be true, false or unknown"):
+                        assess(candidate(**{field: invalid}), target())
+
+    def test_identity_tokens_must_be_nonblank(self):
+        for changes in ({"profile_id": "   "}, {"cpu_architectures": ["\t"]},
+                        {"supported_gpu_skus": ["\n"]}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                assess(candidate(**changes), target())
+        for changes in ({"architecture": "   "}, {"gpu_sku": "\t"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                assess(candidate(), target(**changes))
+
+    def test_cached_manifest_flags_do_not_apply_to_local_assets(self):
+        local = candidate(offline_mode="local-assets", cache_complete=None,
+                          manifest_present=None, assets_present=None)
+        result = assess(local, target())
+        self.assertEqual(result["decision"], "unresolved")
+        self.assertEqual(outcome(result, "offline-assets"), "unknown")
+        with self.assertRaisesRegex(ValueError, "only apply to cached-manifest"):
+            assess(candidate(offline_mode="local-assets"), target())
+
     def test_missing_or_refused_entitlement_never_passes(self):
         unknown = assess(candidate(access="credential-required", access_authorized=None), target())
         refused = assess(candidate(access="credential-required", access_authorized=False), target())
@@ -84,14 +91,11 @@ class NimCompatibility(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(assess(candidate(), target(**changes))["decision"], "reject")
         self.assertEqual(assess(candidate(), target(driver=None))["decision"], "unresolved")
-        self.assertEqual(
-            assess(candidate(min_cuda="12.9.0", min_driver="580.0"), target())["decision"],
-            "static-candidate",
-        )
+        self.assertEqual(assess(candidate(min_cuda="12.9.0", min_driver="580.0"), target())["decision"],
+                         "static-candidate")
 
     def test_candidate_contract_is_closed(self):
-        value = candidate()
-        value["extra"] = True
+        value = candidate(); value["extra"] = True
         with self.assertRaisesRegex(ValueError, "unexpected NIM candidate fields"):
             assess(value, target())
 
