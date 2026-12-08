@@ -48,6 +48,7 @@ OUT="${KIT_RESULTS:-$PWD/kit-results}"
 RESULTS="$OUT/results.txt"
 CREATED="$OUT/created.txt"
 DONE="$OUT/done.txt"
+HOLD="$OUT/cleanup-unconfirmed"
 INPUTS="${KIT_INPUTS:-$KIT_DIR/inputs}"
 
 # How to run Preflight: an explicit command, else the wheel shipped in the kit, else an installed egrit-preflight.
@@ -93,6 +94,10 @@ clean() {
   fi
 }
 
+if [ -e "$HOLD" ]; then
+  echo "REFUSED: unresolved OCI cleanup; preserve $OUT for operator review." >&2
+  exit 4
+fi
 if [ "${1:-}" = "--clean" ]; then
   clean
   exit 0
@@ -174,11 +179,30 @@ block() {
   else
     # In the background with its pid noted, so that a stop of the kit itself reaches this block (on_stop). A block
     # that starts a container is given KILL_AFTER seconds between its stop signal and SIGKILL, to delete it.
+    if [[ "$name" == runc || "$name" == runc-gpu ]]; then
+      printf "%s\n" "$name: cleanup pending" > "$HOLD" || exit 4
+    fi
     timeout --kill-after="${KILL_AFTER:-5}" "$limit" "$@" >> "$RESULTS" 2>&1 &
     CURRENT=$!
     wait "$CURRENT"
     local code=$?
     CURRENT=""
+    if [[ "$name" == runc || "$name" == runc-gpu ]]; then
+      # An explicit status from the helper is required; a killed wrapper is not evidence.
+      if [[ "$code" == 4 || "$code" == 124 || "$code" == 137 || "$code" == 143 ]]; then
+        echo "INTERRUPTED: OCI cleanup not established; preserve state and stop" >> "$RESULTS"
+        exit 4
+      fi
+      if [[ "$name" == runc && "$code" != 0 ]]; then
+        echo "INTERRUPTED: CPU OCI block failed; preserve state and stop" >> "$RESULTS"
+        exit 4
+      fi
+      if [[ "$name" == runc-gpu && "$code" != 0 && "$code" != 1 && "$code" != 3 ]]; then
+        echo "INTERRUPTED: unexpected GPU helper exit; preserve state and stop" >> "$RESULTS"
+        exit 4
+      fi
+      rm -f -- "$HOLD" || exit 4
+    fi
     if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
       echo "TIMED OUT after ${limit}s" >> "$RESULTS"
     else
@@ -267,10 +291,10 @@ stop_runc() {
   code=$?
   check="$(timeout --kill-after=1 3 runc --root "$state" state "$name" 2>&1 >/dev/null)"
   case $? in
-    0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2 ;;
+    0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2; return 4 ;;
     *) case "$check" in
          *"does not exist"*) echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
-         *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2 ;;
+         *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2; return 4 ;;
        esac ;;
   esac
 }
@@ -282,7 +306,7 @@ start_runc() {
   # The values are bound now: the trap runs after this function returns, when its locals are gone (they were empty in
   # 0.5.1, so that delete never ran; found by CI on #160).
   # shellcheck disable=SC2064
-  trap "stop_runc $(printf '%q %q' "$state" "$name")" EXIT
+  trap "stop_runc $(printf '%q %q' "$state" "$name") || exit 4" EXIT
   mkdir -p -- "$bundle" "$state" || return 1
   cd -- "$bundle" || return 1
   rm -f config.json
