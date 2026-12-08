@@ -302,6 +302,7 @@ def read_archive(stream, deadline=None, architecture="arm64"):
             "the exported archive names no single image and its layers (no usable index.json or manifest.json)",
             "manifest_unusable")
     state = {}
+    removed_database_entry = False
     for path in order:
         for _ in range(8):
             if path in links:
@@ -313,10 +314,13 @@ def read_archive(stream, deadline=None, architecture="arm64"):
             return None, [], _ArchiveReason(
                 "a layer the manifest names is missing from the archive or is not a tar archive",
                 "layer_unavailable")
+        entries_before = len(state)
         for d in layer.opaque:
             state = {p: v for p, v in state.items() if d and not p.startswith(d + "/")}
         for t in layer.deleted:
             state = {p: v for p, v in state.items() if p != t and not p.startswith(t + "/")}
+        # A marker alone proves nothing; it must actually remove a retained path.
+        removed_database_entry |= len(state) < entries_before
         state.update(layer.files)
         if layer.problem:
             return None, [], layer.problem
@@ -325,6 +329,10 @@ def read_archive(stream, deadline=None, architecture="arm64"):
         return None, [], bad[0]
     paths = ([STATUS] if STATUS in state else []) + sorted(p for p in state if p != STATUS)
     if not paths:
+        if removed_database_entry:
+            return None, [], _ArchiveReason(
+                "the image has no Debian package database after a layer whiteout or opaque marker "
+                "removed a retained database entry", "database_removed_by_whiteout")
         return None, [], _ArchiveReason("the image has no Debian package database (/var/lib/dpkg/status or status.d)",
                                        "database_absent")
     text = "\n\n".join(state[p].decode("utf-8", errors="replace") for p in paths)
