@@ -2,13 +2,14 @@
 
 from contextlib import ExitStack
 import datetime
+from io import BytesIO
 import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from egrit_preflight import pack
+from egrit_preflight import capture, pack
 from egrit_preflight.evidence_validation import MAX_EVIDENCE_BYTES, validate_evidence
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -198,3 +199,105 @@ class TargetPackEvidenceValidationTests(unittest.TestCase):
     def test_assessment_reference_pin_is_not_a_pack_pin(self):
         self.assertEqual(self.validate_at(self.raw, expected_reference_sha256=REFERENCE_SHA256)["code"],
                          "unexpected_reference_pin")
+
+
+class CaptureManifestValidationTests(unittest.TestCase):
+    def setUp(self):
+        guard = ExitStack()
+        self.addCleanup(guard.close)
+        for name in ("socket.socket", "socket.getaddrinfo", "subprocess.Popen",
+                     "builtins.open", "pathlib.Path.open", "egrit_preflight.capture.bundle_hash",
+                     "egrit_preflight.capture.restore"):
+            guard.enter_context(patch(name, side_effect=AssertionError(name)))
+
+    def manifest(self, results, steps, environment=None):
+        # Invoke the real writer, but replace its exclusive file writes by BytesIO.
+        output = {}
+
+        class File(BytesIO):
+            def __init__(self, name):
+                super().__init__()
+                self.name = name
+
+            def close(self):
+                if not self.closed:
+                    output[self.name] = self.getvalue()
+                super().close()
+
+        def open_output(path, mode):
+            self.assertEqual(mode, "xb")
+            self.assertNotIn(path.name, output)
+            return File(path.name)
+
+        now = datetime.datetime(2026, 12, 8, tzinfo=datetime.timezone.utc)
+        with patch.object(capture.Path, "mkdir"), patch.object(capture, "open", side_effect=open_output, create=True):
+            capture.write_bundle("mock-output-only", results, dict(steps), environment, now=now)
+        return output[capture.MANIFEST]
+
+    def mixed(self):
+        return self.manifest({"device-inventory": {"overall": "UNKNOWN"}},
+                             {"image": capture.not_run("not requested")},
+                             {"kind": "synthetic", "future_field": [None, 7]})
+
+    def test_accepts_writer_manifest_for_mixed_empty_and_all_skipped_steps(self):
+        expected = {"valid": True, "kind": "capture-manifest", "version": "1", "code": None}
+        for data in (self.mixed(), self.manifest({}, {}),
+                     self.manifest({}, {"image": capture.not_run("not requested")})):
+            with self.subTest(data=data):
+                self.assertEqual(validate_evidence(data), expected)
+
+    def test_refuses_logically_inconsistent_writer_references(self):
+        for fault in ("missing file entry", "unreferenced file entry", "wrong result filename",
+                      "non-null skip file", "blank skip reason", "ran flag is integer",
+                      "non-null run reason", "bad digest token", "missing environment"):
+            with self.subTest(fault=fault):
+                manifest = json.loads(self.mixed())
+                steps, files = manifest["steps"], manifest["files"]
+                if fault == "missing file entry":
+                    del files["device-inventory.json"]
+                elif fault == "unreferenced file entry":
+                    files["report.json"] = files["device-inventory.json"]
+                elif fault == "wrong result filename":
+                    steps["device-inventory"]["file"] = "report.json"
+                    files["report.json"] = files.pop("device-inventory.json")
+                elif fault == "non-null skip file":
+                    steps["image"]["file"] = "image.json"
+                elif fault == "blank skip reason":
+                    steps["image"]["reason"] = " "
+                elif fault == "ran flag is integer":
+                    steps["device-inventory"]["ran"] = 1
+                elif fault == "non-null run reason":
+                    steps["device-inventory"]["reason"] = "not requested"
+                elif fault == "bad digest token":
+                    files["device-inventory.json"] = "not-a-sha256-token"
+                else:
+                    del manifest["environment"]
+                self.assertEqual(validate_evidence(encode(manifest)),
+                                 {"valid": False, "kind": "capture-manifest", "version": "1",
+                                  "code": "invalid_evidence"})
+
+    def test_refuses_invalid_utc_creation_timestamps(self):
+        for invalid in ("not a timestamp", "2026-02-30T00:00:00Z", "2026-12-08T24:00:00Z",
+                        "2026-12-08T00:00:00+00:00", "２０２６-12-08T00:00:00Z"):
+            with self.subTest(invalid=invalid):
+                manifest = json.loads(self.mixed())
+                manifest["created_at"] = invalid
+                self.assertEqual(validate_evidence(encode(manifest))["code"], "invalid_evidence")
+
+    def test_refuses_a_run_reference_to_the_manifest_itself(self):
+        # The writer's manifest takes this reserved filename rather than the step payload.
+        data = self.manifest({"manifest": {"overall": "UNKNOWN"}}, {})
+        self.assertIn("manifest.json", json.loads(data)["files"])
+        self.assertEqual(validate_evidence(data)["code"], "invalid_evidence")
+
+    def test_is_metadata_only_and_refuses_unsupported_version_or_pin(self):
+        manifest = json.loads(self.mixed())
+        # Correctly shaped digest tokens are declarations, not comparisons with result bytes.
+        manifest["files"]["device-inventory.json"] = "sha256:" + "0" * 64
+        self.assertTrue(validate_evidence(encode(manifest))["valid"])
+        self.assertEqual(validate_evidence(encode(manifest), expected_reference_sha256=REFERENCE_SHA256)["code"],
+                         "unexpected_reference_pin")
+        manifest["format"] = "egrit-preflight.capture/99"
+        self.assertEqual(validate_evidence(encode(manifest)),
+                         {"valid": False, "kind": "capture-manifest", "version": None,
+                          "code": "unsupported_version"})
