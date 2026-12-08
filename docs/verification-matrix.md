@@ -17,3 +17,5 @@ Generated from [verification-matrix.json](verification-matrix.json). Historical 
 | engine --record | host shell | Jetson | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
 | runc-gpu | Linux rehearsal | x86_64 | unknown | 2026-12-05 | rehearsed | driver absent | [source](verification.md#not-verified) |
 | release board kit | host shell | Jetson | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
+| device telemetry | host shell | Jetson | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
+| image | hosted container | Orin Nano | unknown | 2026-12-04 | observed | registry-read-only | [source](verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04) |
