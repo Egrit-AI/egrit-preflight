@@ -318,7 +318,7 @@ security log); no other `sudo` command is ever run. Preflight installs, starts a
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
 
-**Optional connectivity check (#115).** `device --inventory --check-network` makes one direct, TLS-verified HTTPS HEAD request each to `pypi.org`, `github.com`, `nvcr.io` and `registry-1.docker.io`. Each child has a five-second execution limit. No proxy discovery, credentials, redirects, response body or raw error text is retained. An HTTP response (including 401 or 403) establishes only that an endpoint responded, not that a pull or install is authorised. A failed request does not prove a network is air-gapped. Without the flag, no such requests are made. The additive inventory fact is environment-scoped; hardware validation remains outstanding.
+**Optional connectivity check (#115).** `device --inventory --check-network` makes one direct, TLS-verified HTTPS HEAD request each to `pypi.org`, `github.com`, `nvcr.io` and `registry-1.docker.io`. The runner waits up to five seconds per child before terminating it; process startup and output draining are additional overhead, not an end-to-end deadline. The probe does not discover proxies, send credentials or follow redirects, and retains neither response bodies nor raw errors. DNS resolvers and remote endpoints can still observe ordinary request metadata, including source addresses; use only with operator authorisation. An HTTP response (including 401 or 403) establishes only that an endpoint responded, not that a pull or install is authorised. A failed request does not prove a network is air-gapped. Without the flag, no such requests are made. The additive inventory fact is environment-scoped; hardware validation remains outstanding.
 
 **Scope and environment identity** (#131, optional fields). Each inventory fact that was read carries `scope`: what it
 describes, one of `device`, `environment` (this process's own container or host), `image`, `declared-target`, or
@@ -488,7 +488,7 @@ first: what to bring, what to expect, how to get results off the board and how t
 ## Free and open source
 
 Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it
-sends no telemetry: it makes no network connections of its own (Docker may, when you ask it to pull or inspect a
+sends no telemetry: it makes no network connections of its own unless `device --inventory --check-network` is explicitly requested (Docker may, when you ask it to pull or inspect a
 registry). Functionality released in the free edition will not be withdrawn to create paid tiers.
 
 Egrit may in future offer separate, optional services such as hardware-backed verification, managed testing, evidence

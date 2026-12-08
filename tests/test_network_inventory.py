@@ -1,6 +1,9 @@
+import io
+import json
 import unittest
 from unittest.mock import patch
 
+from egrit_preflight import cli
 from egrit_preflight.network import HOSTS, check_network_hosts
 from egrit_preflight.runner import CmdResult
 from egrit_preflight.inventory import collect_inventory
@@ -38,3 +41,25 @@ class NetworkTests(unittest.TestCase):
             probe.assert_called_once()
             self.assertEqual(facts["network"]["scope"], "environment")
             self.assertEqual(set(facts["network"]["value"]), set(HOSTS))
+
+    def test_cli_default_and_invalid_combinations_never_probe(self):
+        runner = FakeRunner([])
+        with patch("egrit_preflight.inventory.check_network_hosts",
+                   side_effect=AssertionError("unexpected network probe")) as probe:
+            out = io.StringIO()
+            self.assertEqual(cli.main(["device", "--inventory", "--json"], out=out, runner=runner), 0)
+            self.assertNotIn("network", json.loads(out.getvalue())["inventory"]["facts"])
+            for args in (["device", "--check-network"],
+                         ["device", "--observe", "--check-network"],
+                         ["device", "--observe", "--inventory", "--check-network"]):
+                with self.subTest(args=args):
+                    self.assertEqual(cli.main(args, out=io.StringIO(), err=io.StringIO(), runner=runner), 2)
+            probe.assert_not_called()
+
+    def test_cli_opt_in_uses_only_fixed_hosts(self):
+        runner = FakeRunner([])
+        out = io.StringIO()
+        self.assertEqual(cli.main(["device", "--inventory", "--check-network", "--json"],
+                                  out=out, runner=runner), 0)
+        self.assertEqual(set(json.loads(out.getvalue())["inventory"]["facts"]["network"]["value"]), set(HOSTS))
+        self.assertEqual([call[-1] for call in runner.calls if call[1:3] == ["-I", "-c"]], list(HOSTS))
