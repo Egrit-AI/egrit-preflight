@@ -133,6 +133,8 @@ def build_parser():
     device.add_argument("--check-sudo", action="store_true",
                         help="with --inventory: run 'sudo -n true' once to see whether admin rights need a password "
                              "(it can write a line to the host's security log; no other sudo command is ever run)")
+    device.add_argument("--check-network", action="store_true",
+                        help="with --inventory: explicitly contact four public package/registry hosts using HTTPS HEAD")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
@@ -569,7 +571,7 @@ def _run(args, out, err, hooks):
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
-        if args.inventory or args.container_readiness or args.strict or args.check_sudo:
+        if args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network:
             print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
             return 2
         try:
@@ -602,11 +604,14 @@ def _run(args, out, err, hooks):
         return 0
 
     if args.command == "device":
+        if args.check_network and not args.inventory:
+            print("--check-network needs --inventory", file=err or out)
+            return 2
         if args.check_sudo and not args.inventory:
             print("--check-sudo needs --inventory", file=err or out)
             return 2
         if args.inventory:
-            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, **kw)
+            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, check_network=args.check_network, **kw)
         else:
             record = inspect_device(**kw)
             record["environment"] = _environment(hooks)
