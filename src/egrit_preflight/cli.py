@@ -453,6 +453,9 @@ def _capture_restore(args, out, err):
     except capturemod.Damaged as exc:
         print(safe.clean(f"Restore failed, nothing was written: {exc}"), file=err)
         return 1
+    except capturemod.RestoreIncomplete:
+        print("Restore failed: output may remain and is not verified.", file=err)
+        return 1
     except FileExistsError:
         print(f"Restore: {safe.clean(args.directory)} already exists; choose a new directory", file=err)
         return 2
