@@ -1,0 +1,816 @@
+{
+  "commands": {
+    "assess": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--workload"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--configuration"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "capture": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "-d",
+            "--directory"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--dry-run"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--image"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--engine"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--build-record"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--engine-target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--workload"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--assess-target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--paste"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--restore"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "device": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--container-readiness"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--inventory"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--observe"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--check-sudo"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--check-network"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--workspace"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "doctor": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "engine": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--engine"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--build-record"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--record"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "-o",
+            "--output"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "gpu-probe": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--image"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--access"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--timeout"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--pull"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--yes"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "image": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--image"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--require-digest"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target-id"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target-pack-sha256"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "pack": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--sha256"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--record"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": [
+        {
+          "arity": 1,
+          "name": "pack",
+          "required_by_parser": true
+        }
+      ]
+    },
+    "report": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--image"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--dry-run"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--local-only"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target-id"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--target-pack-sha256"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--require-digest"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--smoke"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--test"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--module"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--timeout"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--pull"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--allow-mutable"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--yes"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "-o",
+            "--output"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "smoke": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--image"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--test"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--module"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--timeout"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--pull"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--allow-mutable"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--yes"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "target": {
+      "mutually_exclusive": [
+        {
+          "members": [
+            "--jetpack",
+            "--list",
+            "--nearest",
+            "--from-profile"
+          ],
+          "required_by_parser": true
+        }
+      ],
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--jetpack"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--list"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--nearest"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--from-profile"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--l4t"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
+    "validate": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--reference-sha256"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": [
+        {
+          "arity": 1,
+          "name": "file",
+          "required_by_parser": true
+        }
+      ]
+    },
+    "verify": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--trust-roots"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--json"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": [
+        {
+          "arity": 1,
+          "name": "kind",
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "name": "file",
+          "required_by_parser": true
+        }
+      ]
+    }
+  },
+  "format": "egrit-preflight.cli-capabilities/1",
+  "global": {
+    "options": [
+      {
+        "arity": 0,
+        "flags": [
+          "-h",
+          "--help"
+        ],
+        "required_by_parser": false
+      },
+      {
+        "arity": 0,
+        "flags": [
+          "--version"
+        ],
+        "required_by_parser": false
+      }
+    ],
+    "positionals": []
+  },
+  "package_version": "0.5.2",
+  "program": "egrit-preflight",
+  "scope": "Parser inventory for the source used to run the renderer. The package version alone does not identify a published wheel. Arity is argparse nargs (0 takes no value; 1 takes one). Requiredness is parser-only. Defaults, choices, prose help, conditional runtime constraints, consent, privileges, network, hardware and evidence support are not inferred.",
+  "subcommand_required_by_parser": true
+}

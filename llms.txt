@@ -7,6 +7,7 @@
 - [Public PyPI package](https://pypi.org/project/egrit-preflight/): Downloadable release files and Python requirements.
 - [GitHub repository and README](https://github.com/Egrit-AI/egrit-preflight): Installation, CLI examples, outcomes and exit codes.
 - [GitHub releases](https://github.com/Egrit-AI/egrit-preflight/releases): Version-specific download hashes and offline board kits.
+- [Source CLI capability reference](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/cli-capabilities.json): Machine-readable parser inventory for main, not necessarily the published wheel. Regenerate from a checkout with `PYTHONPATH=src python3 scripts/render_cli_capabilities.py > docs/cli-capabilities.json`. Check the installed release with its own `--version` and subcommand `--help`; for reproducibility record the wheel SHA-256 or exact source revision.
 
 ## Evidence and contribution
 
