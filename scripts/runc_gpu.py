@@ -78,18 +78,24 @@ DRIVER_DIRS = ("/usr/lib/aarch64-linux-gnu/nvidia", "/usr/lib/aarch64-linux-gnu/
 PROBE_CODE = """import ctypes,json,sys
 try:
     cuda = ctypes.CDLL("libcuda.so.1")
+except OSError:
+    print(json.dumps({"error": "library-load"}))
+    sys.exit(2)
+try:
     cuda.cuInit.argtypes = [ctypes.c_uint]
     cuda.cuInit.restype = ctypes.c_int
     cuda.cuDeviceGetCount.argtypes = [ctypes.POINTER(ctypes.c_int)]
     cuda.cuDeviceGetCount.restype = ctypes.c_int
-    init = cuda.cuInit(0)
-    count = ctypes.c_int(0)
-    query = cuda.cuDeviceGetCount(ctypes.byref(count)) if init == 0 else None
-    print(json.dumps({"init": init, "query": query, "device_count": count.value}))
-    sys.exit(0 if init == 0 and query == 0 and count.value > 0 else 1)
-except (OSError, AttributeError) as exc:
-    print(json.dumps({"error": str(exc)}))
+except AttributeError:
+    print(json.dumps({"error": "symbol-missing"}))
     sys.exit(2)
+init = cuda.cuInit(0)
+count = ctypes.c_int(0)
+query = cuda.cuDeviceGetCount(ctypes.byref(count)) if init == 0 else None
+# The driver does not establish a usable count on a failed query.
+devices = count.value if query == 0 else 0
+print(json.dumps({"init": init, "query": query, "device_count": devices}))
+sys.exit(0 if init == 0 and query == 0 and devices > 0 else 1)
 """
 
 SCOPE = ("A PASS establishes that a rootless container started by this user, with no Docker, initialised the CUDA "
