@@ -16,6 +16,7 @@ Generated from [verification-matrix.json](verification-matrix.json). Historical 
 | engine | hosted container | Orin Nano | diagnostic | 0.3.0 | 2026-12-04 | observed | UNKNOWN | [source](verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04) |
 | engine --record | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
 | runc-gpu | Linux rehearsal | x86_64 | diagnostic | unknown | 2026-12-05 | rehearsed | driver absent | [source](verification.md#not-verified) |
+| runc-gpu | GitHub Actions board-kit rehearsal | native ARM64, off a Jetson | diagnostic | source 0daeea1 | 2026-12-08 | rehearsed | REQUIRES_HARDWARE (library-load) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48064070759/job/147469375015) |
 | release board kit | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
 | device telemetry | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](https://github.com/Egrit-AI/egrit-preflight/issues/115) |
 | image | hosted container | Orin Nano | diagnostic | unknown | 2026-12-04 | observed | registry-read-only | [source](verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04) |

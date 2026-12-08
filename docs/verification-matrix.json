@@ -147,6 +147,18 @@
       "evidence": "verification.md#not-verified"
     },
     {
+      "id": "ci-runc-gpu-arm64-rehearsal",
+      "observation_scope": "diagnostic",
+      "command": "runc-gpu",
+      "environment": "GitHub Actions board-kit rehearsal",
+      "hardware": "native ARM64, off a Jetson",
+      "version": "source 0daeea1",
+      "date": "2026-12-08",
+      "provenance": "rehearsed",
+      "result": "REQUIRES_HARDWARE (library-load)",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/48064070759/job/147469375015"
+    },
+    {
       "id": "orin-kit-host",
       "observation_scope": "not-observed",
       "command": "release board kit",

@@ -160,6 +160,18 @@ change before v0.1.0; the commit the tag points at adds only this record. The fi
 - The first run found one CI configuration fault, not a code fault: `ubuntu-latest` moved to a release without a
   Python 3.9 build. The unit matrix is pinned to `ubuntu-24.04`.
 
+## Board-kit GPU route rehearsed on native ARM64 CI, off a Jetson (2026-12-08)
+
+The [native ARM64 board-kit job](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48064070759/job/147469375015)
+ran the rootless `runc-gpu` rehearsal from tested source
+`0daeea1c911881fb94991fd911c49dcbf6d6b45a`. With `/dev/null` standing in for
+the GPU, the container started, saw the stand-in as a character device, and
+ran the probe. Its `runc-gpu/1` record reported `REQUIRES_HARDWARE`,
+`rehearsal: true`, `hardware_verified: false`, and `library-load` in
+`probe_reported.error`. That same record reported `cleanup.removed: true` for this
+rehearsal. No GPU was queried. This is a historical diagnostic result only;
+it does not qualify a release or establish that the route works on a Jetson.
+
 ## Not verified
 
 - Docker Desktop on an Intel Mac, Windows or Linux, and any Docker Desktop run by the maintainers (the macOS runners
