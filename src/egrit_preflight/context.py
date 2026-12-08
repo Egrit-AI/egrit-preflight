@@ -40,8 +40,16 @@ NOT_CHECKED_SUDO = "not checked (use --check-sudo)"
 TELEMETRY_INTERVAL_MS = 1000
 TELEMETRY_SECONDS = 3
 TELEMETRY_LOCATIONS = ("/usr/bin/tegrastats",)
-# A tegrastats record names RAM use and the CPU cores; the values are matched only to recognise the line.
-TEGRASTATS_LINE = re.compile(r"\bRAM [0-9]+/[0-9]+MB\b.*\bCPU \[")
+# Recognise RAM and a complete CPU field without keeping the values. NVIDIA uses per-core
+# frequencies in newer output and a single frequency after the group in older output.
+_TEGRASTATS_PER_CORE = r"(?:[0-9]+%@[0-9]+|off)"
+_TEGRASTATS_SHARED = r"(?:[0-9]+%|off)"
+TEGRASTATS_LINE = re.compile(
+    r"\bRAM [0-9]+/[0-9]+MB\b.*\bCPU (?:"
+    rf"\[[ \t]*{_TEGRASTATS_PER_CORE}(?:[ \t]*,[ \t]*{_TEGRASTATS_PER_CORE})*[ \t]*\]"
+    rf"|\[[ \t]*{_TEGRASTATS_SHARED}(?:[ \t]*,[ \t]*{_TEGRASTATS_SHARED})*[ \t]*\]@[0-9]+"
+    r")(?=\s|$)"
+)
 
 
 def _fact(value, source, reason="unavailable or unreadable"):

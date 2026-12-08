@@ -112,7 +112,8 @@ def _document(raw, format):
     return doc
 
 
-def assess(workload, config, declaration=None, facts=None, *, declaration_pin=None, facts_pin=None):
+def assess(workload, config, declaration=None, facts=None, *, declaration_pin=None, facts_pin=None,
+           expected_manifest=None, expected_platform=None, expected_target=None):
     """Compare exact, independently pinned local documents; unknown is not success.
 
     Facts are caller-supplied static evidence, not authenticated observations.
@@ -121,6 +122,14 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
     for pin in (declaration_pin, facts_pin):
         if pin is not None and not _digest(pin):
             raise ValueError("invalid expected digest")
+    if expected_manifest is not None and not _digest(expected_manifest):
+        raise ValueError("invalid expected manifest digest")
+    if (expected_platform is not None
+            and (not isinstance(expected_platform, str)
+                 or not re.fullmatch(r"[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?", expected_platform))):
+        raise ValueError("invalid expected platform")
+    if expected_target is not None and not _name(expected_target):
+        raise ValueError("invalid expected target")
     workload_id, config_id = digest(workload), digest(config)
     d = _document(declaration, FORMAT) if declaration is not None else None
     f = _document(facts, FACTS) if facts is not None else None
@@ -140,8 +149,17 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             add(name, "match", "Exact document and workload/configuration bindings match")
 
     if all(c["outcome"] == "match" for c in checks):
-        for key in ("manifest_digest", "platform"):
-            add(key, "match" if d[key] == f[key] else "mismatch", "Compare declared and evidenced " + key)
+        for key, expected in (("manifest_digest", expected_manifest), ("platform", expected_platform)):
+            if expected is None:
+                add(key, "unknown", "Supply an independent expected " + key)
+            else:
+                add(key, "match" if d[key] == expected and f[key] == expected else "mismatch",
+                    "Compare declared and evidenced " + key + " with the independent expectation")
+        if expected_target is None:
+            add("target_id", "unknown", "Supply an independent expected target identity")
+        else:
+            add("target_id", "match" if f["target_id"] == expected_target else "mismatch",
+                "Compare the reported target with the independent expectation")
         for key in FIELDS:
             required, available = d[key], f[key]
             if available is None:
@@ -156,16 +174,17 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
                 add(key, "match" if required == available else "mismatch",
                     "Compare complete input interface or ordered stage identities")
     else:
-        for key in ("manifest_digest", "platform") + FIELDS:
+        for key in ("manifest_digest", "platform", "target_id") + FIELDS:
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}
     facts_verified = next(c for c in checks if c["id"] == "facts")["outcome"] == "match"
+    target_verified = facts_verified and expected_target is not None and f["target_id"] == expected_target
     return {"format": RESULT, "scope": "static-declarations", "hardware_verified": False,
             "execution_authorised": False, "workload_digest": workload_id, "config_digest": config_id,
             "declaration_digest": digest(declaration) if declaration is not None else None,
             "facts_digest": digest(facts) if facts is not None else None,
             "expected_declaration_digest": declaration_pin, "expected_facts_digest": facts_pin,
-            "target_id": f["target_id"] if facts_verified else None,
+            "target_id": f["target_id"] if target_verified else None,
             "checks": checks, "decision": "reject" if "mismatch" in outcomes else
             "unresolved" if "unknown" in outcomes else "static-match"}

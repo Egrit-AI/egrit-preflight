@@ -25,7 +25,10 @@ class PipelineTest(unittest.TestCase):
     def run_assessment(self):
         d, f = raw(self.declaration), raw(self.facts)
         return pipeline.assess(self.workload, self.config, d, f,
-                               declaration_pin=pipeline.digest(d), facts_pin=pipeline.digest(f))
+                               declaration_pin=pipeline.digest(d), facts_pin=pipeline.digest(f),
+                               expected_manifest=self.declaration["manifest_digest"],
+                               expected_platform=self.declaration["platform"],
+                               expected_target=self.facts["target_id"])
 
     def test_match_and_replay(self):
         result = self.run_assessment()
@@ -60,6 +63,40 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(result["decision"], "unresolved")
         self.assertIsNone(result["target_id"])
 
+    def test_independent_expectations_are_required(self):
+        declaration, facts = raw(self.declaration), raw(self.facts)
+        result = pipeline.assess(
+            self.workload,
+            self.config,
+            declaration,
+            facts,
+            declaration_pin=pipeline.digest(declaration),
+            facts_pin=pipeline.digest(facts),
+        )
+        self.assertEqual(result["decision"], "unresolved")
+        self.assertIsNone(result["target_id"])
+
+    def test_wrong_independent_manifest_platform_or_target_is_rejected(self):
+        declaration, facts = raw(self.declaration), raw(self.facts)
+        common = dict(
+            declaration_pin=pipeline.digest(declaration),
+            facts_pin=pipeline.digest(facts),
+            expected_manifest=self.declaration["manifest_digest"],
+            expected_platform=self.declaration["platform"],
+            expected_target=self.facts["target_id"],
+        )
+        for field, value in (
+            ("expected_manifest", pipeline.digest(b"other manifest")),
+            ("expected_platform", "linux/amd64"),
+            ("expected_target", "other-target"),
+        ):
+            with self.subTest(field=field):
+                arguments = {**common, field: value}
+                result = pipeline.assess(self.workload, self.config, declaration, facts, **arguments)
+                self.assertEqual(result["decision"], "reject")
+                if field == "expected_target":
+                    self.assertIsNone(result["target_id"])
+
     def test_mismatched_facts_pin_does_not_attribute_the_target(self):
         declaration, facts = raw(self.declaration), raw(self.facts)
         result = pipeline.assess(
@@ -77,6 +114,13 @@ class PipelineTest(unittest.TestCase):
         for value in (b'{"format": 1, "format": 2}', b'{"x": NaN}', b'[]'):
             with self.assertRaises(ValueError):
                 pipeline.assess(self.workload, self.config, value)
+        for arguments in (
+            {"expected_manifest": "sha256:bad"},
+            {"expected_platform": 1},
+            {"expected_target": ""},
+        ):
+            with self.assertRaises(ValueError):
+                pipeline.assess(self.workload, self.config, **arguments)
         self.declaration["format"] = "unsupported"
         with self.assertRaises(ValueError):
             self.run_assessment()
