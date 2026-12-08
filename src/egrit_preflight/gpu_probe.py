@@ -1,5 +1,6 @@
 """Explicit, bounded driver-initialisation probe in a trusted pinned ARM64 image."""
 
+import json
 import math
 import uuid
 
@@ -13,19 +14,71 @@ CDI_DEVICE = "nvidia.com/gpu=0"
 PROBE_CODE = """import ctypes,json,sys
 try:
     cuda = ctypes.CDLL("libcuda.so.1")
+except OSError:
+    print(json.dumps({"error": "library-load"}))
+    sys.exit(2)
+try:
     cuda.cuInit.argtypes = [ctypes.c_uint]
     cuda.cuInit.restype = ctypes.c_int
     cuda.cuDeviceGetCount.argtypes = [ctypes.POINTER(ctypes.c_int)]
     cuda.cuDeviceGetCount.restype = ctypes.c_int
-    init = cuda.cuInit(0)
-    count = ctypes.c_int(0)
-    query = cuda.cuDeviceGetCount(ctypes.byref(count)) if init == 0 else None
-    print(json.dumps({"init": init, "query": query, "device_count": count.value}))
-    sys.exit(0 if init == 0 and query == 0 and count.value > 0 else 1)
-except (OSError, AttributeError) as exc:
-    print(json.dumps({"error": str(exc)}))
+except AttributeError:
+    print(json.dumps({"error": "symbol-missing"}))
     sys.exit(2)
+init = cuda.cuInit(0)
+count = ctypes.c_int(0)
+query = cuda.cuDeviceGetCount(ctypes.byref(count)) if init == 0 else None
+# The driver does not establish a usable count on a failed query.
+devices = count.value if query == 0 else 0
+print(json.dumps({"init": init, "query": query, "device_count": devices}))
+sys.exit(0 if init == 0 and query == 0 and devices > 0 else 1)
 """
+
+_GENERIC_FAILURE = "Container or CUDA driver probe failed; see command output."
+_LOAD_REASONS = {
+    "library-load": "CUDA driver library libcuda.so.1 could not be loaded.",
+    "symbol-missing": "CUDA driver library is missing a required symbol.",
+}
+
+
+def _unique_probe_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate probe field")
+    return result
+
+
+def _driver_status(value):
+    return type(value) is int and -(1 << 31) <= value < (1 << 31)
+
+
+def _failure_reason(completed):
+    """Interpret only an intact child result that agrees with its observed exit."""
+    if (completed.not_found or completed.truncated or type(completed.returncode) is not int
+            or completed.returncode not in (1, 2) or len(completed.stdout) > 256):
+        return _GENERIC_FAILURE
+    try:
+        evidence = json.loads(completed.stdout, object_pairs_hook=_unique_probe_fields)
+    except (ValueError, TypeError, RecursionError):
+        return _GENERIC_FAILURE
+    if not isinstance(evidence, dict):
+        return _GENERIC_FAILURE
+    if completed.returncode == 2:
+        code = evidence.get("error")
+        return (_LOAD_REASONS.get(code, _GENERIC_FAILURE)
+                if set(evidence) == {"error"} and isinstance(code, str) else _GENERIC_FAILURE)
+    if set(evidence) != {"init", "query", "device_count"}:
+        return _GENERIC_FAILURE
+    init, query, count = evidence["init"], evidence["query"], evidence["device_count"]
+    if not _driver_status(init) or type(count) is not int or count != 0:
+        return _GENERIC_FAILURE
+    if init != 0 and query is None:
+        return "CUDA driver initialisation failed."
+    if init == 0 and _driver_status(query):
+        if query != 0:
+            return "CUDA device count query failed."
+        return "CUDA reported no visible compute devices."
+    return _GENERIC_FAILURE
 
 
 def build_probe_argv(ref, name, access, volumes):
@@ -82,7 +135,7 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
                 "cleanup_succeeded": removed, "container_name": name}
     if completed.returncode:
         removed = _remove(runner, name)
-        return {**result, "outcome": o.FAIL, "reason": "Container or CUDA driver probe failed; see command output.",
+        return {**result, "outcome": o.FAIL, "reason": _failure_reason(completed),
                 "cleanup_succeeded": removed, "container_name": name}
     evidence = safe.loads(completed.stdout)
     valid = (isinstance(evidence, dict) and set(evidence) == {"init", "query", "device_count"}

@@ -1,6 +1,9 @@
 import io
 import json
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from egrit_preflight.cli import main
 from egrit_preflight.gpu_probe import probe, build_probe_argv, PROBE_CODE
 from egrit_preflight.runner import CmdResult
@@ -142,6 +145,117 @@ class ProbeTests(unittest.TestCase):
                          ok('{"init":0,"query":0,"device_count":0}')):
             result = probe(REF, consent=True, runner=FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), response)]))
             self.assertEqual(result["outcome"], "FAIL")
+
+    def _run_scripted_probe(self, response, *, json_output=True):
+        fake = FakeRunner([DAEMON, inspect_rule(), (("docker", "run"), response),
+                           (("docker", "rm"), ok())])
+
+        def runner(argv, timeout=30.0):
+            result = fake(argv, timeout)
+            if argv[:2] == ["docker", "run"]:
+                # FakeRunner does not normally carry this optional flag.
+                result.truncated = response.truncated
+            return result
+
+        out = io.StringIO()
+        args = ["gpu-probe", "--image", REF, "--yes"]
+        status = main(args + (["--json"] if json_output else []), out=out, runner=runner)
+        return status, out.getvalue(), fake.calls
+
+    def test_scripted_driver_failures_at_cli(self):
+        failures = (
+            (2, '{"error":"library-load"}', "CUDA driver library libcuda.so.1 could not be loaded."),
+            (2, '{"error":"symbol-missing"}', "CUDA driver library is missing a required symbol."),
+            (1, '{"init":100,"query":null,"device_count":0}', "CUDA driver initialisation failed."),
+            (1, '{"init":0,"query":3,"device_count":0}', "CUDA device count query failed."),
+            (1, '{"init":0,"query":0,"device_count":0}', "CUDA reported no visible compute devices."),
+        )
+        for code, record, reason in failures:
+            for json_output in (True, False):
+                with self.subTest(record=record, json_output=json_output):
+                    status, out, calls = self._run_scripted_probe(CmdResult([], code, record), json_output=json_output)
+                    self.assertEqual(status, 1)
+                    if json_output:
+                        result = json.loads(out)
+                        self.assertEqual((result["schema_version"], result["outcome"], result["reason"]),
+                                         ("gpu-probe/1", "FAIL", reason))
+                        self.assertTrue(result["command_attempted"])
+                        self.assertFalse(result["probe_reported"])
+                        self.assertFalse(result["hardware_verified"])
+                        self.assertNotIn("probe", result)
+                        self.assertTrue(result["cleanup_succeeded"])
+                    else:
+                        self.assertIn(reason, out.splitlines()[0])
+                    launch = calls[2]
+                    name = launch[launch.index("--name") + 1]
+                    self.assertEqual(launch[launch.index("--pull") + 1], "never")
+                    self.assertEqual(calls[3:], [["docker", "rm", "-f", name]])
+
+    def test_scripted_failure_diagnostics_require_intact_matching_child_output(self):
+        record = '{"error":"library-load"}'
+        generic = "Container or CUDA driver probe failed; see command output."
+        failures = (
+            (CmdResult([], 125, record), generic),
+            (CmdResult([], 1, record), generic),
+            (CmdResult([], 2, record, not_found=True), generic),
+            (CmdResult([], 2, record, truncated=True), generic),
+            (CmdResult([], 2, record, timed_out=True), "Probe timed out."),
+            (CmdResult([], 2, '{"error":"library-load","error":"library-load"}'), generic),
+            (CmdResult([], 2, '{"error":[]}'), generic),
+            (CmdResult([], 2, '{"error":"older arbitrary driver error"}'), generic),
+            (CmdResult([], 2, " " * 256 + record), generic),
+            (CmdResult([], 2, '{"error":"library-load"'), generic),
+            (CmdResult([], 1, '{"init":0,"query":false,"device_count":0}'), generic),
+            (CmdResult([], 1, '{"init":0,"query":0,"device_count":false}'), generic),
+            (CmdResult([], 1, '{"init":true,"query":null,"device_count":0}'), generic),
+            (CmdResult([], 1, '{"init":0,"query":null,"device_count":0}'), generic),
+            (CmdResult([], 1, '{"init":0,"query":3,"device_count":1}'), generic),
+            (CmdResult([], 1, '{"init":0,"query":0,"device_count":-1}'), generic),
+            (CmdResult([], 1, SUCCESS), generic),
+        )
+        for response, reason in failures:
+            with self.subTest(response=response):
+                status, out, _ = self._run_scripted_probe(response)
+                result = json.loads(out)
+                self.assertEqual(status, 1)
+                self.assertEqual(result["reason"], reason)
+                self.assertFalse(result["probe_reported"])
+                self.assertFalse(result["hardware_verified"])
+
+    def test_probe_child_produces_typed_results_without_real_driver(self):
+        def fake_count(status, value):
+            def query(count):
+                count.value = value
+                return status
+            return Mock(side_effect=query)
+
+        class FakeInt:
+            def __init__(self, value):
+                self.value = value
+
+        cases = (
+            (Mock(side_effect=OSError("local library detail")), 2, {"error": "library-load"}),
+            (Mock(return_value=SimpleNamespace(cuInit=Mock())), 2, {"error": "symbol-missing"}),
+            (Mock(return_value=SimpleNamespace(cuInit=Mock(return_value=3), cuDeviceGetCount=Mock())),
+             1, {"init": 3, "query": None, "device_count": 0}),
+            (Mock(return_value=SimpleNamespace(cuInit=Mock(return_value=0), cuDeviceGetCount=fake_count(7, 8))),
+             1, {"init": 0, "query": 7, "device_count": 0}),
+            (Mock(return_value=SimpleNamespace(cuInit=Mock(return_value=0), cuDeviceGetCount=fake_count(0, 0))),
+             1, {"init": 0, "query": 0, "device_count": 0}),
+            (Mock(return_value=SimpleNamespace(cuInit=Mock(return_value=0), cuDeviceGetCount=fake_count(0, 1))),
+             0, {"init": 0, "query": 0, "device_count": 1}),
+        )
+        for cdll, code, record in cases:
+            with self.subTest(record=record):
+                ctypes = SimpleNamespace(CDLL=cdll, c_uint=object(), c_int=FakeInt,
+                                         POINTER=lambda value: value, byref=lambda value: value)
+                out = io.StringIO()
+                with patch.dict("sys.modules", {"ctypes": ctypes}), redirect_stdout(out):
+                    with self.assertRaises(SystemExit) as raised:
+                        exec(PROBE_CODE, {})
+                self.assertEqual(raised.exception.code, code)
+                self.assertEqual(json.loads(out.getvalue()), record)
+                cdll.assert_called_once_with("libcuda.so.1")
 
     def test_interrupt_removes_owned_container(self):
         def interrupt(argv):
