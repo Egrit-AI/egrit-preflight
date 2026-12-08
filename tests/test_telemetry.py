@@ -88,6 +88,26 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual((fact["value"], fact["status"], fact["reason"]),
                          (False, "observed", "output did not parse as a tegrastats record"))
 
+    def test_complete_cpu_groups_are_recognised(self):
+        for cpu in ("[1%@102, off]", "[1%, off]@102", "[off,off]", "[1%@102]"):
+            with self.subTest(cpu=cpu):
+                facts, _ = telemetry(tegrastats(stdout="RAM 123/456MB CPU " + cpu))
+                fact = facts["telemetry"]
+                self.assertEqual((fact["value"], fact["status"], fact["reason"]), (True, "observed", None))
+
+    def test_incomplete_cpu_groups_are_not_records(self):
+        for cpu in ("[", "[1%@102, off", "[1%, off]@", "[1%, off]", "[]", "[ ]",
+                    "[bogus]", "[1%@102,]", "[1%@102]broken"):
+            sample = "RAM 123/456MB CPU " + cpu
+            for stdout, log, expected in ((sample, "", (False, "observed")),
+                                          ("", sample, (False, "observed")),
+                                          (sample, None, (None, "unknown"))):
+                with self.subTest(cpu=cpu, stdout=bool(stdout), log=log is not None):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    fact = facts["telemetry"]
+                    self.assertEqual((fact["value"], fact["status"]), expected)
+                    self.assertIn("did not parse" if log is not None else "log was unavailable", fact["reason"])
+
     def test_missing_log_without_a_recognisable_stdout_record_is_unknown(self):
         for stdout in ("", "tegrastats: something else entirely\n"):
             with self.subTest(stdout=bool(stdout)):
