@@ -58,6 +58,21 @@ class Cli(unittest.TestCase):
         self.assertTrue(any("uname" in c["argv"] for c in rep["commands"]))
         self.assertTrue(any("not Jetson" in x or "not a Jetson" in x for x in rep["limitations"]))
 
+    def test_docker_exit_125_is_not_workload_evidence(self):
+        diagnostic = "private endpoint: docker.sock"
+        _, out, _ = run_cli(["report", "--json", "--image", PINNED, "--smoke", "--yes"],
+                            arm_rules(bad(diagnostic, 125)))
+        rep = json.loads(out)
+        self.assertEqual(validate(rep, SCHEMA), [])
+        check = next(c for c in rep["checks"] if c["id"] == "smoke.arch")
+        self.assertEqual(check["outcome"], "UNKNOWN")
+        self.assertEqual(check["evidence"], "none")
+        self.assertFalse(rep["provenance"]["smoke_executed"])
+        self.assertFalse(rep["hardware_verified"])
+        self.assertEqual(check["command"]["returncode"], 125)
+        self.assertTrue(check["command"]["output_omitted"])
+        self.assertNotIn(diagnostic, out)
+
     def test_smoke_pass_never_claims_gpu_pass(self):
         _, out, _ = run_cli(["report", "--json", "--image", PINNED, "--smoke", "--yes"], arm_rules(ok("aarch64\n")))
         for c in json.loads(out)["checks"]:

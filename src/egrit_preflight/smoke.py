@@ -172,8 +172,10 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     except BaseException:
         _remove(runner, name)  # Ctrl-C or an internal error must not leave the container running
         raise
-    res["executed"] = not r.not_found
-    res["command"] = r.record()
+    # Docker reserves status 125 for runner errors. It cannot witness the image command.
+    launch_unverified = r.returncode == 125 and not r.timed_out
+    res["executed"] = not r.not_found and not launch_unverified
+    res["command"] = r.record(output=not launch_unverified)
     expect_desc = TESTS[test][2]
 
     failed = r.returncode != 0 and not r.timed_out  # image-controlled text only classifies a failed run
@@ -183,6 +185,10 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
                               + ("container removed." if gone else f"the container may still be running: docker rm -f {name}"),
                               command=r.record(),
                               remediation="Emulated ARM64 is slow. Raise --timeout, or run on native ARM64."))
+    elif launch_unverified:
+        checks.append(o.check(cid, o.UNKNOWN, "Docker returned 125; execution of the image command is unverified.",
+                              command=res["command"],
+                              remediation="Run 'egrit-preflight doctor' and check the pinned image is available locally."))
     elif failed and (r.not_found or "Cannot connect to the Docker daemon" in r.stderr or "docker.sock" in r.stderr):
         checks.append(_docker_failure(r, cid))
     elif failed and re.search(r"exec format error|no matching manifest|does not match the specified platform", r.stderr, re.I):
