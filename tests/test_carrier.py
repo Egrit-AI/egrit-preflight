@@ -1,0 +1,128 @@
+"""Unit tests for offline-safe carrier-board and peripheral discovery."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from egrit_preflight.carrier import collect_carrier_discovery
+from egrit_preflight.inventory import collect_inventory
+
+
+def _write(root: Path, rel: str, data: bytes | str):
+    path = root / rel.lstrip("/")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_bytes(data)
+    return path
+
+
+class CarrierDiscoveryTests(unittest.TestCase):
+    def test_nvidia_reference_carrier_and_peripherals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/model", "NVIDIA Jetson Orin Nano Developer Kit\x00")
+            _write(
+                root,
+                "/proc/device-tree/compatible",
+                b"nvidia,p3768-0000+p3767-0005\x00nvidia,tegra234\x00",
+            )
+            _write(root, "/sys/bus/pci/devices/0000:01:00.0/vendor", "0x10ec\n")
+            _write(root, "/sys/bus/pci/devices/0000:01:00.0/device", "0x8168\n")
+            _write(root, "/sys/bus/pci/devices/0000:01:00.0/class", "0x020000\n")
+            _write(root, "/sys/bus/usb/devices/1-1/idVendor", "046d\n")
+            _write(root, "/sys/bus/usb/devices/1-1/idProduct", "0825\n")
+            _write(root, "/sys/bus/usb/devices/1-1/product", "HD Webcam\n")
+            (root / "sys/block/nvme0n1").mkdir(parents=True)
+            (root / "sys/block/loop0").mkdir(parents=True)
+            _write(root, "/sys/class/net/eth0/operstate", "up\n")
+            _write(root, "/sys/class/net/eth0/address", "aa:bb:cc:dd:ee:ff\n")
+            _write(root, "/sys/class/net/lo/operstate", "unknown\n")
+            _write(root, "/sys/class/video4linux/video0/name", "vi-output, imx219\n")
+
+            res = collect_carrier_discovery(root=root)
+            self.assertEqual(res["carrier"]["status"], "observed")
+            self.assertEqual(res["carrier"]["value"]["vendor"], "NVIDIA")
+            self.assertEqual(res["carrier"]["value"]["id"], "p3768-0000")
+            self.assertEqual(len(res["peripherals"]["pcie"]), 1)
+            self.assertEqual(res["peripherals"]["usb"][0]["idVendor"], "046d")
+            self.assertEqual(res["peripherals"]["storage"], [{"name": "nvme0n1"}])
+            self.assertEqual(res["peripherals"]["network"], [{"name": "eth0", "operstate": "up"}])
+            self.assertNotIn("address", res["peripherals"]["network"][0])
+            self.assertEqual(res["peripherals"]["video"][0]["device"], "video0")
+
+    def test_antmicro_baseboard_and_eeprom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/model", "Antmicro Jetson Orin Baseboard\x00")
+            _write(
+                root,
+                "/proc/device-tree/compatible",
+                b"antmicro,jetson-orin-baseboard\x00nvidia,tegra234\x00",
+            )
+            _write(root, "/sys/bus/i2c/devices/0-0050/eeprom", b"\x01\x02\x03\x04")
+
+            res = collect_carrier_discovery(root=root)
+            self.assertEqual(res["carrier"]["status"], "observed")
+            self.assertEqual(res["carrier"]["value"]["vendor"], "Antmicro")
+            self.assertEqual(res["carrier"]["value"]["id"], "antmicro,jetson-orin-baseboard")
+            self.assertEqual(len(res["eeproms"]), 1)
+            self.assertEqual(res["eeproms"][0]["status"], "observed")
+            self.assertEqual(res["eeproms"][0]["bytes_read"], 4)
+
+    def test_ambiguous_module_only_never_infers_carrier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/model", "NVIDIA Jetson Orin Nano\x00")
+            _write(root, "/proc/device-tree/compatible", b"nvidia,p3767-0005\x00nvidia,tegra234\x00")
+
+            res = collect_carrier_discovery(root=root)
+            self.assertEqual(res["carrier"]["status"], "unknown")
+            self.assertIsNone(res["carrier"]["value"])
+            self.assertEqual(res["eeproms"], [])
+
+    def test_custom_bsp_disabled_nodes_and_container_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/.dockerenv", "")
+            _write(root, "/proc/device-tree/nvidia,dtsfilename", "/custom/bsp/tegra234-custom.dts\x00")
+            _write(root, "/proc/device-tree/pcie@14100000/status", "disabled\x00")
+            _write(root, "/proc/device-tree/pcie@141a0000/status", "okay\x00")
+
+            res = collect_carrier_discovery(root=root)
+            self.assertEqual(res["scope"], "container")
+            self.assertEqual(res["device_tree"]["dts_filename"]["value"], "/custom/bsp/tegra234-custom.dts")
+            self.assertEqual(
+                res["device_tree"]["node_statuses"],
+                [
+                    {"node": "pcie@14100000", "status": "disabled"},
+                    {"node": "pcie@141a0000", "status": "okay"},
+                ],
+            )
+
+    def test_eeprom_permission_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eeprom = _write(root, "/sys/bus/i2c/devices/0-0057/eeprom", b"secret")
+            os.chmod(eeprom, 0o000)
+            try:
+                res = collect_carrier_discovery(root=root)
+                self.assertEqual(len(res["eeproms"]), 1)
+                self.assertEqual(res["eeproms"][0]["status"], "unknown")
+                self.assertEqual(res["eeproms"][0]["reason"], "permission denied")
+            finally:
+                os.chmod(eeprom, 0o644)
+
+    def test_inventory_includes_carrier_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/compatible", b"antmicro,jetson-orin-baseboard\x00")
+            record = collect_inventory(root=root, workspace=root)
+            self.assertIn("carrier", record)
+            self.assertEqual(record["carrier"]["carrier"]["value"]["vendor"], "Antmicro")
+
+
+if __name__ == "__main__":
+    unittest.main()
