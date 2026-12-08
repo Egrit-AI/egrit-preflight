@@ -160,11 +160,12 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}
+    facts_verified = next(c for c in checks if c["id"] == "facts")["outcome"] == "match"
     return {"format": RESULT, "scope": "static-declarations", "hardware_verified": False,
             "execution_authorised": False, "workload_digest": workload_id, "config_digest": config_id,
             "declaration_digest": digest(declaration) if declaration is not None else None,
             "facts_digest": digest(facts) if facts is not None else None,
             "expected_declaration_digest": declaration_pin, "expected_facts_digest": facts_pin,
-            "target_id": f["target_id"] if f else None,
+            "target_id": f["target_id"] if facts_verified else None,
             "checks": checks, "decision": "reject" if "mismatch" in outcomes else
             "unresolved" if "unknown" in outcomes else "static-match"}

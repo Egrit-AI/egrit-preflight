@@ -56,8 +56,22 @@ class PipelineTest(unittest.TestCase):
                          declaration_pin=pipeline.digest(b"wrong"))["decision"], "reject")
 
     def test_unpinned(self):
-        self.assertEqual(pipeline.assess(self.workload, self.config, raw(self.declaration),
-                         raw(self.facts))["decision"], "unresolved")
+        result = pipeline.assess(self.workload, self.config, raw(self.declaration), raw(self.facts))
+        self.assertEqual(result["decision"], "unresolved")
+        self.assertIsNone(result["target_id"])
+
+    def test_mismatched_facts_pin_does_not_attribute_the_target(self):
+        declaration, facts = raw(self.declaration), raw(self.facts)
+        result = pipeline.assess(
+            self.workload,
+            self.config,
+            declaration,
+            facts,
+            declaration_pin=pipeline.digest(declaration),
+            facts_pin=pipeline.digest(b"other facts"),
+        )
+        self.assertEqual(result["decision"], "reject")
+        self.assertIsNone(result["target_id"])
 
     def test_invalid(self):
         for value in (b'{"format": 1, "format": 2}', b'{"x": NaN}', b'[]'):
