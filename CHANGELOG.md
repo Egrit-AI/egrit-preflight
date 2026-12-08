@@ -3,6 +3,11 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- CPU smoke reports Docker exit 125 as an unverified launch. The report records the exit code,
+  omits the launch diagnostic and sets `smoke_executed` to false (#49).
+
 ## 0.5.2 (2026-12-06)
 
 A stopped or overrunning GPU block gets a bounded clean-up, and a deletion counts only when runc confirms it; if
