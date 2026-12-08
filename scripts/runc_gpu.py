@@ -250,7 +250,8 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
     budget = Budget(args.deadline, clock)
     record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "rehearsal": False,
               "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None,
-              "deadline_s": args.deadline, "cleanup_reserve_s": CLEANUP_RESERVE}
+              "deadline_s": args.deadline, "cleanup_reserve_s": CLEANUP_RESERVE,
+              "launch_attempted": False}
     devices = gpu_devices(args.dev)
     if not devices and not args.rehearse_device:
         return {**record, "outcome": "REQUIRES_HARDWARE", "available_when": "a GPU device node exists under /dev",
@@ -306,6 +307,7 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
         spec_path.write_text(json.dumps(spec, indent=1))
         run_limit = budget.limit(args.timeout, "runc run")
         started = True
+        record["launch_attempted"] = True
         completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), name],
                            capture_output=True, text=True, timeout=run_limit)
     except (subprocess.TimeoutExpired, OutOfTime, Stopped, OSError) as exc:
@@ -329,8 +331,8 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
         outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
         result = {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
                   "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:]}
-    except Stopped:
-        result = {**record, "stopped": True, "reason": "Stopped by a signal after the container had exited."}
+    except (Stopped, TypeError, ValueError, AttributeError) as exc:
+        result = {**record, "reason": f"Could not interpret runtime result: {type(exc).__name__}"}
     cleanup = _delete_then_clean(runner, bundle, state, spec_path, name, keep=args.keep, budget=budget)
     if cleanup["deletion"] != "confirmed":
         result = {**result, "probe_outcome": result["outcome"], "outcome": "UNKNOWN",
@@ -362,7 +364,8 @@ def _delete_then_clean(runner, bundle, state, spec_path, name, *, keep, budget):
     try:
         checked = runner(["runc", "--root", str(state), "state", name], capture_output=True, text=True, timeout=remaining(5, 7))
         evidence["state_check"] = {"exit": checked.returncode, "stderr": checked.stderr.strip()[-500:]}
-        gone = checked.returncode != 0 and "does not exist" in checked.stderr
+        gone = checked.returncode == 1 and checked.stderr.strip() in (
+            f'container "{name}" does not exist', f'container {name} does not exist')
     except (subprocess.TimeoutExpired, OSError, Stopped, OutOfTime) as exc:
         evidence["state_check"] = {"error": str(exc) or type(exc).__name__}
         gone = False
@@ -404,7 +407,8 @@ def main(argv=None):
         record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "stopped": True,
                   "reason": "Stopped by a signal outside the container's run; see the folders named in the kit log."}
     print(json.dumps(record, indent=1))
-    if record.get("cleanup", {}).get("deletion") == "unconfirmed":
+    if not (record.get("cleanup", {}).get("deletion") == "confirmed"
+            or record.get("launch_attempted") is False):
         return 4
     return 0 if record["outcome"] == "PASS" else (3 if record["outcome"] == "REQUIRES_HARDWARE" else 1)
 
