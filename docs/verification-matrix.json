@@ -1,0 +1,149 @@
+{
+  "schema_version": "1",
+  "scope": "Historical observations and selected open gaps; not a release qualification or hardware certification.",
+  "entries": [
+    {
+      "id": "ci-smoke-qemu",
+      "command": "smoke",
+      "environment": "Linux CI",
+      "hardware": "x86_64/QEMU",
+      "version": "0.1.0",
+      "date": "2026-10-30",
+      "provenance": "observed",
+      "result": "PASS",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572"
+    },
+    {
+      "id": "ci-smoke-native",
+      "command": "smoke",
+      "environment": "Linux CI",
+      "hardware": "native ARM64",
+      "version": "0.1.0",
+      "date": "2026-10-30",
+      "provenance": "observed",
+      "result": "PASS",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572"
+    },
+    {
+      "id": "mac-doctor",
+      "command": "doctor",
+      "environment": "Docker Desktop macOS",
+      "hardware": "Apple Silicon",
+      "version": "0.1.0",
+      "date": "2026-10-31",
+      "provenance": "contributor-reported",
+      "result": "PASS",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700"
+    },
+    {
+      "id": "mac-smoke",
+      "command": "smoke",
+      "environment": "Docker Desktop macOS",
+      "hardware": "Apple Silicon",
+      "version": "0.1.0",
+      "date": "2026-10-31",
+      "provenance": "contributor-reported",
+      "result": "PASS",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700"
+    },
+    {
+      "id": "mac-intel",
+      "command": "doctor/smoke",
+      "environment": "Docker Desktop macOS",
+      "hardware": "Intel",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/5"
+    },
+    {
+      "id": "orin-inventory",
+      "command": "device --inventory",
+      "environment": "hosted container",
+      "hardware": "Orin Nano",
+      "version": "0.4.0",
+      "date": "2026-12-04",
+      "provenance": "observed",
+      "result": "execution-only",
+      "evidence": "verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04"
+    },
+    {
+      "id": "orin-observe",
+      "command": "device --observe",
+      "environment": "hosted container",
+      "hardware": "Orin Nano",
+      "version": "0.4.0",
+      "date": "2026-12-04",
+      "provenance": "observed",
+      "result": "refused",
+      "evidence": "verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04"
+    },
+    {
+      "id": "orin-host-observe",
+      "command": "device --observe",
+      "environment": "host shell",
+      "hardware": "Jetson",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/3"
+    },
+    {
+      "id": "orin-gpu",
+      "command": "gpu-probe",
+      "environment": "host shell",
+      "hardware": "Jetson",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/49"
+    },
+    {
+      "id": "orin-engine",
+      "command": "engine",
+      "environment": "hosted container",
+      "hardware": "Orin Nano",
+      "version": "0.3.0",
+      "date": "2026-12-04",
+      "provenance": "observed",
+      "result": "UNKNOWN",
+      "evidence": "verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04"
+    },
+    {
+      "id": "orin-record",
+      "command": "engine --record",
+      "environment": "host shell",
+      "hardware": "Jetson",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "verification.md#not-verified"
+    },
+    {
+      "id": "orin-kit",
+      "command": "runc-gpu",
+      "environment": "Linux rehearsal",
+      "hardware": "x86_64",
+      "version": "unknown",
+      "date": "2026-12-05",
+      "provenance": "rehearsed",
+      "result": "driver absent",
+      "evidence": "verification.md#not-verified"
+    },
+    {
+      "id": "orin-kit-host",
+      "command": "release board kit",
+      "environment": "host shell",
+      "hardware": "Jetson",
+      "version": "unknown",
+      "date": null,
+      "provenance": "not-run",
+      "result": "UNKNOWN",
+      "evidence": "verification.md#not-verified"
+    }
+  ]
+}
