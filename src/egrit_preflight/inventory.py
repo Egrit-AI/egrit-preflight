@@ -11,6 +11,7 @@ from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
 from .runner import run
+from .network import check_network_hosts
 
 
 def _fact(value, source, reason="unavailable or unreadable"):
@@ -62,7 +63,7 @@ def _opencv_build(runner):
 
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
-                      check_sudo=False, context_hooks=None):
+                      check_sudo=False, context_hooks=None, check_network=False):
     runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
     record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
@@ -103,6 +104,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["power_mode"] = _fact(mode_value, "nvpmodel -q", "power mode query unavailable or unrecognised")
     # Execution context (#115): additive facts, read only; sudo only with check_sudo.
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
+    if check_network:
+        facts["network"] = check_network_hosts(runner)
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
     record["environment"] = environment(root)
