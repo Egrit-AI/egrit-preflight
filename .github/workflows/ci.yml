@@ -239,7 +239,7 @@ jobs:
               --state "$RUNNER_TEMP/gpu-state" --rehearse-device /dev/null > rehearsal.json || code=$?
             cat rehearsal.json
             test "$code" -eq 3
-            python -c 'import json; r = json.load(open("rehearsal.json")); assert r["rehearsal"] and r["outcome"] == "REQUIRES_HARDWARE", r; assert "libcuda" in r["probe_reported"]["error"], r'
+            python -c 'import json; r = json.load(open("rehearsal.json")); assert r["rehearsal"] and r["outcome"] == "REQUIRES_HARDWARE", r; assert r["probe_reported"]["error"] == "library-load", r'
             rm rehearsal.json
           else
             echo "::warning::runc is not installed on this runner, so the GPU route was not rehearsed"
