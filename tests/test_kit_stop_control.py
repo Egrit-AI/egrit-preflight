@@ -16,7 +16,7 @@ class KitStopControlTests(unittest.TestCase):
         source = RUNNER.read_text()
         prefix = source[:source.index("if [ ! -d \"$OUT\" ]; then")]
         block = source[source.index("block() {"):source.index("fetch() {")]
-        for status in (1, 4, 137):
+        for status in (0, 1, 3, 4, 5, 137):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root / "results"
@@ -33,7 +33,7 @@ echo subsequent >> "$RESULTS"
                            FIXTURE_STATUS=str(status))
                 result = subprocess.run(["bash", str(script)], env=env, capture_output=True,
                                         text=True, timeout=8)
-                held = status != 1
+                held = status not in (0, 3, 5)
                 self.assertEqual((out / "cleanup-unconfirmed").exists(), held)
                 self.assertEqual(result.returncode, 4 if held else 0)
                 self.assertEqual("subsequent" in (out / "results.txt").read_text(), not held)

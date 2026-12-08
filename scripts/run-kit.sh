@@ -197,10 +197,12 @@ block() {
         echo "INTERRUPTED: CPU OCI block failed; preserve state and stop" >> "$RESULTS"
         exit 4
       fi
-      if [[ "$name" == runc-gpu && "$code" != 0 && "$code" != 1 && "$code" != 3 ]]; then
+      if [[ "$name" == runc-gpu && "$code" != 0 && "$code" != 5 && "$code" != 3 ]]; then
         echo "INTERRUPTED: unexpected GPU helper exit; preserve state and stop" >> "$RESULTS"
         exit 4
       fi
+      # Status 5 is the helper's acknowledged workload failure. Log the usual workload exit.
+      if [[ "$name" == runc-gpu && "$code" == 5 ]]; then code=1; fi
       rm -f -- "$HOLD" || exit 4
     fi
     if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
@@ -370,7 +372,7 @@ if [ -n "$ROOTFS_PIN" ]; then
   # block's 150 s; on a stop it gets 35 s to delete before SIGKILL. KIT_REHEARSE_DEVICE (a character device such as
   # /dev/null) stands in for the GPU off a Jetson, to rehearse the run and its clean-up; a rehearsal never passes.
   KILL_AFTER=35 block runc-gpu 150 runc,file:"$OUT/bundle/rootfs/etc/os-release" -- python3 "$KIT_DIR/runc_gpu.py" \
-    --rootfs "$OUT/bundle/rootfs" --bundle "$OUT/gpu-bundle" --state "$OUT/runc-gpu-state" --deadline 110 \
+    --rootfs "$OUT/bundle/rootfs" --bundle "$OUT/gpu-bundle" --state "$OUT/runc-gpu-state" --kit-exit-status --deadline 110 \
     ${KIT_REHEARSE_DEVICE:+--rehearse-device "$KIT_REHEARSE_DEVICE"}
 fi
 

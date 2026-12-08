@@ -395,6 +395,8 @@ def main(argv=None):
     parser.add_argument("--deadline", type=float, default=110.0,
                         help="the most the whole run may take, its last 30 s held back for clean-up")
     parser.add_argument("--keep", action="store_true", help="leave the spec and state for inspection")
+    parser.add_argument("--kit-exit-status", action="store_true",
+                        help="use status 5 for a workload failure after confirmed cleanup or no launch")
     args = parser.parse_args(argv)
     if args.deadline <= CLEANUP_RESERVE:
         parser.error(f"--deadline must be more than the {CLEANUP_RESERVE:.0f} s clean-up reserve")
@@ -410,7 +412,11 @@ def main(argv=None):
     if not (record.get("cleanup", {}).get("deletion") == "confirmed"
             or record.get("launch_attempted") is False):
         return 4
-    return 0 if record["outcome"] == "PASS" else (3 if record["outcome"] == "REQUIRES_HARDWARE" else 1)
+    if record["outcome"] == "PASS":
+        return 0
+    if record["outcome"] == "REQUIRES_HARDWARE":
+        return 3
+    return 5 if args.kit_exit_status else 1
 
 
 if __name__ == "__main__":

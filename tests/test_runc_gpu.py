@@ -496,6 +496,16 @@ class TimeBoundTests(unittest.TestCase):
         self.assertLessEqual(dict(self.timeouts)["delete"] + dict(self.timeouts)["state"], runc_gpu.CLEANUP_RESERVE)
         self.assertTrue(record["cleanup"]["removed"])
 
+    def test_kit_distinguishes_acknowledged_failure_from_interpreter_error(self):
+        argv = ["--rootfs", "x", "--bundle", "y", "--state", "z"]
+        for launched, deletion, expected in [(True, "confirmed", 5), (True, "unconfirmed", 4),
+                                              (False, None, 5)]:
+            record = {"launch_attempted": launched, "cleanup": {"deletion": deletion}, "outcome": "FAIL"}
+            with self.subTest(record=record), mock.patch.object(runc_gpu, "run", return_value=record), \
+                    mock.patch("signal.signal"), mock.patch("builtins.print"):
+                self.assertEqual(runc_gpu.main(argv + ["--kit-exit-status"]), expected)
+                self.assertEqual(runc_gpu.main(argv), 4 if expected == 4 else 1)
+
     def test_a_deadline_inside_the_reserve_is_refused(self):
         with self.assertRaises(SystemExit):
             with mock.patch("sys.stderr"):
