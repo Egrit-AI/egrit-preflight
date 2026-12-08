@@ -1,6 +1,7 @@
 """How to verify the wheel (#136): the README's install section says it, release notes after 0.4.0 must, and the
 Release workflow runs the check this test runs."""
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -98,10 +99,84 @@ class CommittedDocuments(unittest.TestCase):
         install = readme[readme.index("\n## Install\n"):readme.index("\n## Quickstart\n")]
         self.assertIn("### Verify the wheel", install)
         block = install[install.index("### Verify the wheel"):]
-        for needle in ("pip download --no-deps egrit-preflight==", "sha256sum egrit_preflight-", "shasum -a 256",
-                       "- Wheel SHA-256:", "python3 -m zipfile -e egrit_preflight-", "PYTHONPATH=",
-                       "python3 -m egrit_preflight --version", "no dependencies", HARDWARE):
+        for needle in (
+            "pip download --index-url https://pypi.org/simple",
+            '"egrit-preflight==${VERSION}"', 'sha256sum "$WHEEL"', 'shasum -a 256 "$WHEEL"',
+            "- Wheel SHA-256:", 'python3 -m zipfile -e "$WHEEL" "$UNPACKED"',
+            'PYTHONPATH="$UNPACKED"', "python3 -m egrit_preflight --version", "no dependencies", HARDWARE,
+            'python3 -m venv "$VENV"', '. "$VENV/bin/activate"', '"./${WHEEL}[verify]"',
+        ):
             self.assertIn(needle, block)
+        self.assertNotRegex(block, r"egrit_preflight-\d+\.\d+\.\d+-py3-none-any\.whl")
+
+    def test_readme_examples_use_the_same_selected_version(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        verify = readme[readme.index("\n### Verify the wheel\n"):readme.index("To install from the current source:")]
+        blocks = re.findall(r"```sh\n(.*?)```", verify, re.DOTALL)
+        version = "99.8.7"
+        wheel = f"egrit_preflight-{version}-py3-none-any.whl"
+        unpacked = f"egrit-preflight-{version}"
+        commands = "".join(blocks).replace("VERSION='X.Y.Z'", f"VERSION='{version}'", 1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("python3", "sha256sum", "egrit-preflight"):
+                stub = root / name
+                stub.write_text(
+                    "#!/bin/sh\n"
+                    'printf "%s|%s" "${0##*/}" "${PYTHONPATH-}"\n'
+                    'for arg do printf "|%s" "$arg"; done\n'
+                    'printf "\\n"\n'
+                    'if [ "${1-}" = "-m" ] && [ "${2-}" = "venv" ]; then\n'
+                    '  /bin/mkdir -p "$3/bin"\n'
+                    '  : > "$3/bin/activate"\n'
+                    'fi\n',
+                    encoding="utf-8",
+                )
+                stub.chmod(0o700)
+            done = subprocess.run(
+                ("/bin/sh", "-eu", "-c", commands), cwd=root, env={"PATH": str(root)},
+                capture_output=True, text=True,
+            )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [
+            f"python3||-m|pip|download|--index-url|https://pypi.org/simple|--only-binary=:all:|--no-deps|egrit-preflight=={version}",
+            f"sha256sum||{wheel}",
+            f"python3||-m|venv|.preflight-venv-{version}",
+            f"python3||-m|pip|install|--no-index|--no-deps|./{wheel}",
+            "egrit-preflight||--version",
+            f"python3||-m|zipfile|-e|{wheel}|{unpacked}",
+            f"python3|{unpacked}|-m|egrit_preflight|--version",
+        ])
+
+    def test_readme_refuses_existing_install_and_unpack_destinations(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        verify = readme[readme.index("\n### Verify the wheel\n"):readme.index("To install from the current source:")]
+        blocks = re.findall(r"```sh\n(.*?)```", verify, re.DOTALL)
+        setup, = (block for block in blocks if "VERSION='X.Y.Z'" in block)
+        cases = (
+            (".preflight-venv-X.Y.Z", 'python3 -m venv "$VENV"'),
+            ("egrit-preflight-X.Y.Z", 'python3 -m zipfile -e "$WHEEL" "$UNPACKED"'),
+        )
+        for name, needle in cases:
+            block, = (block for block in blocks if needle in block)
+            for kind in ("directory", "dangling symlink"):
+                with self.subTest(name=name, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    occupied = root / name
+                    if kind == "directory":
+                        occupied.mkdir()
+                    else:
+                        occupied.symlink_to("missing")
+                    stub = root / "python3"
+                    stub.write_text("#!/bin/sh\nprintf 'unexpected invocation\\n'\n", encoding="utf-8")
+                    stub.chmod(0o700)
+                    done = subprocess.run(
+                        ("/bin/sh", "-eu", "-c", setup + block), cwd=root, env={"PATH": str(root)},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(done.returncode, 1, done.stderr)
+                    self.assertEqual(done.stdout, "")
+                    self.assertTrue(occupied.exists() or occupied.is_symlink())
 
     def test_contributing_gives_the_template(self):
         text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")

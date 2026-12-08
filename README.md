@@ -77,41 +77,83 @@ built in. That judgement is the point; the commands are free to anyone.
 
 ## Install
 
-Needs Python 3.9 or later and no other Python packages. Install it from PyPI:
+Needs Python 3.9 or later and no other Python packages. Choose a published
+version from the [official PyPI release history](https://pypi.org/project/egrit-preflight/#history).
+Open that version's **Download files** and the matching `v`-prefixed tag on
+[GitHub Releases](https://github.com/Egrit-AI/egrit-preflight/releases). Use the
+notes for that exact tag, not the source README or a search snippet, to verify
+the wheel and determine what the release supports.
 
-```sh
-pipx install egrit-preflight          # or: pip install egrit-preflight
-egrit-preflight --version
-```
-
-The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have neither. `verify` checks
-signatures only with the optional extra installed: `pip install "egrit-preflight[verify]"`.
+The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have
+neither. Signature verification needs the optional `verify` extra.
 
 ### Verify the wheel
 
-Each release's notes name its qualified wheel on a line that starts `- Wheel SHA-256:`. To check the wheel you are
-about to use against that line, download it without installing it and hash it (shown for 0.4.0, whose
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.4.0.md) carry the line; use the version you want and that version's notes):
+In a new directory on a connected machine, replace `X.Y.Z` once with the
+chosen published version (without the leading `v`). Keep these variables for
+the rest of the examples, including on a receiving machine if you transfer
+the wheel:
 
 ```sh
-pip download --no-deps egrit-preflight==0.4.0
-sha256sum egrit_preflight-0.4.0-py3-none-any.whl   # macOS: shasum -a 256 egrit_preflight-0.4.0-py3-none-any.whl
+VERSION='X.Y.Z'
+WHEEL="egrit_preflight-${VERSION}-py3-none-any.whl"
+UNPACKED="egrit-preflight-${VERSION}"
+VENV=".preflight-venv-${VERSION}"
 ```
 
-The 64 hex characters printed must equal the ones on the `- Wheel SHA-256:` line. If they differ, do not use the file.
-
-Where there is no `pip` or `venv` (a board image may have neither), fetch the wheel on another machine or from the
-GitHub release, check its hash in the same way, and run it unpacked. Preflight has no dependencies, so the unpacked
-wheel is the whole tool:
+Download the versioned wheel without installing it:
 
 ```sh
-python3 -m zipfile -e egrit_preflight-0.4.0-py3-none-any.whl egrit-preflight-0.4.0
-PYTHONPATH=egrit-preflight-0.4.0 python3 -m egrit_preflight --version
+python3 -m pip download --index-url https://pypi.org/simple --only-binary=:all: --no-deps "egrit-preflight==${VERSION}"
 ```
 
-Every command then runs as `PYTHONPATH=egrit-preflight-0.4.0 python3 -m egrit_preflight ...`; to remove it, delete
-the folder. This unpacked route was run once on hardware (2026-12-04), with the 0.3.0 wheel, and nothing more is
-claimed for it.
+If your environment cannot reach the public index, use the exact wheel link
+under **Download files** or the matching GitHub release asset. Verify the
+downloaded wheel with the same command before and after any offline transfer:
+
+```sh
+sha256sum "$WHEEL"   # macOS: shasum -a 256 "$WHEEL"
+```
+
+Compare its 64-character digest with the `- Wheel SHA-256:` line in that tag's
+release notes. If the expected digest is unavailable, or the digests differ,
+do not use the file.
+
+Choose a new, unoccupied `VENV` path. A fresh environment ensures the
+locally verified wheel is installed instead of reusing a same-version copy.
+The command stops if the destination already exists; choose a different
+path rather than deleting or reusing an environment.
+
+```sh
+test ! -e "$VENV" && test ! -L "$VENV" &&
+  python3 -m venv "$VENV" &&
+  . "$VENV/bin/activate" &&
+  python3 -m pip install --no-index --no-deps "./$WHEEL" &&
+  egrit-preflight --version
+```
+
+For the optional signature verifier, use the same fresh environment setup on a
+connected machine, replacing only the `pip install` command (keep its trailing
+`&&`) with
+`python3 -m pip --disable-pip-version-check install "./${WHEEL}[verify]"`.
+The base package still comes from the checked local wheel; only optional
+dependency resolution may use the index.
+
+Where there is no `pip` or `venv` (a board image may have neither), Preflight
+has no dependencies for its base CLI, so the verified wheel can run unpacked.
+Use the same `WHEEL` and `UNPACKED` variables in the directory containing the
+verified wheel. Choose a new, unoccupied `UNPACKED` directory; the command stops
+rather than overlaying any existing copy.
+
+```sh
+test ! -e "$UNPACKED" && test ! -L "$UNPACKED" &&
+  python3 -m zipfile -e "$WHEEL" "$UNPACKED" &&
+  PYTHONPATH="$UNPACKED" python3 -m egrit_preflight --version
+```
+
+Every command then runs as `PYTHONPATH="$UNPACKED" python3 -m egrit_preflight ...`;
+to remove it, delete the folder. This unpacked route was run once on hardware (2026-12-04), with the
+0.3.0 wheel, and nothing more is claimed for it.
 
 To install from the current source:
 
