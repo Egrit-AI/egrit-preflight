@@ -68,7 +68,7 @@ author can change the content and recalculate it.
 For capture, the input must be the manifest JSON alone; a step cannot list the
 manifest itself as a result. This check does not
 read or rehash any result or `SHA256SUMS`, verify a bundle hash, or restore a
-paste. A valid manifest does not establish that its listed files exist, that
+paste. This applies to the JSON entry points above. A valid manifest does not establish that its listed files exist, that
 its digest declarations are correct, or that the listed steps actually ran.
 
 For `gpu-probe/1`, a valid record can describe a refusal or failure. A valid
@@ -99,3 +99,27 @@ On success `code` is null. Refusal codes are:
   error details are suppressed.
 - `unexpected_reference_pin`: a reference pin was supplied for an otherwise
   supported record that does not accept one.
+
+## Native console paste validation in Python
+
+The native console paste is separate from `capture/1` manifest JSON. The
+library's `egrit_preflight.capture.decode_paste(text)` checks the
+`egrit-preflight capture paste/1` framing, numbered chunks, declared lengths,
+portable member names (unique even on case-insensitive filesystems) and exact
+membership of the `SHA256SUMS` table. It checks
+both the table's digest and the digest of each named member in memory; it
+does not follow a name as a path or write a file. On success it returns the
+`sha256:` digest and a mapping from member names to bytes. On refusal it raises
+`capture.Damaged`. Input is bounded to 64 MiB of decoded bytes, at most
+8,192 members, and 268,435,456 transcript characters. Surrounding console text
+is not part of the bundle.
+
+A caller should bound acquisition of the console text before handing it to
+the library. The existing `capture --restore` checks the same transport
+before creating its destination and keeps its separate disk read-back check.
+If writing or verifying that destination fails after creation, the output
+may remain and is not verified. Restore does not automatically remove it.
+The `validate FILE` command remains JSON-only; it does not accept paste
+text, ZIP/TAR or other archive formats. Internal checksums do not authenticate
+the sender, validate the manifest or result contents, or establish that a
+probe executed.
