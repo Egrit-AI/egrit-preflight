@@ -129,6 +129,36 @@ class PipelineCliTests(unittest.TestCase):
             self.assertEqual(code2, 2)
             self.assertTrue(err2)
 
+    def test_cli_large_artifact_streaming_hash(self):
+        large_workload = b"x" * (1024 * 1024 + 4096)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(large_workload)
+            (d / "c.json").write_bytes(self.config)
+            code, out, err = self._run([
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+            ])
+        self.assertEqual(code, 0, err)
+        report = json.loads(out)
+        self.assertEqual(report["workload_digest"], pipeline.digest(large_workload))
+        self.assertEqual(report["decision"], "unresolved")
+
+    def test_assessment_schema_parity(self):
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8"))
+        report = pipeline.assess(
+            self.workload,
+            self.config,
+            expected_manifest=self.manifest,
+            expected_platform="linux/arm64",
+            expected_target="jetson-orin-nano",
+        )
+        self.assertEqual(set(report.keys()), set(schema["required"]))
+        self.assertEqual(report["expected_manifest_digest"], self.manifest)
+        self.assertEqual(report["expected_platform"], "linux/arm64")
+        self.assertEqual(report["expected_target_id"], "jetson-orin-nano")
+
 
 class PipelineSchemaTests(unittest.TestCase):
     def test_schemas_are_valid_json_with_expected_ids(self):

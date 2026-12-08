@@ -22,6 +22,15 @@
         { "type": "null" }
       ]
     },
+    "platform_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$"
+        },
+        { "type": "null" }
+      ]
+    },
     "check": {
       "type": "object",
       "required": ["id", "outcome", "reason"],
@@ -45,6 +54,9 @@
     "facts_digest",
     "expected_declaration_digest",
     "expected_facts_digest",
+    "expected_manifest_digest",
+    "expected_platform",
+    "expected_target_id",
     "target_id",
     "checks",
     "decision"
@@ -61,6 +73,9 @@
     "facts_digest": { "$ref": "#/$defs/digest_or_null" },
     "expected_declaration_digest": { "$ref": "#/$defs/digest_or_null" },
     "expected_facts_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_manifest_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_platform": { "$ref": "#/$defs/platform_or_null" },
+    "expected_target_id": { "$ref": "#/$defs/name_or_null" },
     "target_id": { "$ref": "#/$defs/name_or_null" },
     "checks": {
       "type": "array",

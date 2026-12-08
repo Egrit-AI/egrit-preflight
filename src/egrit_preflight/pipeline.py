@@ -5,7 +5,9 @@ No I/O, network, execution, Egrit account or platform dependency.
 """
 import hashlib
 import json
+import os
 import re
+import stat
 
 FORMAT = "egrit-preflight.pipeline/1"
 FACTS = "egrit-preflight.pipeline-facts/1"
@@ -16,10 +18,38 @@ FIELDS = ("inputs", "preprocessing", "postprocessing", "runtime_dependencies", "
 BINDINGS = ("workload_digest", "config_digest", "manifest_digest", "platform")
 
 
+MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
+
+
 def digest(raw):
     if not isinstance(raw, bytes):
         raise ValueError("expected exact artifact bytes")
     return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def digest_file(path, *, max_bytes=MAX_ARTIFACT_BYTES):
+    """Stream-hash a regular file in bounded chunks without loading it into memory."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("expected regular file")
+        if st.st_size > max_bytes:
+            raise ValueError("artifact exceeds maximum size")
+        h = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("artifact exceeds maximum size")
+            h.update(chunk)
+        return "sha256:" + h.hexdigest()
+    finally:
+        os.close(fd)
 
 
 def _pairs(pairs):
@@ -130,7 +160,8 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
         raise ValueError("invalid expected platform")
     if expected_target is not None and not _name(expected_target):
         raise ValueError("invalid expected target")
-    workload_id, config_id = digest(workload), digest(config)
+    workload_id = workload if _digest(workload) else digest(workload)
+    config_id = config if _digest(config) else digest(config)
     d = _document(declaration, FORMAT) if declaration is not None else None
     f = _document(facts, FACTS) if facts is not None else None
     checks = []
@@ -185,6 +216,9 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             "declaration_digest": digest(declaration) if declaration is not None else None,
             "facts_digest": digest(facts) if facts is not None else None,
             "expected_declaration_digest": declaration_pin, "expected_facts_digest": facts_pin,
+            "expected_manifest_digest": expected_manifest,
+            "expected_platform": expected_platform,
+            "expected_target_id": expected_target,
             "target_id": f["target_id"] if target_verified else None,
             "checks": checks, "decision": "reject" if "mismatch" in outcomes else
             "unresolved" if "unknown" in outcomes else "static-match"}
