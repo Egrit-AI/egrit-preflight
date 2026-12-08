@@ -1,9 +1,40 @@
 # Offline evidence validation
 
-The Python library can check selected saved Preflight JSON records without an
+The CLI and Python library can check selected saved Preflight JSON records without an
 Egrit account, network access, or starting a process. This is a format and
 consistency check. A valid record can contain failed or unknown checks; a valid
 assessment, pack or manifest is not proof of compatibility, authorship, or hardware execution.
+
+## Command line
+
+```sh
+egrit-preflight validate report.json
+egrit-preflight validate assessment.json --json --reference-sha256 'sha256:<64 lowercase hex>'
+```
+
+Supply a local filesystem path to a regular JSON file of up to 1 MiB. The
+command refuses standard input (`-`), URI and UNC-style operands,
+directories, special files and oversized input. It does not unpack archives
+or restore paste text. As with other Preflight file readers, a filesystem
+symlink can resolve to a regular file; supply files on trusted local
+storage. No network client is called, but this does not verify how the OS
+mounts a path. The input contents, the path and any underlying file error
+are not echoed in results.
+
+- `0`: evidence passes the supported format and consistency checks.
+- `1`: the file was read, but the evidence or supplied reference pin failed
+  validation (including malformed JSON, unsupported format, or missing pin).
+- `2`: command-line misuse, or input could not be read as a bounded local
+  regular file. With `--json`, a refused file returns the four result keys
+  with `valid: false`, null `kind` and `version`, and `code: "unreadable_input"`.
+  Parser-level usage errors remain ordinary CLI usage errors.
+
+`--json` prints the same four result keys as the library, including on an
+invalid record or file refusal. The optional reference pin is only for
+version 2 target assessments, and must come from an independent trusted
+source, not from the file being checked.
+
+## Python library
 
 ```python
 from egrit_preflight.evidence_validation import validate_evidence
@@ -41,7 +72,7 @@ its digest declarations are correct, or that the listed steps actually ran.
 
 Newer versions are not assumed compatible. Ordinary target records, workload
 declarations by themselves, GPU-probe records, capture archives and signature
-verification are not covered by this entry point. There is no new CLI flag.
+verification are not covered by either entry point.
 
 On success `code` is null. Refusal codes are:
 
