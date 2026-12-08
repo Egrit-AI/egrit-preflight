@@ -6,6 +6,8 @@ Generated from [verification-matrix.json](verification-matrix.json). Historical 
 |---|---|---|---|---|---|---|---|---|
 | smoke | Linux CI | x86_64/QEMU | cpu | 0.1.0 | 2026-10-30 | observed | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572) |
 | smoke | Linux CI | native ARM64 | cpu | 0.1.0 | 2026-10-30 | observed | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572) |
+| unit suite | Ubuntu 24.04 CI | hosted x86_64 runner | diagnostic | source 45600a0; CPython 3.12.16 | 2026-12-08 | unit-tested | OK (705 tests; 10 skipped) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495648) |
+| unit suite | macOS 26 CI | hosted ARM64 runner | diagnostic | source 45600a0; CPython 3.12.10 | 2026-12-08 | unit-tested | OK (705 tests; 26 skipped) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495556) |
 | doctor | Docker Desktop macOS | Apple Silicon | cpu | 0.1.0 | 2026-10-31 | contributor-reported | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700) |
 | smoke | Docker Desktop macOS | Apple Silicon | cpu | 0.1.0 | 2026-10-31 | contributor-reported | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700) |
 | doctor/smoke | Docker Desktop macOS | Intel | not-observed | unknown | — | not-run | UNKNOWN | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5) |
@@ -16,6 +18,7 @@ Generated from [verification-matrix.json](verification-matrix.json). Historical 
 | engine | hosted container | Orin Nano | diagnostic | 0.3.0 | 2026-12-04 | observed | UNKNOWN | [source](verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04) |
 | engine --record | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
 | runc-gpu | Linux rehearsal | x86_64 | diagnostic | unknown | 2026-12-05 | rehearsed | driver absent | [source](verification.md#not-verified) |
+| runc-gpu | GitHub Actions board-kit rehearsal | native ARM64, off a Jetson | diagnostic | source 0daeea1 | 2026-12-08 | rehearsed | REQUIRES_HARDWARE (library-load) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48064070759/job/147469375015) |
 | release board kit | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](verification.md#not-verified) |
 | device telemetry | host shell | Jetson | not-observed | unknown | — | not-run | UNKNOWN | [source](https://github.com/Egrit-AI/egrit-preflight/issues/115) |
 | image | hosted container | Orin Nano | diagnostic | unknown | 2026-12-04 | observed | registry-read-only | [source](verification.md#run-on-a-hosted-jetson-orin-nano-developer-kit-2026-12-04) |

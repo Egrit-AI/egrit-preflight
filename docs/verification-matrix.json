@@ -27,6 +27,30 @@
       "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572"
     },
     {
+      "id": "ci-unit-linux-2026-12-08",
+      "observation_scope": "diagnostic",
+      "command": "unit suite",
+      "environment": "Ubuntu 24.04 CI",
+      "hardware": "hosted x86_64 runner",
+      "version": "source 45600a0; CPython 3.12.16",
+      "date": "2026-12-08",
+      "provenance": "unit-tested",
+      "result": "OK (705 tests; 10 skipped)",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495648"
+    },
+    {
+      "id": "ci-unit-macos-2026-12-08",
+      "observation_scope": "diagnostic",
+      "command": "unit suite",
+      "environment": "macOS 26 CI",
+      "hardware": "hosted ARM64 runner",
+      "version": "source 45600a0; CPython 3.12.10",
+      "date": "2026-12-08",
+      "provenance": "unit-tested",
+      "result": "OK (705 tests; 26 skipped)",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495556"
+    },
+    {
       "id": "mac-doctor",
       "observation_scope": "cpu",
       "command": "doctor",
@@ -145,6 +169,18 @@
       "provenance": "rehearsed",
       "result": "driver absent",
       "evidence": "verification.md#not-verified"
+    },
+    {
+      "id": "ci-runc-gpu-arm64-rehearsal",
+      "observation_scope": "diagnostic",
+      "command": "runc-gpu",
+      "environment": "GitHub Actions board-kit rehearsal",
+      "hardware": "native ARM64, off a Jetson",
+      "version": "source 0daeea1",
+      "date": "2026-12-08",
+      "provenance": "rehearsed",
+      "result": "REQUIRES_HARDWARE (library-load)",
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/actions/runs/48064070759/job/147469375015"
     },
     {
       "id": "orin-kit-host",
