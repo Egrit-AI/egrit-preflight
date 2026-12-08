@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
-from . import assessment, engine
+from . import assessment, engine, pipeline
 from . import capture as capturemod
 from . import catalogue
 from . import envid
@@ -101,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,pipeline}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -125,6 +125,18 @@ def build_parser():
     assess.add_argument("--workload", required=True,
                         help="a version 1 workload, or a version 2 one (format egrit-preflight.target-workload/2)")
     assess.add_argument("--configuration", help="target reference configuration (version 2 workloads only)")
+
+    pl = sub.add_parser("pipeline", help="compare digest-pinned application pipeline declaration and static facts offline (JSON output)")
+    pl.add_argument("--workload", required=True, help="path to workload artifact bytes")
+    pl.add_argument("--config", required=True, help="path to configuration artifact bytes")
+    pl.add_argument("--declaration", help="path to pipeline declaration JSON (egrit-preflight.pipeline/1)")
+    pl.add_argument("--facts", help="path to pipeline facts JSON (egrit-preflight.pipeline-facts/1)")
+    pl.add_argument("--declaration-pin", help="independently supplied expected sha256 digest of declaration")
+    pl.add_argument("--facts-pin", help="independently supplied expected sha256 digest of facts")
+    pl.add_argument("--expected-manifest", help="independently supplied expected sha256 manifest digest")
+    pl.add_argument("--expected-platform", help="independently supplied expected platform (e.g. linux/arm64)")
+    pl.add_argument("--expected-target", help="independently supplied expected target identity")
+    pl.add_argument("--strict", action="store_true", help="exit 3 if decision is unresolved")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -769,6 +781,33 @@ def _run(args, out, err, hooks):
             return 2
         print(json.dumps(result, indent=2), file=out)
         return 1 if result["decision"] == "reject" else 0
+
+    if args.command == "pipeline":
+        try:
+            workload = safe.read_small_file(args.workload)
+            config = safe.read_small_file(args.config)
+            declaration = safe.read_small_file(args.declaration) if args.declaration else None
+            facts = safe.read_small_file(args.facts) if args.facts else None
+            result = pipeline.assess(
+                workload,
+                config,
+                declaration=declaration,
+                facts=facts,
+                declaration_pin=args.declaration_pin,
+                facts_pin=args.facts_pin,
+                expected_manifest=args.expected_manifest,
+                expected_platform=args.expected_platform,
+                expected_target=args.expected_target,
+            )
+        except (ValueError, OSError) as exc:
+            print(_file_problem(exc) if isinstance(exc, OSError) else safe.clean(exc), file=err)
+            return 2
+        print(json.dumps(result, indent=2), file=out)
+        if result["decision"] == "reject":
+            return 1
+        if args.strict and result["decision"] == "unresolved":
+            return 3
+        return 0
 
     if args.command == "gpu-probe":
         if not args.yes:

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "egrit-preflight.pipeline-assessment/1",
+  "title": "Standalone application pipeline static assessment result, version 1",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "digest_or_null": {
+      "anyOf": [
+        { "$ref": "#/$defs/digest" },
+        { "type": "null" }
+      ]
+    },
+    "name_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$"
+        },
+        { "type": "null" }
+      ]
+    },
+    "check": {
+      "type": "object",
+      "required": ["id", "outcome", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "outcome": { "enum": ["match", "mismatch", "unknown"] },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "type": "object",
+  "required": [
+    "format",
+    "scope",
+    "hardware_verified",
+    "execution_authorised",
+    "workload_digest",
+    "config_digest",
+    "declaration_digest",
+    "facts_digest",
+    "expected_declaration_digest",
+    "expected_facts_digest",
+    "target_id",
+    "checks",
+    "decision"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "egrit-preflight.pipeline-assessment/1" },
+    "scope": { "const": "static-declarations" },
+    "hardware_verified": { "const": false },
+    "execution_authorised": { "const": false },
+    "workload_digest": { "$ref": "#/$defs/digest" },
+    "config_digest": { "$ref": "#/$defs/digest" },
+    "declaration_digest": { "$ref": "#/$defs/digest_or_null" },
+    "facts_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_declaration_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_facts_digest": { "$ref": "#/$defs/digest_or_null" },
+    "target_id": { "$ref": "#/$defs/name_or_null" },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/check" }
+    },
+    "decision": {
+      "enum": ["static-match", "unresolved", "reject"]
+    }
+  }
+}

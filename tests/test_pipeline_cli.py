@@ -1,0 +1,145 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from egrit_preflight import cli, pipeline
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class PipelineCliTests(unittest.TestCase):
+    def setUp(self):
+        self.workload = b"onnx-model-bytes"
+        self.config = b'{"batch":1}'
+        self.manifest = pipeline.digest(b"manifest-bytes")
+        self.platform = "linux/arm64"
+        self.target = "jetson-orin-nx"
+        self.declaration = json.dumps({
+            "format": pipeline.FORMAT,
+            "workload_digest": pipeline.digest(self.workload),
+            "config_digest": pipeline.digest(self.config),
+            "manifest_digest": self.manifest,
+            "platform": self.platform,
+            "inputs": {"image": {"dtype": "uint8", "shape": [1, 3, 224, 224], "layout": "nchw"}},
+            "preprocessing": [pipeline.digest(b"pre")],
+            "postprocessing": [pipeline.digest(b"post")],
+            "runtime_dependencies": {"tensorrt": "10.3.0"},
+            "resources": {"memory_bytes": 1024},
+        }).encode("utf-8")
+        self.facts = json.dumps({
+            "format": pipeline.FACTS,
+            "workload_digest": pipeline.digest(self.workload),
+            "config_digest": pipeline.digest(self.config),
+            "manifest_digest": self.manifest,
+            "platform": self.platform,
+            "target_id": self.target,
+            "inputs": {"image": {"dtype": "uint8", "shape": [1, 3, 224, 224], "layout": "nchw"}},
+            "preprocessing": [pipeline.digest(b"pre")],
+            "postprocessing": [pipeline.digest(b"post")],
+            "runtime_dependencies": {"tensorrt": "10.3.0"},
+            "resources": {"memory_bytes": 2048},
+        }).encode("utf-8")
+
+    def _run(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(argv, out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_cli_static_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(self.workload)
+            (d / "c.json").write_bytes(self.config)
+            (d / "decl.json").write_bytes(self.declaration)
+            (d / "facts.json").write_bytes(self.facts)
+            code, out, err = self._run([
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+                "--declaration", str(d / "decl.json"),
+                "--facts", str(d / "facts.json"),
+                "--declaration-pin", pipeline.digest(self.declaration),
+                "--facts-pin", pipeline.digest(self.facts),
+                "--expected-manifest", self.manifest,
+                "--expected-platform", self.platform,
+                "--expected-target", self.target,
+            ])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result["format"], pipeline.RESULT)
+        self.assertEqual(result["decision"], "static-match")
+        self.assertEqual(result["target_id"], self.target)
+
+    def test_cli_unresolved_and_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(self.workload)
+            (d / "c.json").write_bytes(self.config)
+            (d / "decl.json").write_bytes(self.declaration)
+            base = [
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+                "--declaration", str(d / "decl.json"),
+            ]
+            code, out, _ = self._run(base)
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["decision"], "unresolved")
+            code_strict, out_strict, _ = self._run(base + ["--strict"])
+            self.assertEqual(code_strict, 3)
+            self.assertEqual(json.loads(out_strict)["decision"], "unresolved")
+
+    def test_cli_reject_on_tampered_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(self.workload)
+            (d / "c.json").write_bytes(self.config)
+            (d / "decl.json").write_bytes(self.declaration)
+            code, out, _ = self._run([
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+                "--declaration", str(d / "decl.json"),
+                "--declaration-pin", "sha256:" + "0" * 64,
+            ])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["decision"], "reject")
+
+    def test_cli_usage_error_on_malformed_or_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(self.workload)
+            (d / "c.json").write_bytes(self.config)
+            (d / "bad.json").write_bytes(b"{not-json")
+            code, _, err = self._run([
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+                "--declaration", str(d / "bad.json"),
+            ])
+            self.assertEqual(code, 2)
+            self.assertTrue(err)
+            code2, _, err2 = self._run([
+                "pipeline",
+                "--workload", str(d / "missing.bin"),
+                "--config", str(d / "c.json"),
+            ])
+            self.assertEqual(code2, 2)
+            self.assertTrue(err2)
+
+
+class PipelineSchemaTests(unittest.TestCase):
+    def test_schemas_are_valid_json_with_expected_ids(self):
+        expected = {
+            "pipeline.schema.json": pipeline.FORMAT,
+            "pipeline-facts.schema.json": pipeline.FACTS,
+            "pipeline-assessment.schema.json": pipeline.RESULT,
+        }
+        for filename, schema_id in expected.items():
+            path = ROOT / "schema" / filename
+            self.assertTrue(path.is_file(), f"Missing schema {path}")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["$id"], schema_id)
+            self.assertFalse(data["additionalProperties"])
