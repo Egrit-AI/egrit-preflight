@@ -51,8 +51,13 @@ report's check outcomes, evidence grades and hardware flags are unchanged.
 | `layer_unreadable` | A selected layer had an unsupported encoding or could not be read as tar. |
 | `archive_limit` | The existing archive reader's metadata retention limits were reached. |
 | `database_unreadable` | A Debian package database path could not be read as the expected file or directory. |
+| `database_removed_by_whiteout` | A selected image layer's whiteout or opaque-directory marker removed a retained database entry, and no database files remained after applying all layers. |
 | `package_version_inconsistent` | A recognised package's version did not agree with its name. |
 | `package_versions_ambiguous` | More than one installed version remained and none was selected. |
+
+A whiteout marker with nothing to remove is not evidence of a deletion.
+If later layers leave a database in place, it is read as usual. The removal
+code does not establish which packages, if any, were installed.
 
 Ordinary absence of the database or a recognised package keeps the existing
 human-only report detail. A caller of the lower-level package reader can also

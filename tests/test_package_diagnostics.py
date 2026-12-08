@@ -132,6 +132,52 @@ class PackageDiagnostics(unittest.TestCase):
             self.assertIn("observed_in_image", detail["not_established"])
             self.assertNotIn("not_established_codes", detail)
 
+    def test_selected_whiteout_and_opaque_layers_report_actual_database_removal(self):
+        lower = layer({STATUS: dpkg_status(("cuda-cudart-12-6", "12.6.68-1"))})
+        for kind, upper in (("whiteout", layer({}, whiteouts=[STATUS])),
+                            ("opaque", layer({}, opaque=["var/lib/dpkg"]))):
+            with self.subTest(kind=kind):
+                archive = image_archive([lower, upper])
+                self.assertEqual(set(self.codes(export(archive)).values()), {"database_removed_by_whiteout"})
+                runner = FakeRunner(docker_ok() + [(("docker", "image", "inspect"), ok(image_inspect("arm64"))),
+                                                   save_rule(archive)])
+                report = self.report(runner)
+                runtime = next(c for c in report["checks"] if c["id"] == "runtime.cuda")
+                self.assertEqual((runtime["outcome"], runtime["evidence"]), ("UNKNOWN", "none"))
+                self.assertIsNone(runtime["detail"]["observed_in_image"])
+                self.assertIn("removed a retained database entry", runtime["detail"]["not_established"]["observed_in_image"])
+                self.assertEqual(runtime["detail"]["not_established_codes"],
+                                 {"observed_in_image": "database_removed_by_whiteout"})
+
+    def test_marker_without_retained_paths_does_not_imply_removal(self):
+        for kind, marker in (("whiteout", layer({}, whiteouts=[STATUS])),
+                             ("opaque", layer({}, opaque=["var/lib/dpkg"]))):
+            with self.subTest(kind=kind):
+                archive = image_archive([layer({}), marker])
+                self.assertEqual(set(self.codes(export(archive)).values()), {"database_absent"})
+                runner = FakeRunner(docker_ok() + [(("docker", "image", "inspect"), ok(image_inspect("arm64"))),
+                                                   save_rule(archive)])
+                report = self.report(runner)
+                runtime = next(c for c in report["checks"] if c["id"] == "runtime.cuda")
+                self.assertNotIn("not_established_codes", runtime["detail"])
+
+    def test_remaining_or_restored_database_takes_precedence_over_removal(self):
+        cuda = dpkg_status(("cuda-cudart-12-6", "12.6.68-1"))
+        old = dpkg_status(("cuda-cudart-11-4", "11.4.298-1"))
+        status_part = "var/lib/dpkg/status.d/runtime"
+        removed = layer({}, whiteouts=[STATUS])
+        for case, layers in (
+            ("split database remains", [layer({STATUS: old, status_part: cuda}), removed]),
+            ("later restoration", [layer({STATUS: old}), removed, layer({STATUS: cuda})]),
+            ("same-layer replacement", [layer({STATUS: old}), layer({STATUS: cuda}, whiteouts=[STATUS])]),
+        ):
+            with self.subTest(case=case):
+                archive = image_archive(layers)
+                found = packages.read_image_packages(REF, export(archive), "arm64")
+                self.assertEqual(found["cuda"]["value"], "12.6.68")
+                self.assertNotIn("reason_code", found["cuda"])
+                self.assertEqual(found["tensorrt"]["reason_code"], "package_absent")
+
     def test_local_only_and_nonlocal_image_never_imply_package_processing(self):
         local = FakeRunner(docker_ok() + [(("docker", "image", "inspect"), ok(local_linux_image_inspect(
             "arm64", ["CUDA_VERSION=12.6"])))])
