@@ -216,8 +216,10 @@ jobs:
         run: |
           # Ubuntu 24.04 stops an unprivileged user namespace through AppArmor; a board's stock image does not.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bash scripts/run-kit.sh
-          cat kit-results/results.txt
+          kit_status=0
+          bash scripts/run-kit.sh || kit_status=$?
+          if [[ -f kit-results/results.txt ]]; then cat kit-results/results.txt; fi
+          if (( kit_status != 0 )); then exit "$kit_status"; fi
           grep -q "=== observe" kit-results/results.txt
           grep -q "SKIPPED: needs a Jetson" kit-results/results.txt
           if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
