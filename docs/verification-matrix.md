@@ -6,6 +6,8 @@ Generated from [verification-matrix.json](verification-matrix.json). Historical 
 |---|---|---|---|---|---|---|---|---|
 | smoke | Linux CI | x86_64/QEMU | cpu | 0.1.0 | 2026-10-30 | observed | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572) |
 | smoke | Linux CI | native ARM64 | cpu | 0.1.0 | 2026-10-30 | observed | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/41140016572) |
+| unit suite | Ubuntu 24.04 CI | hosted x86_64 runner | diagnostic | source 45600a0; CPython 3.12.16 | 2026-12-08 | unit-tested | OK (705 tests; 10 skipped) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495648) |
+| unit suite | macOS 26 CI | hosted ARM64 runner | diagnostic | source 45600a0; CPython 3.12.10 | 2026-12-08 | unit-tested | OK (705 tests; 26 skipped) | [source](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495556) |
 | doctor | Docker Desktop macOS | Apple Silicon | cpu | 0.1.0 | 2026-10-31 | contributor-reported | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700) |
 | smoke | Docker Desktop macOS | Apple Silicon | cpu | 0.1.0 | 2026-10-31 | contributor-reported | PASS | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5#issuecomment-6546163700) |
 | doctor/smoke | Docker Desktop macOS | Intel | not-observed | unknown | — | not-run | UNKNOWN | [source](https://github.com/Egrit-AI/egrit-preflight/issues/5) |

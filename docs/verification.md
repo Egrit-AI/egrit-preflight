@@ -2,10 +2,30 @@
 
 See the [generated verification matrix](verification-matrix.md) and its [JSON source](verification-matrix.json) for a structured historical summary and selected gaps. Regenerate with `python3 scripts/render_verification_matrix.py`; use `--check` to detect drift. The narrative below remains the evidence source.
 
-Last updated: 2026-12-05. The 0.4.0 reference below is historical: it was the release under test when that hardware session was recorded. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
+Historical baseline: 2026-12-05. The 0.4.0 reference below is historical: it was the release under test when that hardware session was recorded. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
 and a clean install again on the tagged commit.
+
+## Reading the matrix
+
+The canonical JSON is a `schema_version: "1"` object with a `scope` and an
+`entries` array. Each entry has a unique `id`, the command, environment,
+hardware as recorded, version or source revision, date, result,
+`observation_scope`, `provenance` and a source link in `evidence`. A version
+or result can be unknown. Rows with `not-run` provenance have
+`not-observed` scope, a null date and an `UNKNOWN` result; other rows can
+report an unknown result from an actual execution. `observed`,
+`contributor-reported`, `rehearsed` and `unit-tested` say where evidence
+came from, not what hardware was qualified.
+
+`diagnostic` is not `measured-gpu`. In particular, `unit-tested` here means
+a software suite result, not a physical device run. The outstanding physical
+checks remain separately tracked in [#3](https://github.com/Egrit-AI/egrit-preflight/issues/3),
+[#5](https://github.com/Egrit-AI/egrit-preflight/issues/5),
+[#49](https://github.com/Egrit-AI/egrit-preflight/issues/49) and
+[#115](https://github.com/Egrit-AI/egrit-preflight/issues/115). They are not
+acceptance gates for the software matrix.
 
 ## Verified by running it
 
@@ -171,6 +191,20 @@ ran the probe. Its `runc-gpu/1` record reported `REQUIRES_HARDWARE`,
 `probe_reported.error`. That same record reported `cleanup.removed: true` for this
 rehearsal. No GPU was queried. This is a historical diagnostic result only;
 it does not qualify a release or establish that the route works on a Jetson.
+
+## Unit-only CI on Linux and macOS (2026-12-08)
+
+Both jobs in [run 48065249283](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283)
+checked out `45600a094350bc8d470a3ef38fec58f727780306` and ran
+`PYTHONPATH=src python -m unittest discover -s tests -t . -v`.
+
+- [Ubuntu 24.04, hosted x86_64](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495648):
+  CPython 3.12.16, 705 tests collected, 10 skipped, no failures.
+- [macOS 26, hosted ARM64](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283/job/147473495556):
+  CPython 3.12.10, 705 tests collected, 26 skipped, no failures.
+
+These are historical unit-suite results, not a Docker Desktop run on an Intel
+Mac or physical Jetson evidence, and not a release qualification.
 
 ## Not verified
 
