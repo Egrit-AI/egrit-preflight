@@ -196,6 +196,7 @@ def build_parser():
 
     r = sub.add_parser("report", help="doctor (+ image, + smoke) as one report")
     r.add_argument("--image")
+    r.add_argument("--dry-run", action="store_true", help="preview report steps without running or writing anything")
     r.add_argument("--local-only", action="store_true",
                    help="inspect metadata using only the Linux system Docker socket; no registry lookup or image save")
     r.add_argument("--target")
@@ -287,7 +288,7 @@ def _main(argv, out, err, hooks):
               "ubuntu:24.04@sha256:<digest> (see the README for how to find a digest).", file=err)
         return 2
     try:
-        makes_report = args.command == "report" or (
+        makes_report = (args.command == "report" and not args.dry_run) or (
             args.command in {"doctor", "image", "smoke"} and args.json)
         if makes_report and "SOURCE_DATE_EPOCH" in os.environ:
             reportmod.timestamp()  # Fail before Docker operations or report output writes.
@@ -307,6 +308,109 @@ def _main(argv, out, err, hooks):
         print(f"egrit-preflight: internal error ({type(exc).__name__}); no result was produced. "
               "Please report it with the command you ran. EGRIT_PREFLIGHT_DEBUG=1 shows the traceback.", file=err)
         return 4
+
+
+def _report_problem(args):
+    """Report usage/consent checks that require only the parsed arguments."""
+    if args.local_only and (not valid_reference(args.image) or not DIGEST_RE.search(args.image)
+                            or args.smoke or args.pull or args.allow_mutable):
+        return "report --local-only needs a digest-pinned --image and forbids --smoke, --pull and --allow-mutable."
+    if args.smoke and not (args.image and args.yes):
+        return "report --smoke needs --image and --yes (consent to run the image)."
+    return None
+
+
+def _report_steps(args):
+    return ("doctor",) + (("image",) if args.image else ()) + (("smoke",) if args.smoke else ())
+
+
+def _run_report_steps(args, steps, runner_kw):
+    """Run the same ordered selection exposed by the preview."""
+    kw = dict(runner_kw, local_only=True) if args.local_only else runner_kw
+    results = {}
+    for step in steps:
+        if step == "doctor":
+            results[step] = run_doctor(**kw)
+        elif step == "image":
+            results[step] = inspect_image(args.image, args.target, args.local_only or args.require_digest,
+                                          target_id=args.target_id, pack_sha256=args.target_pack_sha256, **kw)
+        elif step == "smoke":
+            results[step] = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
+                                       module=args.module, **kw)
+    return results["doctor"], results.get("image"), results.get("smoke")
+
+
+def _report_preview(args, steps, out):
+    planned = []
+    for step in steps:
+        if step == "doctor":
+            planned.append({"id": step, "intent": "Read host facts and check the Docker client and daemon."})
+        elif step == "image":
+            reference_valid = valid_reference(args.image)
+            registry = not args.local_only and reference_valid
+            if not reference_valid:
+                intent = "Check image reference syntax; an invalid reference cannot be inspected."
+            elif args.local_only:
+                intent = "Inspect local image metadata only, without a registry lookup or image save."
+            else:
+                intent = "Inspect image metadata, with possible registry queries and local image streaming."
+            planned.append({"id": step, "intent": intent, "registry_metadata": "conditional" if registry else "disabled",
+                            "local_image_stream": "conditional" if registry else "disabled",
+                            "pull": "disabled", "container_run": "disabled"})
+        elif step == "smoke":
+            refusal, _ = smokemod.argument_preflight(args.image, args.test, args.allow_mutable, args.module)
+            blocked = {
+                "reference.valid": "invalid image reference",
+                "smoke.test": "unknown smoke test",
+                "smoke.module": "python-import requires a valid module name",
+                "reference.pinned": "image is not pinned and mutable tags were not allowed",
+            }
+            action = "disabled" if refusal else "conditional"
+            intent = ("No smoke Docker actions: " + blocked[refusal] + "." if refusal else
+                      "Attempt the consented CPU-only test if smoke's own daemon and image checks allow it.")
+            planned.append({
+                "id": step, "test": args.test, "intent": intent, "blocked_reason": refusal,
+                "pull": action if args.pull else "disabled", "container_run": action,
+                "cleanup": action, "timeout_seconds": args.timeout,
+            })
+    endpoint = "system-unix-socket" if args.local_only else "configured"
+    if args.local_only:
+        endpoint_note = ("A live run uses the Linux system Docker socket and may create temporary client "
+                         "configuration. This is not proof of daemon network isolation.")
+    else:
+        endpoint_note = "A live run uses the configured Docker endpoint, which may be remote."
+    plan = {
+        "format": "egrit-preflight.report-plan/1",
+        "executed": False,
+        "docker_endpoint": endpoint,
+        "docker_note": endpoint_note,
+        "steps": planned,
+        "image_reference": args.image if valid_reference(args.image) else None,
+        "target_input_requested": bool(args.target),
+        "output": {"file": args.output or None, "file_checked": False, "stdout": "json" if args.json else "text"},
+        "notes": ["--pull has no effect without --smoke."] if args.pull and "smoke" not in steps else [],
+        "scope": "Report plan only: no checks executed, external requests made or report files written.",
+    }
+    if args.json:
+        out.write(json.dumps(plan, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
+        return 0
+    print(plan["scope"], file=out)
+    print(endpoint_note, file=out)
+    if plan["image_reference"]:
+        print("Image reference: " + plan["image_reference"], file=out)
+    for row in planned:
+        print(f"  {row['id']}: {row['intent']}", file=out)
+        if row["id"] == "smoke":
+            print(f"    Docker pull: {row['pull']}; container cleanup: {row['cleanup']}.", file=out)
+    if plan["target_input_requested"]:
+        print("  Report assembly: a live run may read the requested target input.", file=out)
+    for note in plan["notes"]:
+        print("  " + note, file=out)
+    if args.output:
+        print("  Output intent: write " + safe.clean(args.output) + " (path not checked).", file=out)
+    else:
+        print("  Output intent: standard output.", file=out)
+    return 0
 
 
 def _environment(hooks):
@@ -779,14 +883,13 @@ def _run(args, out, err, hooks):
         return _exit(sm["checks"], args.strict)
 
     # report
-    if args.local_only and (not valid_reference(args.image) or not DIGEST_RE.search(args.image)
-                            or args.smoke or args.pull or args.allow_mutable):
-        print("report --local-only needs a digest-pinned --image and forbids --smoke, --pull and --allow-mutable.",
-              file=err)
+    problem = _report_problem(args)
+    if problem:
+        print(problem, file=err)
         return 2
-    if args.smoke and not (args.image and args.yes):
-        print("report --smoke needs --image and --yes (consent to run the image).", file=err)
-        return 2
+    steps = _report_steps(args)
+    if args.dry_run:
+        return _report_preview(args, steps, out)
     if args.output:
         problem = safe.output_path_problem(args.output)
         if problem:
@@ -794,16 +897,9 @@ def _run(args, out, err, hooks):
             return 2
     if args.local_only:
         with local_docker() as local_runner:
-            doc = run_doctor(runner=local_runner, local_only=True)
-            img = inspect_image(args.image, args.target, True, target_id=args.target_id,
-                                pack_sha256=args.target_pack_sha256, runner=local_runner, local_only=True)
-        sm = None
+            doc, img, sm = _run_report_steps(args, steps, {"runner": local_runner})
     else:
-        doc = run_doctor(**kw)
-        img = inspect_image(args.image, args.target, args.require_digest, target_id=args.target_id,
-                            pack_sha256=args.target_pack_sha256, **kw) if args.image else None
-        sm = run_smoke(args.image, args.test, args.timeout, args.pull, args.allow_mutable,
-                       module=args.module, **kw) if args.smoke else None
+        doc, img, sm = _run_report_steps(args, steps, kw)
     rep = reportmod.build_report(doc, img, sm, args.target, environment=_environment(hooks))
     text = reportmod.dumps(rep)
     if args.output:
