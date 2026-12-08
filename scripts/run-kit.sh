@@ -296,7 +296,7 @@ stop_runc() {
   case "$check_code" in
     0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2; return 4 ;;
     1) case "$check" in
-         "container \"$name\" does not exist"|"container $name does not exist") echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
+         *"container \"$name\" does not exist"*|*"container $name does not exist"*|*"container does not exist"*) echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
          *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2; return 4 ;;
        esac ;;
     *) echo "runc clean-up: state exit $check_code (deletion unconfirmed)" >&2; return 4 ;;
