@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from . import assessment, engine
 from . import capture as capturemod
 from . import catalogue
 from . import envid
+from . import evidence_validation as evidencemod
 from . import profile as profilemod
 from .catalogue import JETPACK_TEMPLATES
 from . import assessment_v2
@@ -99,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,image,smoke,report,capture}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -172,6 +174,12 @@ def build_parser():
     vf.add_argument("file", help="the signed pack or receipt")
     vf.add_argument("--trust-roots", required=True, help="JSON file of key ids to public keys and their roles")
     vf.add_argument("--json", action="store_true", help="print the answer as JSON")
+
+    val = sub.add_parser("validate", help="check a saved Preflight evidence JSON file offline")
+    val.add_argument("file", metavar="FILE", help="a local regular evidence JSON file (not standard input)")
+    val.add_argument("--reference-sha256", metavar="PIN",
+                     help="independently supplied reference digest, only for a version 2 target assessment")
+    val.add_argument("--json", action="store_true", help="print the validation result as JSON")
 
     def target_options(sp):
         sp.add_argument("--target-id", help="with a target-record pack as --target: the id of the record to use")
@@ -606,6 +614,34 @@ def _capture(args, out, err, hooks):
     return 0
 
 
+def _validate_file(args, out, err):
+    """Read one bounded, named file and let the offline evidence library decide validity."""
+    path = args.file
+    try:
+        # Do not turn URI, UNC, or stdin syntax into a file operation.
+        if (not path or path == "-" or path.replace("\\", "/").startswith("//")
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", path)
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", os.path.splitdrive(path)[1])):
+            raise ValueError("expected a local file path")
+        raw = safe.read_small_file(path, limit=evidencemod.MAX_EVIDENCE_BYTES)
+    except (OSError, ValueError):
+        result = {"valid": False, "kind": None, "version": None, "code": "unreadable_input"}
+        code = 2
+    else:
+        result = evidencemod.validate_evidence(raw, expected_reference_sha256=args.reference_sha256)
+        code = 0 if result["valid"] else 1
+    if args.json:
+        out.write(json.dumps(result, sort_keys=True, ensure_ascii=True) + "\n")
+    elif code == 2:
+        print("Could not read a bounded local regular file (unreadable_input).", file=err)
+    elif code == 1:
+        print(f"Invalid evidence: {result['code']}.", file=out)
+    else:
+        print(f"Valid evidence structure: {result['kind']} version {result['version']} "
+              "(not proof of authenticity or hardware execution).", file=out)
+    return code
+
+
 def _target_from_profile(path, out, err):
     """A vendor target profile, read by the reference reader (#128). The record goes to standard output, so it can be
     saved for image --target; what the profile does and does not establish goes to standard error."""
@@ -689,6 +725,9 @@ def _run(args, out, err, hooks):
 
     if args.command == "capture":
         return _capture(args, out, err, hooks)
+
+    if args.command == "validate":
+        return _validate_file(args, out, err)
 
     if args.command == "engine":
         if args.record:

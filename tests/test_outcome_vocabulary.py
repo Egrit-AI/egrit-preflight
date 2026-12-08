@@ -22,6 +22,7 @@ from egrit_preflight.runner import CmdResult
 
 REPO = Path(__file__).resolve().parents[1]
 KIT = REPO / "examples" / "kit"
+VALID_REPORT = REPO / "tests" / "fixtures" / "reports" / "valid" / "doctor-only.json"
 CONTRACT_DOC = (REPO / "docs" / "report-contract.md").read_text(encoding="utf-8")
 PIN = "registry.example/app:1@sha256:" + "3" * 64
 RELEASE = "# R36 (release), REVISION: 4.7, GCID: 1, BOARD: generic, EABI: aarch64\n"
@@ -65,6 +66,7 @@ def commands(scratch):
         "pack": [["pack", str(KIT / "sample-pack.json")]],
         "verify": [["verify", "pack", str(KIT / "sample-pack.json"), "--trust-roots",
                     str(KIT / "test-trust-roots.json")]],
+        "validate": [["validate", str(VALID_REPORT)], ["validate", str(VALID_REPORT), "--json"]],
         "assess": [["assess", "--target", "kp-labs-serval-nano", "--workload", str(KIT / "workload.json")]],
     }
 
@@ -280,6 +282,15 @@ class TheDocumentedVocabulary(unittest.TestCase):
         self.assertEqual(set(table), names)
         for name, words in table.items():
             self.assertLessEqual(words, WORDS, name)
+
+    def test_validate_reports_a_verdict_not_a_runtime_outcome(self):
+        with contextlib.ExitStack() as guard:
+            for boundary in ("socket.socket", "socket.getaddrinfo", "subprocess.Popen"):
+                guard.enter_context(mock.patch(boundary, side_effect=AssertionError(boundary)))
+            code, out, err = run(["validate", str(VALID_REPORT), "--json"], REPO)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(json.loads(out), {"valid": True, "kind": "report", "version": "1", "code": None})
+            self.assertEqual(checks_in(out), [])
 
     def test_no_command_says_a_word_its_row_does_not_name(self):
         table = documented_table()
