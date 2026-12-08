@@ -1,5 +1,7 @@
 # What has been verified
 
+See the [generated verification matrix](verification-matrix.md) and its [JSON source](verification-matrix.json) for a structured historical summary and selected gaps. Regenerate with `python3 scripts/render_verification_matrix.py`; use `--check` to detect drift. The narrative below remains the evidence source.
+
 Last updated: 2026-12-05. Version 0.4.0 is the current release; its one hardware session is recorded in its own section below. Otherwise the record below was made for 0.1.0 unless an entry says otherwise. The CI record below is for `f1887df` (2026-10-30). 0.1.0 also includes the
 changes merged after it; CI passed on `main` at `b45684b` after them (run 62, 2026-11-12,
 https://github.com/Egrit-AI/egrit-preflight/actions/runs/43321482953), and the Release workflow runs the unit tests
