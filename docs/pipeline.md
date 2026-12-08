@@ -1,0 +1,9 @@
+ # Standalone pipeline assessment (draft)
+
+Refs #157. The Python API `egrit_preflight.pipeline.assess` compares independently supplied, digest-pinned declaration and facts documents entirely offline. It is not an Egrit integration and requires no account or additional runtime dependencies.
+
+Both documents carry `format`, `workload_digest`, `config_digest`, `manifest_digest`, `platform`, `inputs`, `preprocessing`, `postprocessing`, `runtime_dependencies`, `resources`. Facts additionally carry `target_id`. Formats are `egrit-preflight.pipeline/1` and `egrit-preflight.pipeline-facts/1`. Digests use `sha256:` plus lowercase hex. Inputs are named fixed-shape tensor records with dtype, shape and layout. Stages are ordered digest lists; dependencies are named exact versions; resources are named nonnegative integer minimums/available capacities in the same explicit units (e.g. memory_bytes). Facts may use null for unavailable sections. Empty stage lists assert no stages; missing dependency/resource facts remain unknown.
+
+Pass exact workload and configuration bytes plus the two JSON documents and their independently obtained expected digests as keyword arguments `declaration_pin` and `facts_pin`. The returned portable `pipeline-assessment/1` dictionary records all pins and outcomes. A pin establishes identity only, not authenticity. Static match is not hardware acceptance or execution permission. Existing workload/2 and assessment/2 contracts are untouched.
+
+Prototype limitations: no CLI wiring or published JSON schemas yet; the manifest identity is compared between declarations but not independently extracted from the workload. Resource semantics and evidence provenance need review before release. Tests use synthetic inputs only. Do not treat this prototype as a deployment gate.
