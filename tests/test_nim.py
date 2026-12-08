@@ -1,0 +1,100 @@
+"""Hardware-free NIM compatibility controls for issue #165."""
+
+import unittest
+
+from egrit_preflight.nim import FORMAT, assess
+
+DIGEST = "sha256:" + "a" * 64
+
+
+def candidate(**changes):
+    value = {
+        "format": FORMAT,
+        "nim_version": "fixture-1",
+        "image_digest": DIGEST,
+        "model": "synthetic-model",
+        "profile_id": "synthetic-profile",
+        "cpu_architectures": ["arm64"],
+        "supported_gpu_skus": ["synthetic-gpu"],
+        "min_cuda": "12.9",
+        "min_driver": "580",
+        "minimum_memory_mib": 8192,
+        "access": "public",
+        "access_authorized": None,
+        "cache_complete": True,
+        "manifest_present": True,
+        "assets_present": True,
+        "source_url": "https://example.invalid/synthetic",
+        "retrieved": "2026-12-08",
+    }
+    value.update(changes)
+    return value
+
+
+def target(**changes):
+    value = {
+        "architecture": "arm64",
+        "gpu_sku": "synthetic-gpu",
+        "cuda": "12.9",
+        "driver": "580",
+        "memory_mib": 8192,
+    }
+    value.update(changes)
+    return value
+
+
+def outcome(result, check_id):
+    return next(check["outcome"] for check in result["checks"] if check["id"] == check_id)
+
+
+class NimCompatibility(unittest.TestCase):
+    def test_complete_synthetic_declarations_are_only_a_static_candidate(self):
+        result = assess(candidate(), target())
+        self.assertEqual(result["decision"], "static-candidate")
+        self.assertFalse(result["hardware_verified"])
+        self.assertEqual({check["evidence"] for check in result["checks"]}, {"declared"})
+
+    def test_unsupported_architecture_or_gpu_is_rejected(self):
+        self.assertEqual(assess(candidate(), target(architecture="amd64"))["decision"], "reject")
+        result = assess(candidate(), target(gpu_sku="other"))
+        self.assertEqual(result["decision"], "reject")
+        self.assertEqual(outcome(result, "profile"), "mismatch")
+
+    def test_missing_exact_profile_is_unknown_not_pass(self):
+        result = assess(candidate(profile_id=None, supported_gpu_skus=[]), target())
+        self.assertEqual(result["decision"], "unresolved")
+        self.assertEqual(outcome(result, "profile"), "unknown")
+
+    def test_missing_offline_cache_or_assets_is_rejected(self):
+        for field in ("cache_complete", "manifest_present", "assets_present"):
+            with self.subTest(field=field):
+                result = assess(candidate(**{field: False}), target())
+                self.assertEqual(result["decision"], "reject")
+                self.assertEqual(outcome(result, "offline-assets"), "mismatch")
+        self.assertEqual(outcome(assess(candidate(cache_complete=None), target()), "offline-assets"), "unknown")
+
+    def test_missing_or_refused_entitlement_never_passes(self):
+        unknown = assess(candidate(access="credential-required", access_authorized=None), target())
+        refused = assess(candidate(access="credential-required", access_authorized=False), target())
+        self.assertEqual((unknown["decision"], outcome(unknown, "access")), ("unresolved", "unknown"))
+        self.assertEqual((refused["decision"], outcome(refused, "access")), ("reject", "mismatch"))
+
+    def test_runtime_and_memory_minima_fail_closed(self):
+        for changes in ({"cuda": "12.6.10"}, {"driver": "579"}, {"memory_mib": 8191}):
+            with self.subTest(changes=changes):
+                self.assertEqual(assess(candidate(), target(**changes))["decision"], "reject")
+        self.assertEqual(assess(candidate(), target(driver=None))["decision"], "unresolved")
+        self.assertEqual(
+            assess(candidate(min_cuda="12.9.0", min_driver="580.0"), target())["decision"],
+            "static-candidate",
+        )
+
+    def test_candidate_contract_is_closed(self):
+        value = candidate()
+        value["extra"] = True
+        with self.assertRaisesRegex(ValueError, "unexpected NIM candidate fields"):
+            assess(value, target())
+
+
+if __name__ == "__main__":
+    unittest.main()
