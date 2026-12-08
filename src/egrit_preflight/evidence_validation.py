@@ -1,13 +1,15 @@
 """Bounded offline validation for selected, distinct Preflight evidence records."""
 
+from datetime import datetime
 import json
 import math
 
-from . import assessment, assessment_v2, contract, pack, profile
+from . import assessment, assessment_v2, capture, contract, pack, profile
 
 MAX_EVIDENCE_BYTES = min(contract.MAX_REPORT_BYTES, profile.MAX_PROFILE_BYTES)
 _ASSESSMENT_PREFIX = assessment.FORMAT.rsplit("/", 1)[0] + "/"
 _PACK_PREFIX = pack.FORMAT.rsplit("/", 1)[0] + "/"
+_CAPTURE_PREFIX = capture.FORMAT.rsplit("/", 1)[0] + "/"
 
 
 def _unique_object(pairs):
@@ -72,12 +74,52 @@ def _validate_pack(document, expected_reference_sha256):
     return None
 
 
+def _capture_manifest_consistent(document):
+    """Compare writer metadata and references without opening or verifying any result file."""
+    created_at = document.get("created_at")
+    if (not isinstance(created_at, str) or not created_at.isascii()
+            or not contract.TIMESTAMP_RE.fullmatch(created_at)):
+        return False
+    try:
+        datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+
+    for field in ("tool_version", "scope"):
+        text = document.get(field)
+        if not isinstance(text, str) or not text.strip():
+            return False
+    steps, files = document.get("steps"), document.get("files")
+    if "environment" not in document or not isinstance(steps, dict) or not isinstance(files, dict):
+        return False
+
+    expected = set()
+    for name, row in steps.items():
+        if (not capture.NAME_RE.fullmatch(name) or not isinstance(row, dict)
+                or not {"ran", "reason", "file"}.issubset(row)):
+            return False
+        if row["ran"] is True:
+            filename = f"{name}.json"
+            if filename == capture.MANIFEST or row["reason"] is not None or row["file"] != filename:
+                return False
+            expected.add(filename)
+        elif row["ran"] is False:
+            reason = row["reason"]
+            if row["file"] is not None or not isinstance(reason, str) or not reason.strip():
+                return False
+        else:
+            return False
+    return set(files) == expected and all(isinstance(digest, str) and contract.DIGEST_RE.fullmatch(digest)
+                                         for digest in files.values())
+
+
 def validate_evidence(data, *, expected_reference_sha256=None):
     """Return a stable validation result for bytes or text; never return input fields.
 
     Assessment v2 additionally requires an independently supplied reference digest.
     Only the installed evaluator's allowlisted reference may be read. A target pack
     is checked at the current clock time; its signature and record claims are not verified.
+    Capture manifests are checked as JSON only; no bundle or listed file is read.
     """
     if not isinstance(data, (bytes, str)):
         return _outcome("invalid_input_type")
@@ -112,6 +154,13 @@ def validate_evidence(data, *, expected_reference_sha256=None):
         return _outcome("invalid_evidence" if checker(document) else None, kind, version)
 
     record_format = document.get("format")
+    if isinstance(record_format, str) and record_format.startswith(_CAPTURE_PREFIX):
+        kind = "capture-manifest"
+        if record_format != capture.FORMAT:
+            return _outcome("unsupported_version", kind)
+        if expected_reference_sha256 is not None:
+            return _outcome("unexpected_reference_pin", kind, "1")
+        return _outcome(None if _capture_manifest_consistent(document) else "invalid_evidence", kind, "1")
     if isinstance(record_format, str) and record_format.startswith(_PACK_PREFIX):
         if record_format != pack.FORMAT:
             return _outcome("unsupported_version", "target-pack")
