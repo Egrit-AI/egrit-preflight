@@ -4,6 +4,7 @@
   "entries": [
     {
       "id": "ci-smoke-qemu",
+      "observation_scope": "cpu",
       "command": "smoke",
       "environment": "Linux CI",
       "hardware": "x86_64/QEMU",
@@ -15,6 +16,7 @@
     },
     {
       "id": "ci-smoke-native",
+      "observation_scope": "cpu",
       "command": "smoke",
       "environment": "Linux CI",
       "hardware": "native ARM64",
@@ -26,6 +28,7 @@
     },
     {
       "id": "mac-doctor",
+      "observation_scope": "cpu",
       "command": "doctor",
       "environment": "Docker Desktop macOS",
       "hardware": "Apple Silicon",
@@ -37,6 +40,7 @@
     },
     {
       "id": "mac-smoke",
+      "observation_scope": "cpu",
       "command": "smoke",
       "environment": "Docker Desktop macOS",
       "hardware": "Apple Silicon",
@@ -48,6 +52,7 @@
     },
     {
       "id": "mac-intel",
+      "observation_scope": "not-observed",
       "command": "doctor/smoke",
       "environment": "Docker Desktop macOS",
       "hardware": "Intel",
@@ -59,6 +64,7 @@
     },
     {
       "id": "orin-inventory",
+      "observation_scope": "diagnostic",
       "command": "device --inventory",
       "environment": "hosted container",
       "hardware": "Orin Nano",
@@ -70,6 +76,7 @@
     },
     {
       "id": "orin-observe",
+      "observation_scope": "diagnostic",
       "command": "device --observe",
       "environment": "hosted container",
       "hardware": "Orin Nano",
@@ -81,6 +88,7 @@
     },
     {
       "id": "orin-host-observe",
+      "observation_scope": "not-observed",
       "command": "device --observe",
       "environment": "host shell",
       "hardware": "Jetson",
@@ -92,6 +100,7 @@
     },
     {
       "id": "orin-gpu",
+      "observation_scope": "not-observed",
       "command": "gpu-probe",
       "environment": "host shell",
       "hardware": "Jetson",
@@ -103,6 +112,7 @@
     },
     {
       "id": "orin-engine",
+      "observation_scope": "diagnostic",
       "command": "engine",
       "environment": "hosted container",
       "hardware": "Orin Nano",
@@ -114,6 +124,7 @@
     },
     {
       "id": "orin-record",
+      "observation_scope": "not-observed",
       "command": "engine --record",
       "environment": "host shell",
       "hardware": "Jetson",
@@ -125,6 +136,7 @@
     },
     {
       "id": "orin-kit",
+      "observation_scope": "diagnostic",
       "command": "runc-gpu",
       "environment": "Linux rehearsal",
       "hardware": "x86_64",
@@ -136,6 +148,7 @@
     },
     {
       "id": "orin-kit-host",
+      "observation_scope": "not-observed",
       "command": "release board kit",
       "environment": "host shell",
       "hardware": "Jetson",
@@ -147,6 +160,7 @@
     },
     {
       "id": "orin-host-telemetry",
+      "observation_scope": "not-observed",
       "command": "device telemetry",
       "environment": "host shell",
       "hardware": "Jetson",
@@ -154,10 +168,11 @@
       "date": null,
       "provenance": "not-run",
       "result": "UNKNOWN",
-      "evidence": "verification.md#not-verified"
+      "evidence": "https://github.com/Egrit-AI/egrit-preflight/issues/115"
     },
     {
       "id": "orin-registry",
+      "observation_scope": "diagnostic",
       "command": "image",
       "environment": "hosted container",
       "hardware": "Orin Nano",

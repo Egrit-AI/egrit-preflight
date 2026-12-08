@@ -31,3 +31,26 @@ class VerificationMatrixTests(unittest.TestCase):
         self.document["schema_version"] = "999"
         with self.assertRaises(ValueError):
             renderer.render(self.document)
+
+    def test_invalid_observation_date_rejected(self):
+        entry = next(e for e in self.document["entries"] if e["date"])
+        entry["date"] = "2026-13-40"
+        with self.assertRaises(ValueError):
+            renderer.render(self.document)
+
+    def test_rehearsal_cannot_be_promoted_to_a_physical_pass(self):
+        entry = next(e for e in self.document["entries"] if e["provenance"] == "rehearsed")
+        entry.update(hardware="Orin Nano", result="PASS")
+        with self.assertRaises(ValueError):
+            renderer.render(self.document)
+
+    def test_cpu_rehearsal_pass_is_retained(self):
+        entry = next(e for e in self.document["entries"] if e["provenance"] == "rehearsed")
+        entry.update(observation_scope="cpu", result="PASS")
+        renderer.render(self.document)
+
+    def test_measured_gpu_scope_requires_observed_evidence(self):
+        entry = next(e for e in self.document["entries"] if e["provenance"] == "rehearsed")
+        entry["observation_scope"] = "measured-gpu"
+        with self.assertRaises(ValueError):
+            renderer.render(self.document)
