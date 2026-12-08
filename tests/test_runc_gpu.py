@@ -315,6 +315,23 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
         self.assertTrue(any("state" in call for call in self.calls))
 
+    def test_ambiguous_absence_is_not_confirmation(self):
+        fake = self.runner(done('{"error": "x"}', 2))
+        def ambiguous(argv, **kwargs):
+            if "state" in argv:
+                return done(returncode=1, stderr="state directory does not exist")
+            return fake(argv, **kwargs)
+        record = self.go(ambiguous)
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+
+    def test_malformed_probe_result_still_checks_cleanup(self):
+        # Force the interpretation path to fail after a launch.
+        with mock.patch.object(runc_gpu, "judge", side_effect=TypeError("bad probe")):
+            record = self.go(self.runner(done("{}")))
+        self.assertEqual(record["cleanup"]["deletion"], "confirmed")
+        self.assertEqual(record["outcome"], "UNKNOWN")
+
     def test_keep_leaves_both(self):
         record = self.go(self.runner(done('{"error": "x"}', 2)), keep=True)
         self.assertFalse(record["cleanup"]["removed"])
