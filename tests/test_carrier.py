@@ -45,7 +45,7 @@ class CarrierDiscoveryTests(unittest.TestCase):
             _write(root, "/sys/class/video4linux/video0/name", "vi-output, imx219\n")
 
             res = collect_carrier_discovery(root=root)
-            self.assertEqual(res["carrier"]["status"], "observed")
+            self.assertEqual(res["carrier"]["status"], "declared")
             self.assertEqual(res["carrier"]["value"]["vendor"], "NVIDIA")
             self.assertEqual(res["carrier"]["value"]["id"], "p3768-0000")
             self.assertEqual(len(res["peripherals"]["pcie"]), 1)
@@ -67,7 +67,7 @@ class CarrierDiscoveryTests(unittest.TestCase):
             _write(root, "/sys/bus/i2c/devices/0-0050/eeprom", b"\x01\x02\x03\x04")
 
             res = collect_carrier_discovery(root=root)
-            self.assertEqual(res["carrier"]["status"], "observed")
+            self.assertEqual(res["carrier"]["status"], "declared")
             self.assertEqual(res["carrier"]["value"]["vendor"], "Antmicro")
             self.assertEqual(res["carrier"]["value"]["id"], "antmicro,jetson-orin-baseboard")
             self.assertEqual(len(res["eeproms"]), 1)
@@ -84,6 +84,26 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertEqual(res["carrier"]["status"], "unknown")
             self.assertIsNone(res["carrier"]["value"])
             self.assertEqual(res["eeproms"], [])
+
+    def test_conflicting_and_partial_carrier_ids_remain_unknown(self):
+        reference = "nvidia,p3768-0000+p3767-0005"
+        antmicro = "antmicro,jetson-orin-baseboard"
+        cases = [
+            ("", [reference, antmicro]),
+            ("", [antmicro, reference]),
+            ("Antmicro Jetson Orin Baseboard", [reference]),
+            ("", ["nvidia,p3768-00001"]),
+            ("", ["custom,p3768-0000"]),
+            ("NVIDIA p3768-0000", ["nvidia,tegra234"]),
+        ]
+        for model, compatible in cases:
+            with self.subTest(model=model, compatible=compatible), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write(root, "/proc/device-tree/model", model)
+                _write(root, "/proc/device-tree/compatible", "\x00".join(compatible))
+                carrier = collect_carrier_discovery(root=root)["carrier"]
+                self.assertEqual(carrier["status"], "unknown")
+                self.assertIsNone(carrier["value"])
 
     def test_custom_bsp_disabled_nodes_and_container_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
