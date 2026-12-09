@@ -144,6 +144,38 @@ class CarrierDiscoveryTests(unittest.TestCase):
                 "presence_only": True,
             }])
 
+    def test_enumeration_distinguishes_empty_missing_denied_and_oversized(self):
+        from egrit_preflight import carrier
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            usb = root / "sys/bus/usb/devices"
+            usb.mkdir(parents=True)
+            _write(root, "/.dockerenv", "")
+            result = collect_carrier_discovery(root)
+            status = result["enumeration"]["usb"]
+            self.assertEqual(status, {
+                "status": "observed", "value": 0, "source": "/sys/bus/usb/devices",
+                "reason": None, "scope": "container",
+            })
+            self.assertEqual(result["enumeration"]["pcie"]["status"], "unknown")
+
+            with patch.object(carrier.os, "scandir", side_effect=PermissionError):
+                status = collect_carrier_discovery(root)["enumeration"]["usb"]
+                self.assertIsNone(status["value"])
+                self.assertEqual(status["reason"], "permission denied")
+
+            with patch.object(carrier, "_ENTRY_LIMIT", 2):
+                for i in range(2):
+                    _write(root, f"sys/bus/usb/devices/{i}/idVendor", "1234")
+                self.assertEqual(len(collect_carrier_discovery(root)["peripherals"]["usb"]), 2)
+                _write(root, "sys/bus/usb/devices/2/idVendor", "1234")
+                result = collect_carrier_discovery(root)
+                self.assertEqual(result["peripherals"]["usb"], [])
+                status = result["enumeration"]["usb"]
+                self.assertEqual(status["status"], "unknown")
+                self.assertEqual(status["reason"], "directory entry limit exceeded")
+
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
