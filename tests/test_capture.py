@@ -116,6 +116,31 @@ class CaptureTests(unittest.TestCase):
                              {Path(k).name: v for k, v in snapshot(s.work / "again").items()})
             self.assertIn(out.split()[1], restored)
 
+    def test_capture_preserves_carrier_evidence_on_configured_and_generic_hosts(self):
+        cases = (
+            ({"proc/device-tree/compatible": "antmicro,jetson-orin-baseboard\0"}, "declared"),
+            ({}, "unknown"),
+        )
+        for files, expected in cases:
+            with self.subTest(expected=expected), Session() as s:
+                s.root = planted(s.work.parent / "target", {".dockerenv": "", **files})
+                s.runner = FakeRunner([])
+                code, out, err = s.run("-d", "original", "--paste")
+                self.assertEqual(code, 0, err)
+                (s.work / "paste.txt").write_text(out)
+                code, _, err = s.run("--restore", "paste.txt", "-d", "restored")
+                self.assertEqual(code, 0, err)
+                bundle = s.work / "restored"
+                manifest = bundle / "manifest.json"
+                validation = io.StringIO()
+                self.assertEqual(cli.main(["validate", str(manifest), "--json"], out=validation), 0)
+                self.assertTrue(json.loads(validation.getvalue())["valid"])
+                inventory = json.loads((bundle / "device-inventory.json").read_bytes())
+                carrier = inventory["carrier"]
+                self.assertEqual(carrier["scope"], "container")
+                self.assertEqual(carrier["carrier"]["status"], expected)
+                self.assertEqual(carrier["enumeration"]["video"]["status"], "unknown")
+
     def test_a_damaged_paste_fails_and_names_the_line(self):
         with Session() as s:
             _, out, _ = s.run("-d", "b", "--paste")
