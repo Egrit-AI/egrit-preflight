@@ -48,7 +48,7 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(val["state"], "missing")
         self.assertFalse(val["nix_installed"])
         self.assertFalse(val["nixos"]["detected"])
-        self.assertEqual(val["scope"]["scope"], "host")
+        self.assertEqual(val["scope"]["scope"], "unestablished")
 
     def test_nix_on_non_nixos(self):
         self._make_nix_bin("/nix/var/nix/profiles/default/bin/nix")
@@ -101,6 +101,13 @@ class NixCapabilityTests(unittest.TestCase):
         fact_ambiguous = collect_nix_capability(runner=lambda *a, **k: _ok(), root=self.root)
         self.assertEqual(fact_ambiguous["value"]["scope"]["scope"], "ambiguous")
         self.assertEqual(fact_ambiguous["value"]["scope"]["state"], "ambiguous")
+
+    def test_cgroup_v2_root_alone_cannot_establish_host_scope(self):
+        (self.root / "proc/1").mkdir(parents=True)
+        (self.root / "proc/1/cgroup").write_text("0::/\n")
+        inventory = collect_inventory(runner=lambda *a, **k: _ok(), root=self.root, workspace=self.root)
+        scope = inventory["inventory"]["facts"]["nix"]["value"]["scope"]
+        self.assertEqual(scope, {"scope": "unestablished", "state": "unknown", "markers": []})
 
     def test_timeout_and_malformed_version(self):
         self._make_nix_bin("/usr/local/bin/nix")

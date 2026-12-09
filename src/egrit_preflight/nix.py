@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from . import safe
+from .context import CONTAINER_MARKERS
 from .runner import run
 
 NIX_TIMEOUT = 5
@@ -47,7 +48,7 @@ def _read_text(root, path, limit=65536):
 def _detect_scope(root):
     """Determine host/container scope without inferring more than observable."""
     markers = []
-    for marker in (".dockerenv", "run/.containerenv"):
+    for marker in CONTAINER_MARKERS:
         if _under(root, marker).exists():
             markers.append("/" + marker)
     cgroup_text, _ = _read_text(root, "/proc/1/cgroup")
@@ -61,8 +62,7 @@ def _detect_scope(root):
         return {"scope": "container", "state": "observed", "markers": markers}
     if markers or cgroup_container:
         return {"scope": "ambiguous", "state": "ambiguous", "markers": markers}
-    if _under(root, "/proc/1/cgroup").exists():
-        return {"scope": "host", "state": "observed", "markers": []}
+    # An unmarked cgroup namespace can expose the same root line as the host.
     return {"scope": "unestablished", "state": "unknown", "markers": []}
 
 
