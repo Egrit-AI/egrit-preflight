@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from egrit_preflight.carrier import collect_carrier_discovery
 from egrit_preflight.inventory import collect_inventory
@@ -72,7 +72,7 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertEqual(res["carrier"]["value"]["id"], "antmicro,jetson-orin-baseboard")
             self.assertEqual(len(res["eeproms"]), 1)
             self.assertEqual(res["eeproms"][0]["status"], "observed")
-            self.assertEqual(res["eeproms"][0]["bytes_read"], 4)
+            self.assertTrue(res["eeproms"][0]["presence_only"])
 
     def test_ambiguous_module_only_never_infers_carrier(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,18 +104,25 @@ class CarrierDiscoveryTests(unittest.TestCase):
                 ],
             )
 
-    def test_eeprom_permission_error(self):
+    def test_discovery_never_reads_eeprom_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            eeprom = _write(root, "/sys/bus/i2c/devices/0-0057/eeprom", b"secret")
-            os.chmod(eeprom, 0o000)
-            try:
+            _write(root, "/sys/bus/i2c/devices/0-0057/eeprom", b"private")
+            from egrit_preflight import safe
+            read_small_file = safe.read_small_file
+
+            def read_except_eeprom(path, **kwargs):
+                if Path(path).name == "eeprom":
+                    self.fail("inventory opened an EEPROM payload")
+                return read_small_file(path, **kwargs)
+
+            with patch.object(safe, "read_small_file", side_effect=read_except_eeprom):
                 res = collect_carrier_discovery(root=root)
-                self.assertEqual(len(res["eeproms"]), 1)
-                self.assertEqual(res["eeproms"][0]["status"], "unknown")
-                self.assertEqual(res["eeproms"][0]["reason"], "permission denied")
-            finally:
-                os.chmod(eeprom, 0o644)
+            self.assertEqual(res["eeproms"], [{
+                "path": "/sys/bus/i2c/devices/0-0057/eeprom",
+                "status": "observed",
+                "presence_only": True,
+            }])
 
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
