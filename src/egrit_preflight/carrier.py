@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import re
 from pathlib import Path
 
 from . import safe
@@ -59,24 +59,30 @@ def _read_compatible(root: Path):
 
 
 def _identify_carrier(model: str | None, compatibles: list[str]):
-    """Identify carrier board separately from module; never infer carrier from module alone."""
+    """Return a configured carrier only when explicit compatible IDs agree."""
+    candidates = set()
     for compat in compatibles:
         if compat in _ANTMICRO_COMPATIBLES:
-            vendor, name = _ANTMICRO_COMPATIBLES[compat]
-            return {"vendor": vendor, "name": name, "id": compat}, "device-tree compatible"
-        for cid, (vendor, name) in _NVIDIA_CARRIERS.items():
-            if cid in compat:
-                return {"vendor": vendor, "name": name, "id": cid}, "device-tree compatible"
+            candidates.add(compat)
+        if compat.startswith("nvidia,"):
+            board_ids = compat[len("nvidia,"):].split("+")
+            candidates.update(_NVIDIA_CARRIERS.keys() & board_ids)
 
-    if model:
-        low = model.lower()
-        if "antmicro" in low and "baseboard" in low:
-            return {"vendor": "Antmicro", "name": model, "id": "antmicro-baseboard"}, "/proc/device-tree/model"
-        for cid, (vendor, name) in _NVIDIA_CARRIERS.items():
-            if cid in low:
-                return {"vendor": vendor, "name": name, "id": cid}, "/proc/device-tree/model"
+    if not candidates:
+        return None, "no recognised carrier ID in device-tree compatible"
 
-    return None, "carrier not identified in device-tree model or compatible (module-only or generic DT)"
+    # Model text can contradict a compatible but cannot establish a carrier alone.
+    model_tokens = set(re.findall(r"[a-z0-9-]+", (model or "").lower()))
+    model_ids = _NVIDIA_CARRIERS.keys() & model_tokens
+    if {"antmicro", "baseboard"} <= model_tokens:
+        model_ids.add("antmicro,jetson-orin-baseboard")
+    if len(candidates | model_ids) != 1:
+        return None, "conflicting configured carrier identities"
+
+    carrier_id = candidates.pop()
+    profiles = {**_NVIDIA_CARRIERS, **_ANTMICRO_COMPATIBLES}
+    vendor, name = profiles[carrier_id]
+    return {"vendor": vendor, "name": name, "id": carrier_id}, None
 
 
 def _discover_eeproms(root: Path):
@@ -210,11 +216,10 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     compatibles, compat_src, compat_err = _read_compatible(root)
     dts_filename, dts_err = _read_text(root, "/proc/device-tree/nvidia,dtsfilename")
 
-    carrier_info, carrier_reason_or_src = _identify_carrier(model, compatibles)
+    carrier_info, reason = _identify_carrier(model, compatibles)
+    carrier_fact = _fact(carrier_info, compat_src, reason)
     if carrier_info is not None:
-        carrier_fact = _fact(carrier_info, carrier_reason_or_src)
-    else:
-        carrier_fact = _fact(None, "/proc/device-tree", carrier_reason_or_src)
+        carrier_fact["status"] = "declared"
 
     in_container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
 
