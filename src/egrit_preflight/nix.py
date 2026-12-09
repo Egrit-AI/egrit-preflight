@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import stat
 from pathlib import Path
 
 from . import safe
@@ -144,16 +145,25 @@ def _detect_nixos(root):
     except OSError:
         etc_nixos_err = "error"
 
-    current_system_target = None
+    current_system_path = None
+    referenced_generation = None
     current_system_state = "missing"
     current_sys_path = _under(root, "/run/current-system")
     try:
-        if current_sys_path.is_symlink():
-            current_system_target = os.readlink(current_sys_path)
+        mode = current_sys_path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            # The target may contain a hostname or a private mount path.
+            target = os.readlink(current_sys_path)
+            generation = re.fullmatch(r"/nix/var/nix/profiles/system-([1-9][0-9]{0,9})-link", target)
+            if generation:
+                referenced_generation = int(generation.group(1))
+        if stat.S_ISLNK(mode) or stat.S_ISDIR(mode):
+            current_system_path = "/run/current-system"
             current_system_state = "observed"
-        elif current_sys_path.exists():
-            current_system_target = "/run/current-system"
-            current_system_state = "observed"
+        else:
+            current_system_state = "ambiguous"
+    except FileNotFoundError:
+        pass
     except PermissionError:
         current_system_state = "denied"
     except OSError:
@@ -175,7 +185,8 @@ def _detect_nixos(root):
         "state": state,
         "os_release_nixos": nixos_id,
         "etc_nixos_marker": etc_nixos_exists,
-        "active_system_path": current_system_target,
+        "active_system_path": current_system_path,
+        "referenced_system_generation": referenced_generation,
         "active_system_state": current_system_state,
     }
 

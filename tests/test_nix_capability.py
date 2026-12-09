@@ -90,8 +90,28 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertTrue(val["nix_installed"])
         self.assertTrue(val["nixos"]["detected"])
         self.assertEqual(val["nixos"]["state"], "observed")
-        self.assertEqual(val["nixos"]["active_system_path"], "/nix/store/abc123-nixos-system-test")
+        self.assertEqual(val["nixos"]["active_system_path"], "/run/current-system")
+        self.assertNotIn("abc123-nixos-system-test", json.dumps(fact))
         self.assertEqual(val["nixos"]["active_system_state"], "observed")
+
+    def test_active_system_link_reports_only_a_canonical_generation_reference(self):
+        link = self.root / "run/current-system"
+        link.parent.mkdir()
+        for target, expected in (
+            ("/nix/var/nix/profiles/system-42-link", 42),
+            ("/private/site/system-42-link", None),
+            ("../private/site", None),
+            ("/nix/var/nix/profiles/system-42-link/other", None),
+        ):
+            with self.subTest(target=target):
+                link.symlink_to(target)
+                fact = collect_nix_capability(root=self.root)
+                system = fact["value"]["nixos"]
+                self.assertEqual(system["active_system_path"], "/run/current-system")
+                self.assertEqual(system["referenced_system_generation"], expected)
+                self.assertNotIn(target, json.dumps(fact))
+                self.assertIsNone(system["detected"])
+                link.unlink()
 
     def test_store_and_current_system_alone_do_not_establish_installation_or_os(self):
         (self.root / "nix/store").mkdir(parents=True)
