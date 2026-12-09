@@ -1,5 +1,7 @@
 """Read-only, offline-safe carrier-board and peripheral discovery (NVIDIA & Antmicro)."""
 
+from __future__ import annotations
+
 import os
 from pathlib import Path
 
