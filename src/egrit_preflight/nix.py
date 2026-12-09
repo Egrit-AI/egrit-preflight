@@ -164,32 +164,46 @@ def _detect_nixos(root):
     }
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
+
+
+def _reject_constant(_):
+    raise ValueError("non-standard JSON constant")
+
+
 def inspect_flake_lock(flake_lock_path):
-    """Read-only SHA-256 digest and lock metadata of a supplied flake.lock."""
+    """API-only inspection of supplied bytes and header metadata; never resolve the dependency graph."""
     if flake_lock_path is None:
         return None
     path = Path(flake_lock_path)
     try:
         raw = safe.read_small_file(path, limit=FLAKE_LOCK_MAX_BYTES)
     except FileNotFoundError:
-        return {"state": "missing", "path": str(path), "sha256": None, "reason": "flake.lock not found"}
+        return {"state": "missing", "sha256": None, "reason": "flake.lock not found"}
     except PermissionError:
-        return {"state": "denied", "path": str(path), "sha256": None, "reason": "permission denied"}
-    except OSError as exc:
-        return {"state": "error", "path": str(path), "sha256": None, "reason": str(exc)}
+        return {"state": "denied", "sha256": None, "reason": "permission denied"}
+    except OSError:
+        return {"state": "error", "sha256": None, "reason": "cannot read bounded regular file"}
 
     digest = hashlib.sha256(raw).hexdigest()
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {"state": "error", "path": str(path), "sha256": digest, "reason": "malformed flake.lock JSON"}
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return {"state": "error", "scope": "digest-only", "sha256": digest, "reason": "malformed flake.lock JSON"}
 
-    if not isinstance(data, dict) or "nodes" not in data or not isinstance(data.get("nodes"), dict):
-        return {"state": "error", "path": str(path), "sha256": digest, "reason": "malformed flake.lock structure"}
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if (not isinstance(nodes, dict) or not isinstance(data.get("root"), str)
+            or data["root"] not in nodes or type(data.get("version")) is not int or data["version"] < 1
+            or not all(name and isinstance(node, dict) for name, node in nodes.items())):
+        return {"state": "error", "scope": "digest-only", "sha256": digest, "reason": "malformed flake.lock header"}
 
     return {
         "state": "observed",
-        "path": str(path),
+        "scope": "digest-and-header",
         "sha256": digest,
         "version": data.get("version"),
         "node_count": len(data["nodes"]),

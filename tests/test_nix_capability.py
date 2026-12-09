@@ -148,12 +148,14 @@ class NixCapabilityTests(unittest.TestCase):
 
     def test_flake_lock_digest_and_malformed(self):
         lock_file = self.root / "flake.lock"
-        payload = json.dumps({"version": 7, "nodes": {"root": {}, "nixpkgs": {}}}).encode("utf-8")
+        payload = json.dumps({"version": 7, "root": "root", "nodes": {"root": {}, "nixpkgs": {}}}).encode("utf-8")
         lock_file.write_bytes(payload)
         res = inspect_flake_lock(lock_file)
         self.assertEqual(res["state"], "observed")
         self.assertEqual(res["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertEqual(res["node_count"], 2)
+        self.assertEqual(res["scope"], "digest-and-header")
+        self.assertNotIn(str(self.root), json.dumps(res))
 
         bad_file = self.root / "bad.lock"
         bad_file.write_text("{not-json")
@@ -162,6 +164,26 @@ class NixCapabilityTests(unittest.TestCase):
 
         res_missing = inspect_flake_lock(self.root / "nonexistent.lock")
         self.assertEqual(res_missing["state"], "missing")
+        self.assertNotIn(str(self.root), json.dumps(res_missing))
+
+    def test_invalid_lock_retains_only_bounded_byte_evidence(self):
+        path = self.root / "site-private.lock"
+        for payload in (
+            b'{"version":7,"nodes":{"root":{},"root":{}},"root":"root"}',
+            b'{"version":7,"nodes":{"root":{}},"root":"absent"}',
+            b'{"version":7,"nodes":{"root":[]}, "root":"root"}',
+            b'{"version":true,"nodes":{"root":{}},"root":"root"}',
+            b'{"version":7,"nodes":{"root":{"data":NaN}},"root":"root"}',
+            b"[" * 2000 + b"]" * 2000,
+        ):
+            with self.subTest(payload=payload[:80]):
+                path.write_bytes(payload)
+                result = inspect_flake_lock(path)
+                self.assertEqual(result["state"], "error")
+                self.assertEqual(result["scope"], "digest-only")
+                self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
+                self.assertNotIn(str(path), json.dumps(result))
+                self.assertNotIn("node_count", result)
 
     def test_deterministic_json_and_inventory_integration(self):
         self._make_nix_bin("/usr/local/bin/nix")
