@@ -80,7 +80,7 @@ def _identify_carrier(model: str | None, compatibles: list[str]):
 
 
 def _discover_eeproms(root: Path):
-    """Read-only check of exposed sysfs I2C EEPROMs; no arbitrary bus scanning, no serial/MAC export."""
+    """Report exposed EEPROM paths without opening them or triggering bus reads."""
     i2c_dir = root / "sys/bus/i2c/devices"
     if not i2c_dir.is_dir():
         return []
@@ -94,11 +94,7 @@ def _discover_eeproms(root: Path):
         if not eeprom_path.exists():
             continue
         rel = "/" + str(eeprom_path.relative_to(root))
-        raw, err = _read_bytes(root, rel, limit=256)
-        if raw is None:
-            eeproms.append({"path": rel, "status": "unknown", "reason": err})
-        else:
-            eeproms.append({"path": rel, "status": "observed", "bytes_read": len(raw)})
+        eeproms.append({"path": rel, "status": "observed", "presence_only": True})
     return eeproms
 
 
