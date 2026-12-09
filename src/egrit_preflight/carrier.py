@@ -115,8 +115,7 @@ def _discover_usb(root, entries):
         pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
         if vid is None and pid is None:
             continue
-        product, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/product")
-        devices.append({"bus_id": dev.name, "idVendor": vid, "idProduct": pid, "product": product})
+        devices.append({"bus_id": dev.name, "idVendor": vid, "idProduct": pid})
     return devices
 
 
@@ -140,11 +139,7 @@ def _discover_network(root, entries):
 
 
 def _discover_video(root, entries):
-    devices = []
-    for dev in entries:
-        name, _ = _read_text(root, f"sys/class/video4linux/{dev.name}/name")
-        devices.append({"device": dev.name, "name": name})
-    return devices
+    return [{"device": dev.name} for dev in entries]
 
 
 def _discover_dt_node_statuses(root, entries):
@@ -187,9 +182,8 @@ def _scan_directory(root, source, reader, scope):
 def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     """Collect read-only, offline-safe carrier-board and peripheral evidence."""
     root = Path(root)
-    model, model_err = _read_text(root, "/proc/device-tree/model")
-    compatibles, compat_src, compat_err = _read_compatible(root)
-    dts_filename, dts_err = _read_text(root, "/proc/device-tree/nvidia,dtsfilename")
+    model, _ = _read_text(root, "/proc/device-tree/model")
+    compatibles, compat_src, _ = _read_compatible(root)
 
     carrier_info, reason = _identify_carrier(model, compatibles)
     carrier_fact = _fact(carrier_info, compat_src, reason)
@@ -218,9 +212,7 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
         "enumeration": enumeration,
         "scope": scope,
         "device_tree": {
-            "model": _fact(model, "/proc/device-tree/model", model_err or "unavailable or unreadable"),
-            "compatible": _fact(compatibles if compatibles else None, compat_src, compat_err or "unavailable or unreadable"),
-            "dts_filename": _fact(dts_filename, "/proc/device-tree/nvidia,dtsfilename", dts_err or "unavailable or unreadable"),
+            # Raw model/compatible strings and build paths can contain site identifiers.
             "node_statuses": listings["dt_node_statuses"],
         },
         "carrier": carrier_fact,
