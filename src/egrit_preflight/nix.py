@@ -7,6 +7,7 @@ never fetches from the network, and never writes or runs privileged commands.
 """
 
 import hashlib
+import inspect
 import json
 import os
 import platform
@@ -69,7 +70,7 @@ def _detect_scope(root):
 def _find_nix_binary(root, path_env=None):
     """Locate nix binary under root without executing anything."""
     search_dirs = [d for d in (path_env or "").split(os.pathsep) if d.startswith("/")]
-    candidates = [str(Path(d) / "nix") for d in search_dirs] + list(NIX_SEARCH_PATHS)
+    candidates = list(NIX_SEARCH_PATHS) + [str(Path(d) / "nix") for d in search_dirs if ".." not in Path(d).parts]
     seen = set()
     for candidate in candidates:
         if candidate in seen:
@@ -88,21 +89,29 @@ def _find_nix_binary(root, path_env=None):
 
 def _query_nix_version(runner, nix_bin):
     """Run bounded `nix --offline --version` and parse version."""
+    argv = [nix_bin, "--offline", "--version"]
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/var/empty",
+           "NIX_USER_CONF_FILES": "/dev/null", "NIX_CONF_DIR": "/var/empty"}
+    # Older injected runners only accept argv and timeout. Keep their discovery passive.
     try:
-        result = runner([nix_bin, "--offline", "--version"], timeout=NIX_TIMEOUT)
+        inspect.signature(runner).bind(argv, timeout=NIX_TIMEOUT, env=env)
+    except (TypeError, ValueError):
+        return None, "unknown", "runner cannot isolate the version query environment"
+    try:
+        result = runner(argv, timeout=NIX_TIMEOUT, env=env)
     except PermissionError:
         return None, "denied", "permission denied running nix"
     except FileNotFoundError:
         return None, "missing", "nix binary not found"
-    except OSError as exc:
-        return None, "error", f"os error: {exc}"
+    except OSError:
+        return None, "error", "could not run nix version query"
 
     if result.timed_out:
         return None, "timeout", "nix --version timed out"
     if result.returncode != 0:
         stderr = (result.stderr or "").strip()
         if "permission denied" in stderr.lower():
-            return None, "denied", stderr or "permission denied"
+            return None, "denied", "permission denied running nix"
         return None, "error", f"exit code {result.returncode}"
     if result.truncated:
         return None, "error", "nix --version output truncated"
@@ -238,12 +247,14 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     live_root = root == Path("/")
     sources = ["/etc/os-release", "/run/current-system"]
     if nix_bin and bin_state == "observed":
-        if live_root:
+        if live_root and nix_bin in NIX_SEARCH_PATHS:
             version, version_state, version_reason = _query_nix_version(runner, nix_bin)
-            sources.insert(0, "nix --offline --version")
+            if version_state != "unknown":
+                sources.insert(0, "nix --offline --version")
         else:
             version_state = "unknown"
-            version_reason = "version query skipped for alternate root"
+            version_reason = ("version query skipped for alternate root" if not live_root
+                              else "version query skipped for a non-system binary")
     elif bin_state == "missing":
         version_reason = "nix binary not found"
     elif bin_state == "denied":
@@ -276,7 +287,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
 
     value = {
         "nix_installed": nix_installed,
-        "nix_binary": nix_bin,
+        "nix_binary": nix_bin if nix_bin in NIX_SEARCH_PATHS else None,
         "nix_store_state": store_state,
         "nix_version": version,
         "nix_version_state": version_state,

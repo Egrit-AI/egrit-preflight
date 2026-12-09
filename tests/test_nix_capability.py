@@ -37,10 +37,10 @@ class NixCapabilityTests(unittest.TestCase):
         p.chmod(0o755)
         return rel_path
 
-    def _collect_on_mock_host(self, runner):
+    def _collect_on_mock_host(self, runner, **options):
         # Keep the live-root code path but serve its filesystem reads from the fixture.
         with patch("egrit_preflight.nix._under", side_effect=lambda _, path: self.root / path.lstrip("/")):
-            return collect_nix_capability(runner=runner, root=Path("/"))
+            return collect_nix_capability(runner=runner, root=Path("/"), **options)
 
     def test_nix_absent_non_nixos(self):
         (self.root / "etc").mkdir()
@@ -155,6 +155,53 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(fact["status"], "unknown")
         self.assertEqual(fact["value"]["state"], "denied")
         self.assertEqual(fact["value"]["nix_version_state"], "denied")
+
+    def test_path_only_binary_is_observed_without_querying_or_sharing_its_location(self):
+        self._make_nix_bin("/site-private/bin/nix")
+        def unexpected(*args, **kwargs):
+            self.fail("queried a binary from the caller's search path")
+
+        fact = self._collect_on_mock_host(unexpected, path_env="/site-private/bin")
+        self.assertTrue(fact["value"]["nix_installed"])
+        self.assertIsNone(fact["value"]["nix_binary"])
+        self.assertEqual(fact["value"]["nix_version_state"], "unknown")
+        self.assertNotIn("site-private", json.dumps(fact))
+        self.assertNotIn("nix --offline --version", fact["source"])
+
+    def test_version_failure_does_not_disclose_diagnostic_text(self):
+        self._make_nix_bin()
+        def failed(*args, **kwargs):
+            raise OSError("site-private detail")
+
+        for runner, state in ((failed, "error"), (lambda *a, **k: _ok(stderr="permission denied: site-private",
+                                                                      returncode=1), "denied")):
+            with self.subTest(state=state):
+                fact = self._collect_on_mock_host(runner)
+                self.assertEqual(fact["value"]["nix_version_state"], state)
+                self.assertNotIn("site-private", json.dumps(fact))
+
+    def test_system_query_uses_isolated_environment_or_stays_passive(self):
+        self._make_nix_bin("/usr/bin/nix")
+        self._make_nix_bin("/custom/bin/nix")
+
+        def isolated(argv, timeout, *, env):
+            self.assertEqual(argv, ["/usr/bin/nix", "--offline", "--version"])
+            self.assertGreater(timeout, 0)
+            self.assertNotIn("NIX_CONFIG", env)
+            self.assertNotIn("site-private", json.dumps(env))
+            self.assertEqual(env["NIX_USER_CONF_FILES"], "/dev/null")
+            return _ok("nix (Nix) 2.24.9\n")
+
+        with patch.dict(os.environ, {"NIX_CONFIG": "site-private", "HOME": "/site-private"}):
+            fact = self._collect_on_mock_host(isolated, path_env="/custom/bin")
+        self.assertEqual(fact["value"]["nix_version"], "2.24.9")
+
+        def legacy(argv, timeout):
+            self.fail("runner cannot accept an isolated environment")
+
+        fact = self._collect_on_mock_host(legacy)
+        self.assertEqual(fact["value"]["nix_version_state"], "unknown")
+        self.assertNotIn("nix --offline --version", fact["source"])
 
     def test_alternate_root_does_not_query_the_running_host(self):
         self._make_nix_bin()
