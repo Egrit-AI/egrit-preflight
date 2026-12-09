@@ -214,8 +214,15 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     version = None
     version_state = bin_state
     version_reason = None
+    live_root = root == Path("/")
+    sources = ["/etc/os-release", "/run/current-system"]
     if nix_bin and bin_state == "observed":
-        version, version_state, version_reason = _query_nix_version(runner, nix_bin)
+        if live_root:
+            version, version_state, version_reason = _query_nix_version(runner, nix_bin)
+            sources.insert(0, "nix --offline --version")
+        else:
+            version_state = "unknown"
+            version_reason = "version query skipped for alternate root"
     elif bin_state == "missing":
         version_reason = "nix binary not found"
     elif bin_state == "denied":
@@ -247,14 +254,14 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "nix_version_state": version_state,
         "nix_version_reason": version_reason,
         "nixos": nixos,
-        "architecture": platform.machine() or None,
+        "architecture": (platform.machine() or None) if live_root else None,
         "scope": scope,
         "flake_lock": flake_lock,
         "state": overall_state,
     }
     return {
         "value": value,
-        "source": "nix --offline --version; /etc/os-release; /run/current-system",
+        "source": "; ".join(sources),
         "status": overall_status,
         "reason": version_reason if overall_status != "observed" else None,
     }

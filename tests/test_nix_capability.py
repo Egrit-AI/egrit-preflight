@@ -36,6 +36,11 @@ class NixCapabilityTests(unittest.TestCase):
         p.chmod(0o755)
         return rel_path
 
+    def _collect_on_mock_host(self, runner):
+        # Keep the live-root code path but serve its filesystem reads from the fixture.
+        with patch("egrit_preflight.nix._under", side_effect=lambda _, path: self.root / path.lstrip("/")):
+            return collect_nix_capability(runner=runner, root=Path("/"))
+
     def test_nix_absent_non_nixos(self):
         (self.root / "etc").mkdir()
         (self.root / "etc/os-release").write_text('ID=ubuntu\nPRETTY_NAME="Ubuntu 22.04"\n')
@@ -58,10 +63,7 @@ class NixCapabilityTests(unittest.TestCase):
         (self.root / "proc/1").mkdir(parents=True)
         (self.root / "proc/1/cgroup").write_text("0::/init.scope\n")
 
-        fact = collect_nix_capability(
-            runner=lambda argv, **k: _ok("nix (Nix) 2.24.9\n"),
-            root=self.root,
-        )
+        fact = self._collect_on_mock_host(lambda argv, **k: _ok("nix (Nix) 2.24.9\n"))
         val = fact["value"]
         self.assertEqual(val["state"], "observed")
         self.assertTrue(val["nix_installed"])
@@ -111,12 +113,12 @@ class NixCapabilityTests(unittest.TestCase):
 
     def test_timeout_and_malformed_version(self):
         self._make_nix_bin("/usr/local/bin/nix")
-        fact_to = collect_nix_capability(runner=lambda *a, **k: _timeout(), root=self.root)
+        fact_to = self._collect_on_mock_host(lambda *a, **k: _timeout())
         self.assertEqual(fact_to["status"], "unknown")
         self.assertEqual(fact_to["value"]["state"], "timeout")
         self.assertEqual(fact_to["value"]["nix_version_state"], "timeout")
 
-        fact_bad = collect_nix_capability(runner=lambda *a, **k: _ok("garbage output\n"), root=self.root)
+        fact_bad = self._collect_on_mock_host(lambda *a, **k: _ok("garbage output\n"))
         self.assertEqual(fact_bad["value"]["nix_version"], None)
         self.assertEqual(fact_bad["value"]["nix_version_state"], "error")
 
@@ -126,10 +128,23 @@ class NixCapabilityTests(unittest.TestCase):
         def _denied(*a, **k):
             raise PermissionError("denied")
 
-        fact = collect_nix_capability(runner=_denied, root=self.root)
+        fact = self._collect_on_mock_host(_denied)
         self.assertEqual(fact["status"], "unknown")
         self.assertEqual(fact["value"]["state"], "denied")
         self.assertEqual(fact["value"]["nix_version_state"], "denied")
+
+    def test_alternate_root_does_not_query_the_running_host(self):
+        self._make_nix_bin()
+        def unexpected(*args, **kwargs):
+            self.fail("alternate-root inspection queried the running host")
+
+        with patch("egrit_preflight.nix.platform.machine", side_effect=unexpected):
+            fact = collect_nix_capability(runner=unexpected, root=self.root)
+        self.assertTrue(fact["value"]["nix_installed"])
+        self.assertIsNone(fact["value"]["architecture"])
+        self.assertIsNone(fact["value"]["nix_version"])
+        self.assertEqual(fact["value"]["nix_version_state"], "unknown")
+        self.assertNotIn("nix --offline --version", fact["source"])
 
     def test_flake_lock_digest_and_malformed(self):
         lock_file = self.root / "flake.lock"
