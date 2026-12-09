@@ -10,6 +10,29 @@ The [Antmicro board guide](https://github.com/antmicro/jetson-orin-baseboard/blo
 
 A recognised device-tree compatible yields a declared carrier. Conflicting recognised IDs or a module-only compatible leave carrier identity unknown. The collector reads visible EEPROM paths for presence only. Each enumeration count describes directory entries before filtering. A visible empty directory has count zero. Missing, denied and over-limit scans have an unknown count and a reason. Retain that metadata when consuming a device list.
 
+## Synthetic profile and discovery example
+
+Use the existing [complete vendor profile fixture](../tests/fixtures/profiles/valid/complete-declared.json) with the [vendor profile reader](vendor-target-profile.md). From a repository checkout with the CLI installed, run:
+
+```sh
+egrit-preflight target --from-profile tests/fixtures/profiles/valid/complete-declared.json
+```
+
+The fixture declares an Orin NX module and lists CSI camera and GPU requirements. The exported target carries `status: declared`. Its hardware revision belongs to the vendor's identified configuration. It cannot fill a missing observation of the physical carrier revision.
+
+For a separate synthetic inventory containing only the module compatible `nvidia,p3767-0005` and no video directory, the carrier object inside the carrier discovery section is:
+
+```json
+{
+  "value": null,
+  "source": "/proc/device-tree/compatible",
+  "status": "unknown",
+  "reason": "no recognised carrier ID in device-tree compatible"
+}
+```
+
+In the same fixture, `enumeration.video` reports an unknown count from `/sys/class/video4linux` with reason `unavailable or unreadable`. An application comparing the two records should retain the declared camera requirement and the unknown camera evidence independently. No physical session was used for this example.
+
 ## Checklist for an authorised physical session
 
 | Step | Evidence to retain |
