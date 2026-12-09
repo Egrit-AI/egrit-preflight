@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -115,7 +116,7 @@ class CarrierDiscoveryTests(unittest.TestCase):
 
             res = collect_carrier_discovery(root=root)
             self.assertEqual(res["scope"], "container")
-            self.assertEqual(res["device_tree"]["dts_filename"]["value"], "/custom/bsp/tegra234-custom.dts")
+            self.assertNotIn("dts_filename", res["device_tree"])
             self.assertEqual(
                 res["device_tree"]["node_statuses"],
                 [
@@ -175,6 +176,27 @@ class CarrierDiscoveryTests(unittest.TestCase):
                 status = result["enumeration"]["usb"]
                 self.assertEqual(status["status"], "unknown")
                 self.assertEqual(status["reason"], "directory entry limit exceeded")
+
+    def test_carrier_output_omits_site_specific_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/model", "customer-model-label")
+            _write(root, "/proc/device-tree/compatible",
+                   b"antmicro,jetson-orin-baseboard\x00custom,customer-board-label\x00")
+            _write(root, "/proc/device-tree/nvidia,dtsfilename", "/customer-build-path/board.dts")
+            _write(root, "/sys/bus/usb/devices/1-1/idVendor", "046d")
+            _write(root, "/sys/bus/usb/devices/1-1/product", "customer-usb-label")
+            _write(root, "/sys/class/video4linux/video0/name", "customer-camera-label")
+
+            carrier = collect_inventory(root=root, workspace=root)["carrier"]
+            encoded = json.dumps(carrier)
+            for label in ("customer-model-label", "customer-board-label", "customer-build-path",
+                          "customer-usb-label", "customer-camera-label"):
+                self.assertNotIn(label, encoded)
+            self.assertEqual(carrier["carrier"]["status"], "declared")
+            self.assertEqual(carrier["carrier"]["value"]["vendor"], "Antmicro")
+            self.assertEqual(carrier["peripherals"]["usb"][0]["idVendor"], "046d")
+            self.assertEqual(carrier["peripherals"]["video"], [{"device": "video0"}])
 
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
