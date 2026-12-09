@@ -1,7 +1,8 @@
 # Offline evidence validation
 
-The CLI and Python library can check selected saved Preflight JSON records without an
-Egrit account, network access, or starting a process. This is a format and
+The CLI and Python library can check selected saved Preflight JSON records,
+bounded archives and native capture pastes without an Egrit account, network
+access, or starting a process. This is a format and
 consistency check. A valid record can contain failed or unknown checks; a valid
 assessment, pack or manifest is not proof of compatibility, authorship, or hardware execution.
 
@@ -9,13 +10,16 @@ assessment, pack or manifest is not proof of compatibility, authorship, or hardw
 
 ```sh
 egrit-preflight validate report.json
+egrit-preflight validate capture-paste.txt --json
+egrit-preflight validate evidence.tar.gz --json
 egrit-preflight validate assessment.json --json --reference-sha256 'sha256:<64 lowercase hex>'
 ```
 
-Supply a local filesystem path to a regular JSON file of up to 1 MiB. The
-command refuses standard input (`-`), URI and UNC-style operands,
-directories, special files and oversized input. It does not unpack archives
-or restore paste text. As with other Preflight file readers, a filesystem
+Supply a local filesystem path to a regular file of up to 1 MiB. It may contain
+a supported JSON record, one native capture paste, or a ZIP, TAR or TAR.GZ
+archive. The command refuses standard input (`-`), URI and UNC-style operands,
+directories, special files and oversized input. It validates archives in
+memory and does not unpack them or restore paste text. As with other Preflight file readers, a filesystem
 symlink can resolve to a regular file; supply files on trusted local
 storage. No network client is called, but this does not verify how the OS
 mounts a path. The input contents, the path and any underlying file error
@@ -58,6 +62,9 @@ versions are returned as null, and no supplied field values are echoed.
 | `target-pack` | `1` | Uses the existing JSON pack validator's outer checks: structure, unique IDs, canonical content digest and validity window at the current UTC clock. Does not read any file named inside the pack. |
 | `gpu-probe` | `1` | Checks a saved Docker GPU probe record's platform, outcome and evidence shape, with `hardware_verified` exactly false. Does not run a probe or inspect command metadata. |
 | `capture-manifest` | `1` | Checks the capture writer's `manifest.json` metadata: UTC creation time to the second, run and skipped rows, their file map, and the form of digest tokens. Environment details are opaque. It does not open any listed file. |
+| `capture-paste` | `1` | Checks one native paste frame, its checksum table and every included member in memory. |
+| `target-record` | `1` | Checks the standalone declared-target record's required fields and source rows. It does not observe a device. |
+| `archive` | `1` | Checks ZIP, TAR or TAR.GZ structure in memory with path, link, entry-count and uncompressed-size bounds. It does not validate member semantics or extract files. |
 
 The pack result checks only that the supplied envelope is internally consistent
 and current. It does not check the meaning or provenance of its record objects,
@@ -65,10 +72,10 @@ independently pin the entire input file or verify a signature. An embedded
 signature is ignored. A matching embedded digest is not authentication; the
 author can change the content and recalculate it.
 
-For capture, the input must be the manifest JSON alone; a step cannot list the
+For `capture-manifest`, supply the manifest JSON alone. A step cannot list the
 manifest itself as a result. This check does not
 read or rehash any result or `SHA256SUMS`, verify a bundle hash, or restore a
-paste. This applies to the JSON entry points above. A valid manifest does not establish that its listed files exist, that
+paste. A valid manifest does not establish that its listed files exist, that
 its digest declarations are correct, or that the listed steps actually ran.
 
 For `gpu-probe/1`, a valid record can describe a refusal or failure. A valid
@@ -80,8 +87,8 @@ sets an image digest, it must match the pinned reference in the record; that
 consistency does not authenticate the image or its execution. It does not
 verify a Jetson's identity, model or TensorRT compatibility, or device readiness.
 
-Newer versions are not assumed compatible. Ordinary target records, workload
-declarations by themselves, `runc-gpu/1` records, capture archives and signature
+Newer versions are not assumed compatible. Workload declarations by
+themselves, `runc-gpu/1` records, archive member semantics and signature
 verification are not covered by either entry point.
 
 On success `code` is null. Refusal codes are:
@@ -90,7 +97,8 @@ On success `code` is null. Refusal codes are:
   be read as bounded JSON bytes or text.
 - `unsupported_format`, `ambiguous_format`, `unsupported_version`: the
   input did not identify one supported contract and version.
-- `invalid_evidence`: the selected record or manifest checks refused the input.
+- `invalid_evidence`: the selected record, manifest, native paste or archive
+  checks refused the input.
 - `reference_required`, `invalid_reference_pin`, `reference_mismatch`,
   `reference_unavailable`: v2 requires a valid independent pin, a matching
   record binding, and the installed reference for replay.
@@ -100,7 +108,7 @@ On success `code` is null. Refusal codes are:
 - `unexpected_reference_pin`: a reference pin was supplied for an otherwise
   supported record that does not accept one.
 
-## Native console paste validation in Python
+## Native console paste validation
 
 The native console paste is separate from `capture/1` manifest JSON. The
 library's `egrit_preflight.capture.decode_paste(text)` checks the
@@ -119,7 +127,15 @@ the library. The existing `capture --restore` checks the same transport
 before creating its destination and keeps its separate disk read-back check.
 If writing or verifying that destination fails after creation, the output
 may remain and is not verified. Restore does not automatically remove it.
-The `validate FILE` command remains JSON-only; it does not accept paste
-text, ZIP/TAR or other archive formats. Internal checksums do not authenticate
-the sender, validate the manifest or result contents, or establish that a
-probe executed.
+For `validate FILE` and `validate_evidence`, save one native frame from its
+versioned header through its end line. Blank space around it is allowed. A
+trailing prompt or second frame fails validation. These entry points retain
+their smaller 1 MiB input limit and return kind `capture-paste`; they do not
+write the included files. Internal checksums do not authenticate the sender,
+validate the manifest or result contents, or establish that a probe executed.
+
+Archives use the same 1 MiB compressed-input limit and allow at most 1,024
+members and 16 MiB declared uncompressed bytes. Validation rejects absolute or
+parent-traversing names, backslashes, links and other special members. A valid
+archive result establishes bounded container integrity only. It does not
+authenticate the archive, inspect the meaning of any member or qualify hardware.
