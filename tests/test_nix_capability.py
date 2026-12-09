@@ -73,6 +73,7 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(val["nixos"]["state"], "missing")
 
     def test_nixos_detected_with_active_system(self):
+        self._make_nix_bin("/nix/var/nix/profiles/default/bin/nix")
         self._make_nix_bin("/nix/store/abc123-nixos-system-test/sw/bin/nix")
         (self.root / "etc").mkdir()
         (self.root / "etc/os-release").write_text('ID=nixos\nPRETTY_NAME="NixOS 24.11"\n')
@@ -90,6 +91,27 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(val["nixos"]["state"], "observed")
         self.assertEqual(val["nixos"]["active_system_path"], "/nix/store/abc123-nixos-system-test")
         self.assertEqual(val["nixos"]["active_system_state"], "observed")
+
+    def test_store_and_current_system_alone_do_not_establish_installation_or_os(self):
+        (self.root / "nix/store").mkdir(parents=True)
+        (self.root / "run/current-system").mkdir(parents=True)
+        fact = collect_nix_capability(root=self.root)
+        value = fact["value"]
+        self.assertEqual(value["nix_store_state"], "observed")
+        self.assertIsNone(value["nix_installed"])
+        self.assertEqual(value["nixos"]["active_system_state"], "observed")
+        self.assertIsNone(value["nixos"]["detected"])
+        self.assertEqual(fact["status"], "unknown")
+
+    def test_conflicting_os_identifiers_leave_detection_unknown(self):
+        (self.root / "etc").mkdir()
+        (self.root / "etc/NIXOS").touch()
+        for release in ("ID=ubuntu\n", "ID=nixos\nID=ubuntu\n"):
+            with self.subTest(release=release):
+                (self.root / "etc/os-release").write_text(release)
+                value = collect_nix_capability(root=self.root)["value"]["nixos"]
+                self.assertIsNone(value["detected"])
+                self.assertEqual(value["state"], "ambiguous")
 
     def test_container_and_ambiguous_scope(self):
         (self.root / ".dockerenv").write_text("")

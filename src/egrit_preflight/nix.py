@@ -117,10 +117,14 @@ def _query_nix_version(runner, nix_bin):
 def _detect_nixos(root):
     """Detect NixOS separately from Nix installation."""
     os_release, os_err = _read_text(root, "/etc/os-release")
-    nixos_id = False
-    if os_release:
-        if re.search(r'^ID=(?:"nixos"|nixos)\s*$', os_release, re.MULTILINE):
-            nixos_id = True
+    identifiers = [line[3:].strip() for line in (os_release or "").splitlines() if line.startswith("ID=")]
+    nixos_id = None
+    if len(identifiers) == 1:
+        identifier = identifiers[0]
+        if len(identifier) >= 2 and identifier[0] in ("'", '"') and identifier[-1] == identifier[0]:
+            identifier = identifier[1:-1]
+        if re.fullmatch(r"[a-z0-9._-]+", identifier):
+            nixos_id = identifier == "nixos"
 
     etc_nixos_exists = False
     etc_nixos_err = None
@@ -139,20 +143,23 @@ def _detect_nixos(root):
             current_system_target = os.readlink(current_sys_path)
             current_system_state = "observed"
         elif current_sys_path.exists():
-            current_system_target = str(current_sys_path)
+            current_system_target = "/run/current-system"
             current_system_state = "observed"
     except PermissionError:
         current_system_state = "denied"
     except OSError:
         current_system_state = "error"
 
-    is_nixos = nixos_id or etc_nixos_exists or current_system_state == "observed"
+    is_nixos = None
     if os_err == "denied" or etc_nixos_err == "denied" or current_system_state == "denied":
         state = "denied"
-    elif is_nixos:
-        state = "observed"
+    elif len(identifiers) > 1 or (nixos_id is False and etc_nixos_exists):
+        state = "ambiguous"
+    elif nixos_id is not None:
+        is_nixos = nixos_id
+        state = "observed" if is_nixos else "missing"
     else:
-        state = "missing"
+        state = "unknown"
 
     return {
         "detected": is_nixos,
@@ -246,7 +253,11 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     scope = _detect_scope(root)
     flake_lock = inspect_flake_lock(flake_lock_path)
 
-    nix_installed = bin_state == "observed" or store_state == "observed"
+    nix_installed = None
+    if bin_state == "observed":
+        nix_installed = True
+    elif bin_state == "missing" and store_state == "missing":
+        nix_installed = False
     if bin_state == "denied" or store_state == "denied" or version_state == "denied":
         overall_status = "unknown"
         overall_state = "denied"
@@ -256,6 +267,9 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     elif nix_installed or nixos["detected"]:
         overall_status = "observed"
         overall_state = "observed"
+    elif nix_installed is None or nixos["detected"] is None:
+        overall_status = "unknown"
+        overall_state = nixos["state"] if nixos["detected"] is None else "unknown"
     else:
         overall_status = "observed"
         overall_state = "missing"
