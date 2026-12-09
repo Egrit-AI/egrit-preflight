@@ -208,6 +208,18 @@ jobs:
         run: |
           bash -n scripts/run-kit.sh
           shellcheck scripts/run-kit.sh
+      - name: Compare runc diagnostics for two unstarted container IDs
+        run: |
+          set -euo pipefail
+          runc --version
+          root=$(mktemp -d "$RUNNER_TEMP/runc-state-check.XXXXXXXX")
+          mkdir "$root/incomplete"
+          for name in absent incomplete; do
+            status=0
+            timeout --kill-after=1s 5s runc --root "$root" state "$name" > "$root-$name.log" 2>&1 || status=$?
+            printf 'Unstarted control %s, state exit %s\n' "$name" "$status"
+            cat "$root-$name.log"
+          done
       - name: Run the kit, then clean up after it
         env:
           KIT_INPUTS: examples/kit
@@ -216,8 +228,10 @@ jobs:
         run: |
           # Ubuntu 24.04 stops an unprivileged user namespace through AppArmor; a board's stock image does not.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bash scripts/run-kit.sh
-          cat kit-results/results.txt
+          kit_status=0
+          bash scripts/run-kit.sh || kit_status=$?
+          if [[ -f kit-results/results.txt ]]; then cat kit-results/results.txt; fi
+          if (( kit_status != 0 )); then exit "$kit_status"; fi
           grep -q "=== observe" kit-results/results.txt
           grep -q "SKIPPED: needs a Jetson" kit-results/results.txt
           if grep -q "TIMED OUT" kit-results/results.txt; then echo "a block timed out"; exit 1; fi
