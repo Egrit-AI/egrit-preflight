@@ -107,9 +107,9 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
     if check_network:
         facts["network"] = check_network_hosts(runner)
+    facts["nix"] = collect_nix_capability(runner=runner, root=root)
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
-    facts["nix"] = collect_nix_capability(runner=runner, root=root)
     record["environment"] = environment(root)
     container = facts["container"]["value"]
     record["inventory"] = {

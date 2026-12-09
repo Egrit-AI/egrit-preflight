@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.nix import collect_nix_capability, inspect_flake_lock
+from tests.test_capture import Session
 
 
 def _ok(stdout="", stderr="", returncode=0):
@@ -206,6 +207,28 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
                 self.assertNotIn(str(path), json.dumps(result))
                 self.assertNotIn("node_count", result)
+
+    def test_capture_scopes_observed_nix_to_environment(self):
+        with Session() as session:
+            nix = session.root / "usr/bin/nix"
+            nix.parent.mkdir(parents=True, exist_ok=True)
+            nix.touch(mode=0o755)
+            code, output, err = session.run("-d", "bundle", "--paste")
+            self.assertEqual(code, 0, err)
+            (session.work / "paste.txt").write_text(output)
+            code, _, err = session.run("--restore", "paste.txt", "-d", "restored")
+            self.assertEqual(code, 0, err)
+            member = session.work / "restored/device-inventory.json"
+            fact = json.loads(member.read_bytes())["inventory"]["facts"]["nix"]
+            self.assertEqual(fact["status"], "observed")
+            self.assertEqual(fact["scope"], "environment")
+            self.assertIsNone(fact["value"]["nix_version"])
+
+    def test_unknown_nix_fact_has_no_observed_scope(self):
+        inventory = collect_inventory(runner=lambda *a, **k: _ok(), root=self.root, workspace=self.root)
+        fact = inventory["inventory"]["facts"]["nix"]
+        self.assertEqual(fact["status"], "unknown")
+        self.assertNotIn("scope", fact)
 
     def test_deterministic_json_and_inventory_integration(self):
         self._make_nix_bin("/usr/local/bin/nix")
