@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+from itertools import islice
 from pathlib import Path
 
 from . import safe
@@ -85,16 +87,8 @@ def _identify_carrier(model: str | None, compatibles: list[str]):
     return {"vendor": vendor, "name": name, "id": carrier_id}, None
 
 
-def _discover_eeproms(root: Path):
-    """Report exposed EEPROM paths without opening them or triggering bus reads."""
-    i2c_dir = root / "sys/bus/i2c/devices"
-    if not i2c_dir.is_dir():
-        return []
+def _discover_eeproms(root, entries):
     eeproms = []
-    try:
-        entries = sorted(i2c_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         eeprom_path = dev / "eeprom"
         if not eeprom_path.exists():
@@ -104,15 +98,8 @@ def _discover_eeproms(root: Path):
     return eeproms
 
 
-def _discover_pcie(root: Path):
-    pci_dir = root / "sys/bus/pci/devices"
-    if not pci_dir.is_dir():
-        return []
+def _discover_pcie(root, entries):
     devices = []
-    try:
-        entries = sorted(pci_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         vendor, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/vendor")
         device, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/device")
@@ -121,15 +108,8 @@ def _discover_pcie(root: Path):
     return devices
 
 
-def _discover_usb(root: Path):
-    usb_dir = root / "sys/bus/usb/devices"
-    if not usb_dir.is_dir():
-        return []
+def _discover_usb(root, entries):
     devices = []
-    try:
-        entries = sorted(usb_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         vid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
         pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
@@ -140,15 +120,8 @@ def _discover_usb(root: Path):
     return devices
 
 
-def _discover_storage(root: Path):
-    block_dir = root / "sys/block"
-    if not block_dir.is_dir():
-        return []
+def _discover_storage(root, entries):
     devices = []
-    try:
-        entries = sorted(block_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         if dev.name.startswith(("loop", "ram", "zram")):
             continue
@@ -156,16 +129,8 @@ def _discover_storage(root: Path):
     return devices
 
 
-def _discover_network(root: Path):
-    """Enumerate network interfaces without exporting MAC addresses."""
-    net_dir = root / "sys/class/net"
-    if not net_dir.is_dir():
-        return []
+def _discover_network(root, entries):
     ifaces = []
-    try:
-        entries = sorted(net_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         if dev.name == "lo":
             continue
@@ -174,30 +139,16 @@ def _discover_network(root: Path):
     return ifaces
 
 
-def _discover_video(root: Path):
-    v4l_dir = root / "sys/class/video4linux"
-    if not v4l_dir.is_dir():
-        return []
+def _discover_video(root, entries):
     devices = []
-    try:
-        entries = sorted(v4l_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for dev in entries:
         name, _ = _read_text(root, f"sys/class/video4linux/{dev.name}/name")
         devices.append({"device": dev.name, "name": name})
     return devices
 
 
-def _discover_dt_node_statuses(root: Path):
-    dt_dir = root / "proc/device-tree"
-    if not dt_dir.is_dir():
-        return []
+def _discover_dt_node_statuses(root, entries):
     nodes = []
-    try:
-        entries = sorted(dt_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
     for entry in entries:
         if not entry.is_dir():
             continue
@@ -207,6 +158,30 @@ def _discover_dt_node_statuses(root: Path):
             if val is not None:
                 nodes.append({"node": entry.name, "status": val})
     return nodes
+
+
+_ENTRY_LIMIT = 256
+
+
+def _scan_directory(root, source, reader, scope):
+    """Report the number of visible directory entries before device filtering."""
+    count = None
+    reason = None
+    values = []
+    try:
+        with os.scandir(root / source.lstrip("/")) as listing:
+            names = [entry.name for entry in islice(listing, _ENTRY_LIMIT + 1)]
+        if len(names) > _ENTRY_LIMIT:
+            reason = "directory entry limit exceeded"
+        else:
+            directory = root / source.lstrip("/")
+            values = reader(root, [directory / name for name in sorted(names)])
+            count = len(names)
+    except PermissionError:
+        reason = "permission denied"
+    except OSError:
+        reason = "unavailable or unreadable"
+    return values, dict(_fact(count, source, reason), scope=scope)
 
 
 def collect_carrier_discovery(root: Path = Path("/")) -> dict:
@@ -223,22 +198,38 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
 
     in_container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
 
+    scope = "container" if in_container else "host-or-unestablished"
+    sources = {
+        "eeproms": ("/sys/bus/i2c/devices", _discover_eeproms),
+        "pcie": ("/sys/bus/pci/devices", _discover_pcie),
+        "usb": ("/sys/bus/usb/devices", _discover_usb),
+        "storage": ("/sys/block", _discover_storage),
+        "network": ("/sys/class/net", _discover_network),
+        "video": ("/sys/class/video4linux", _discover_video),
+        "dt_node_statuses": ("/proc/device-tree", _discover_dt_node_statuses),
+    }
+    listings = {}
+    enumeration = {}
+    for name, (source, reader) in sources.items():
+        listings[name], enumeration[name] = _scan_directory(root, source, reader, scope)
+
     return {
         "schema_version": 1,
-        "scope": "container" if in_container else "host-or-unestablished",
+        "enumeration": enumeration,
+        "scope": scope,
         "device_tree": {
             "model": _fact(model, "/proc/device-tree/model", model_err or "unavailable or unreadable"),
             "compatible": _fact(compatibles if compatibles else None, compat_src, compat_err or "unavailable or unreadable"),
             "dts_filename": _fact(dts_filename, "/proc/device-tree/nvidia,dtsfilename", dts_err or "unavailable or unreadable"),
-            "node_statuses": _discover_dt_node_statuses(root),
+            "node_statuses": listings["dt_node_statuses"],
         },
         "carrier": carrier_fact,
-        "eeproms": _discover_eeproms(root),
+        "eeproms": listings["eeproms"],
         "peripherals": {
-            "pcie": _discover_pcie(root),
-            "usb": _discover_usb(root),
-            "storage": _discover_storage(root),
-            "network": _discover_network(root),
-            "video": _discover_video(root),
+            "pcie": listings["pcie"],
+            "usb": listings["usb"],
+            "storage": listings["storage"],
+            "network": listings["network"],
+            "video": listings["video"],
         },
     }
