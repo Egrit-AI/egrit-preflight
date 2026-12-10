@@ -14,6 +14,7 @@ MAX_EVIDENCE_BYTES = min(contract.MAX_REPORT_BYTES, profile.MAX_PROFILE_BYTES)
 _ASSESSMENT_PREFIX = assessment.FORMAT.rsplit("/", 1)[0] + "/"
 _PACK_PREFIX = pack.FORMAT.rsplit("/", 1)[0] + "/"
 _CAPTURE_PREFIX = capture.FORMAT.rsplit("/", 1)[0] + "/"
+_PASTE_PREFIX = capture.PASTE_HEADER.rsplit("/", 1)[0] + "/"
 _GPU_PROBE_FORMAT = "gpu-probe/1"
 _GPU_PROBE_PREFIX = _GPU_PROBE_FORMAT.rsplit("/", 1)[0] + "/"
 _GPU_PROBE_FIELDS = {
@@ -269,6 +270,20 @@ def _target_record_consistent(document):
     return True
 
 
+def _validate_paste(text, expected_reference_sha256):
+    kind = "capture-paste"
+    version_token = text[len(_PASTE_PREFIX):].split(None, 1)
+    if not version_token or version_token[0] != "1":
+        return _outcome("unsupported_version", kind)
+    if expected_reference_sha256 is not None:
+        return _outcome("unexpected_reference_pin", kind, "1")
+    try:
+        capture.decode_paste(text, standalone=True)
+    except capture.Damaged:
+        return _outcome("invalid_evidence", kind, "1")
+    return _outcome(None, kind, "1")
+
+
 def validate_evidence(data, *, expected_reference_sha256=None):
     """Return a stable validation result for bytes or text; never return input fields.
 
@@ -288,7 +303,11 @@ def validate_evidence(data, *, expected_reference_sha256=None):
             return _outcome("input_too_large")
         if isinstance(data, bytes) and _looks_like_archive(raw):
             return _validate_archive(raw, expected_reference_sha256)
-        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+        text = raw.decode("utf-8")
+        candidate = text.lstrip()
+        if candidate.startswith(_PASTE_PREFIX):
+            return _validate_paste(candidate, expected_reference_sha256)
+        document = json.loads(text, object_pairs_hook=_unique_object,
                               parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
         return _outcome("invalid_json")

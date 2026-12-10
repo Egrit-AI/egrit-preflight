@@ -193,9 +193,10 @@ def _check_paste_sums(files, digest):
         raise Damaged("the rebuilt bundle does not agree with its own SHA256SUMS")
 
 
-def decode_paste(text):
+def decode_paste(text, *, standalone=False):
     """Check one bounded native console paste in memory and return (sha256, member_bytes).
 
+    With standalone=True, refuse any nonblank text outside the frame.
     Raises Damaged for inconsistent input. This verifies framing and included
     checksums, not authorship, manifest semantics or hardware.
     """
@@ -206,6 +207,8 @@ def decode_paste(text):
     for start, line in lines:
         if line.startswith(PASTE_HEADER):
             break
+        if standalone and line:
+            raise Damaged("unexpected text before the paste header")
     else:
         raise Damaged("no paste header found; copy from the line that starts with "
                       f"'{PASTE_HEADER}'")
@@ -254,6 +257,8 @@ def decode_paste(text):
         expected += 1
     else:
         raise Damaged(f"no end line found after paste line {expected - 1:04d}; copy through '{PASTE_END}'")
+    if standalone and any(line for _, line in lines):
+        raise Damaged("unexpected text after the paste end")
     if expected != count + 1:
         raise Damaged(f"the header names {count} paste lines and {expected - 1} were found")
     if len(payload) != size:
