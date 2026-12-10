@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import safe
+from .carrier import collect_carrier_discovery
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
@@ -109,6 +110,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
     record["environment"] = environment(root)
+    record["carrier"] = collect_carrier_discovery(root=root)
     container = facts["container"]["value"]
     record["inventory"] = {
         "schema_version": 1,
