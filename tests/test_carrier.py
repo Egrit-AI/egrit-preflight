@@ -56,6 +56,22 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertNotIn("address", res["peripherals"]["network"][0])
             self.assertEqual(res["peripherals"]["video"][0]["device"], "video0")
 
+    def test_network_rows_preserve_presence_without_exporting_site_or_mac_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/sys/class/net/enx001122aabbcc/operstate", "up")
+            _write(root, "/sys/class/net/site-lab/operstate", "private-label")
+            _write(root, "/sys/class/net/wlan0/operstate", "dormant")
+            _write(root, "/sys/class/net/lo/operstate", "unknown")
+
+            carrier = collect_inventory(root=root, workspace=root)["carrier"]
+            self.assertEqual(carrier["enumeration"]["network"]["value"], 4)
+            self.assertEqual(carrier["peripherals"]["network"], [
+                {"name": None, "operstate": "up"},
+                {"name": None, "operstate": None},
+                {"name": "wlan0", "operstate": "dormant"},
+            ])
+
     def test_antmicro_baseboard_and_eeprom(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

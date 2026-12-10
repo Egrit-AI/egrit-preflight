@@ -134,7 +134,11 @@ def _discover_network(root, entries):
         if dev.name == "lo":
             continue
         operstate, _ = _read_text(root, f"sys/class/net/{dev.name}/operstate")
-        ifaces.append({"name": dev.name, "operstate": operstate})
+        # Names can encode a MAC address or a site label. Keep the device row.
+        name = dev.name if re.fullmatch(r"(?:eth|wlan|can|usb)[0-9]{1,3}", dev.name) else None
+        if operstate not in {"unknown", "notpresent", "down", "lowerlayerdown", "testing", "dormant", "up"}:
+            operstate = None
+        ifaces.append({"name": name, "operstate": operstate})
     return ifaces
 
 

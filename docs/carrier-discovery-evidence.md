@@ -1,6 +1,6 @@
 # Interpreting carrier discovery
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 Engineering note for [#179](https://github.com/Egrit-AI/egrit-preflight/issues/179). The carrier section of `device --inventory --json` describes what the collecting process can see.
 
@@ -9,6 +9,8 @@ Engineering note for [#179](https://github.com/Egrit-AI/egrit-preflight/issues/1
 The [Antmicro board guide](https://github.com/antmicro/jetson-orin-baseboard/blob/34f0e7f5fbca441191e20ed55d93cf8614e12bed/doc/source/getting_started.md#L133-L179) uses a reference-board identifier in a BSP filename for its own baseboard. The [NVIDIA board configuration guide](https://docs.nvidia.com/jetson/archives/r36.4.4/DeveloperGuide/HR/JetsonModuleAdaptationAndBringUp/JetsonOrinNxNanoSeries.html#board-configuration) describes custom carrier configuration. The [source review on #179](https://github.com/Egrit-AI/egrit-preflight/issues/179#issuecomment-7520332463) records the resulting evidence rule. Treat module identity, BSP configuration, physical carrier identity and carrier revision as separate facts.
 
 A recognised device-tree compatible yields a declared carrier. Conflicting recognised IDs or a module-only compatible leave carrier identity unknown. The collector reads visible EEPROM paths for presence only. Each enumeration count describes directory entries before filtering. A visible empty directory has count zero. Missing, denied and over-limit scans have an unknown count and a reason. Retain that metadata when consuming a device list.
+
+Network rows retain short numbered `eth`, `wlan`, `can` and `usb` names. Other interface names are exported as `null` because they can contain site labels or MAC addresses. A row with a hidden name still represents a visible interface. Unrecognised operational states are also `null`.
 
 ## Synthetic profile and discovery example
 
