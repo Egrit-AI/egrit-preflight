@@ -51,13 +51,19 @@ def _read_text(root: Path, rel_path: str, limit: int = 4096):
 
 
 def _read_compatible(root: Path):
+    failures = {}
     for path in ("/proc/device-tree/compatible", "/sys/firmware/devicetree/base/compatible"):
         raw, err = _read_bytes(root, path, limit=4096)
         if raw is not None:
             items = [s.decode("utf-8", errors="replace").strip() for s in raw.split(b"\x00") if s.strip()]
             if items:
                 return items, path, None
-    return [], "/proc/device-tree/compatible", "unavailable or unreadable"
+            err = "empty compatible list"
+        failures.setdefault(err, path)
+    # Prefer a concrete access failure or empty property over a missing alias.
+    reason = next(reason for reason in ("permission denied", "empty compatible list", "unavailable or unreadable")
+                  if reason in failures)
+    return [], failures[reason], reason
 
 
 def _identify_carrier(model: str | None, compatibles: list[str]):
@@ -187,10 +193,10 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     """Collect read-only, offline-safe carrier-board and peripheral evidence."""
     root = Path(root)
     model, _ = _read_text(root, "/proc/device-tree/model")
-    compatibles, compat_src, _ = _read_compatible(root)
+    compatibles, compat_src, read_error = _read_compatible(root)
 
     carrier_info, reason = _identify_carrier(model, compatibles)
-    carrier_fact = _fact(carrier_info, compat_src, reason)
+    carrier_fact = _fact(carrier_info, compat_src, read_error or reason)
     if carrier_info is not None:
         carrier_fact["status"] = "declared"
 

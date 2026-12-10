@@ -102,6 +102,35 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertIsNone(res["carrier"]["value"])
             self.assertEqual(res["eeproms"], [])
 
+    def test_carrier_unknown_retains_the_device_tree_read_failure(self):
+        from egrit_preflight import safe
+
+        primary = "/proc/device-tree/compatible"
+        fallback = "/sys/firmware/devicetree/base/compatible"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = collect_carrier_discovery(root)["carrier"]
+            self.assertEqual(missing["status"], "unknown")
+            self.assertEqual(missing["reason"], "unavailable or unreadable")
+
+            _write(root, fallback, b"\x00")
+            empty = collect_carrier_discovery(root)["carrier"]
+            self.assertEqual((empty["source"], empty["reason"]), (fallback, "empty compatible list"))
+
+            read = safe.read_small_file
+            def deny_primary(path, **kwargs):
+                if path == root / primary.lstrip("/"):
+                    raise PermissionError("private diagnostic")
+                return read(path, **kwargs)
+
+            with patch.object(safe, "read_small_file", side_effect=deny_primary):
+                denied = collect_carrier_discovery(root)["carrier"]
+                self.assertEqual((denied["status"], denied["source"], denied["reason"]),
+                                 ("unknown", primary, "permission denied"))
+                _write(root, fallback, b"antmicro,jetson-orin-baseboard\x00")
+                declared = collect_carrier_discovery(root)["carrier"]
+                self.assertEqual((declared["status"], declared["source"]), ("declared", fallback))
+
     def test_conflicting_and_partial_carrier_ids_remain_unknown(self):
         reference = "nvidia,p3768-0000+p3767-0005"
         antmicro = "antmicro,jetson-orin-baseboard"
