@@ -134,8 +134,13 @@ their smaller 1 MiB input limit and return kind `capture-paste`; they do not
 write the included files. Internal checksums do not authenticate the sender,
 validate the manifest or result contents, or establish that a probe executed.
 
-Archives use the same 1 MiB compressed-input limit and allow at most 1,024
-members and 16 MiB declared uncompressed bytes. Validation rejects absolute or
-parent-traversing names, backslashes, links and other special members. A valid
-archive result establishes bounded container integrity only. It does not
-authenticate the archive, inspect the meaning of any member or qualify hardware.
+ZIP, TAR and TAR.GZ inputs share the 1 MiB input limit. Each archive may contain
+up to 1,024 members totalling at most 16 MiB in declared uncompressed size.
+Each name must be non-empty and must contain neither a backslash nor a `..`
+path component. A leading `/` is also refused.
+
+For ZIP, the validator rejects entries marked as Unix symbolic links and checks
+member CRCs. For TAR and TAR.GZ, it accepts only members that the TAR reader
+identifies as files or directories. A successful result covers these container
+checks only. Sender identity, member contents and hardware qualification require
+separate evidence.
