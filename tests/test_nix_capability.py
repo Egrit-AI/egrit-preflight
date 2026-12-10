@@ -165,6 +165,17 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(fact_bad["value"]["nix_version"], None)
         self.assertEqual(fact_bad["value"]["nix_version_state"], "error")
 
+    def test_multiline_version_output_does_not_establish_a_version(self):
+        self._make_nix_bin()
+        for extra in ("nix (Nix) 2.25.0", "site-private diagnostic"):
+            with self.subTest(extra=extra):
+                result = _ok(f"nix (Nix) 2.24.9\n{extra}\n")
+                fact = self._collect_on_mock_host(lambda *args, **kwargs: result)
+                self.assertTrue(fact["value"]["nix_installed"])
+                self.assertIsNone(fact["value"]["nix_version"])
+                self.assertEqual(fact["value"]["nix_version_state"], "error")
+                self.assertNotIn(extra, json.dumps(fact))
+
     def test_permission_denied_runner(self):
         self._make_nix_bin("/usr/local/bin/nix")
 

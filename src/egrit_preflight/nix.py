@@ -117,8 +117,7 @@ def _query_nix_version(runner, nix_bin):
     if result.truncated:
         return None, "error", "nix --version output truncated"
 
-    line = (result.stdout or "").strip().splitlines()[0].strip() if (result.stdout or "").strip() else ""
-    match = NIX_VERSION_RE.match(line)
+    match = NIX_VERSION_RE.fullmatch((result.stdout or "").strip())
     if not match:
         return None, "error", "malformed nix --version output"
     return match.group(1), "observed", None
