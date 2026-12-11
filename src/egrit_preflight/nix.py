@@ -20,6 +20,11 @@ from .context import CONTAINER_MARKERS
 from .runner import run
 
 NIX_TIMEOUT = 5
+CONTAINER_CGROUP_PATH = re.compile(
+    r"/(?:(?:docker|containerd|podman|lxc|kubepods)/[^/]+"
+    r"|(?:docker|cri-containerd|crio|libpod)-[0-9a-f]+\.scope"
+    r"|kubepods\.slice|lxc\.payload\.[^/]+)(?:/|$)"
+)
 NIX_VERSION_RE = re.compile(r"^nix \(Nix\) ([0-9]+(?:\.[0-9]+)+(?:[a-zA-Z0-9._-]*)?)$")
 FLAKE_LOCK_MAX_BYTES = 1024 * 1024  # 1 MiB bounded read
 
@@ -57,7 +62,11 @@ def _detect_scope(root):
     cgroup_container = False
     if cgroup_text:
         for line in cgroup_text.splitlines():
-            if any(tok in line for tok in ("docker", "kubepods", "containerd", "lxc", "podman")):
+            # Only membership paths corroborate the marker. Controller names
+            # and host services such as docker.service can also name a runtime.
+            fields = line.split(":", 2)
+            if (len(fields) == 3 and fields[0].isdecimal() and fields[2].startswith("/")
+                    and CONTAINER_CGROUP_PATH.search(fields[2])):
                 cgroup_container = True
                 break
     if markers and cgroup_container:

@@ -154,6 +154,25 @@ class NixCapabilityTests(unittest.TestCase):
         scope = inventory["inventory"]["facts"]["nix"]["value"]["scope"]
         self.assertEqual(scope, {"scope": "unestablished", "state": "unknown", "markers": []})
 
+    def test_container_marker_requires_corroborating_cgroup_membership(self):
+        (self.root / ".dockerenv").touch()
+        cgroup = self.root / "proc/1/cgroup"
+        cgroup.parent.mkdir(parents=True)
+        for record, expected in (
+            ("0::/system.slice/docker.service", "ambiguous"),
+            ("0::/system.slice/containerd.service", "ambiguous"),
+            ("4:name=docker:/user.slice", "ambiguous"),
+            ("0::/user.slice/my-podman-work", "ambiguous"),
+            ("malformed /docker/123456", "ambiguous"),
+            ("4:cpu,cpuacct:/docker/123456", "container"),
+            ("0::/system.slice/libpod-deadbeef.scope", "container"),
+            ("0::/kubepods.slice/kubepods-burstable.slice/cri-containerd-deadbeef.scope", "container"),
+        ):
+            with self.subTest(record=record):
+                cgroup.write_text(record + "\n")
+                scope = collect_nix_capability(root=self.root)["value"]["scope"]
+                self.assertEqual(scope["scope"], expected)
+
     def test_timeout_and_malformed_version(self):
         self._make_nix_bin("/usr/local/bin/nix")
         fact_to = self._collect_on_mock_host(lambda *a, **k: _timeout())
