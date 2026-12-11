@@ -165,9 +165,11 @@ def _workload_manifest_check(workload, platform, expected):
     assessment_v2._workload(record)
     for child in record["manifests"]:
         if child["platform"] == platform:
-            if child["digest"] == expected:
-                return "match", "The selected workload record entry matches the expected manifest digest"
-            return "mismatch", "The selected workload record entry names a different manifest"
+            if child["digest"] != expected:
+                return "mismatch", "The selected workload record entry names a different manifest"
+            if "unknown" in platform.split("/")[:2]:
+                return "unknown", "The manifest entry lacks a known operating system or architecture"
+            return "match", "The selected workload record entry matches the expected manifest digest"
     return "mismatch", "The workload record contains no manifest for the expected platform"
 
 

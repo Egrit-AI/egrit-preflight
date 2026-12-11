@@ -58,6 +58,20 @@ class PipelineTest(unittest.TestCase):
                 self.declaration["workload_digest"] = self.facts["workload_digest"] = pipeline.digest(workload)
                 self.assertEqual(self.run_assessment()["decision"], decision)
 
+    def test_attestation_sibling_cannot_establish_a_platform_match(self):
+        child = {"platform": "unknown/unknown", "digest": pipeline.digest(b"attestation")}
+        self.workload_record["manifests"].append(child)
+        self.workload = raw(self.workload_record)
+        for document in (self.declaration, self.facts):
+            document["workload_digest"] = pipeline.digest(self.workload)
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        for document in (self.declaration, self.facts):
+            document.update(platform=child["platform"], manifest_digest=child["digest"])
+        result = self.run_assessment()
+        self.assertEqual(result["decision"], "unresolved")
+        check = next(c for c in result["checks"] if c["id"] == "workload_manifest")
+        self.assertEqual(check["outcome"], "unknown")
+
     def test_digest_only_input_cannot_supply_manifest_evidence(self):
         self.workload = pipeline.digest(self.workload)
         self.assertEqual(self.run_assessment()["decision"], "unresolved")
