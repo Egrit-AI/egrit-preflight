@@ -178,6 +178,7 @@ output. A test runs every command where nothing can run and fails if a command s
 | `pack` | none: a pack is usable or refused | 0, 1 |
 | `verify` | none: `trusted` or `untrusted`, with a reason | 0 only for `trusted`, otherwise 1 |
 | `validate` | none: [offline evidence validation](evidence-validation.md) returns a validity verdict, not the outcomes in the retained evidence | 0 for valid evidence structure; 1 for invalid evidence; 2 for unreadable input or usage |
+| `pipeline` | none: the JSON report gives a static comparison decision | 0 for a static match or non-strict unresolved result, 1 for reject, 2 for input or usage errors, 3 for unresolved with `--strict` |
 | `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
 
 Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe
