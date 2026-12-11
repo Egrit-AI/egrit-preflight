@@ -82,19 +82,23 @@ def _find_nix_binary(root, path_env=None):
     search_dirs = [d for d in (path_env or "").split(os.pathsep) if d.startswith("/")]
     candidates = list(NIX_SEARCH_PATHS) + [str(Path(d) / "nix") for d in search_dirs if ".." not in Path(d).parts]
     seen = set()
+    state = "missing"
     for candidate in candidates:
         if candidate in seen:
             continue
         seen.add(candidate)
         target = _under(root, candidate)
         try:
-            if target.is_file() and os.access(target, os.X_OK):
+            if stat.S_ISREG(target.stat().st_mode) and os.access(target, os.X_OK):
                 return candidate, "observed"
-        except PermissionError:
-            return candidate, "denied"
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
-    return None, "missing"
+        except PermissionError:
+            state = "denied"
+        except OSError:
+            if state != "denied":
+                state = "error"
+    return None, state
 
 
 def _query_nix_version(runner, nix_bin):
@@ -278,6 +282,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         version_reason = "nix binary not found"
     elif bin_state == "denied":
         version_reason = "permission denied locating nix binary"
+    elif bin_state == "error":
+        version_reason = "could not inspect nix binary locations"
 
     nixos = _detect_nixos(root)
     scope = _detect_scope(root)
@@ -294,6 +300,9 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     elif version_state == "timeout":
         overall_status = "unknown"
         overall_state = "timeout"
+    elif bin_state == "error":
+        overall_status = "unknown"
+        overall_state = "error"
     elif nix_installed or nixos["detected"]:
         overall_status = "observed"
         overall_state = "observed"

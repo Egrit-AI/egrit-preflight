@@ -206,6 +206,26 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(fact["value"]["state"], "denied")
         self.assertEqual(fact["value"]["nix_version_state"], "denied")
 
+    def test_binary_lookup_distinguishes_unreadable_from_absent_and_checks_fallback(self):
+        blocked = self.root / "run/current-system/sw/bin/nix"
+        original_stat = Path.stat
+        for error, expected in ((PermissionError, "denied"), (OSError, "error")):
+            (self.root / "usr/bin/nix").unlink(missing_ok=True)
+            def stat_path(path, *args, **kwargs):
+                if path == blocked:
+                    raise error("private diagnostic")
+                return original_stat(path, *args, **kwargs)
+
+            with self.subTest(expected=expected), patch.object(Path, "stat", stat_path):
+                fact = collect_nix_capability(root=self.root)
+                self.assertIsNone(fact["value"]["nix_installed"])
+                self.assertEqual(fact["value"]["state"], expected)
+                self.assertNotIn("private diagnostic", json.dumps(fact))
+                self._make_nix_bin("/usr/bin/nix")
+                found = collect_nix_capability(root=self.root)
+                self.assertTrue(found["value"]["nix_installed"])
+                self.assertEqual(found["value"]["nix_binary"], "/usr/bin/nix")
+
     def test_path_only_binary_is_observed_without_querying_or_sharing_its_location(self):
         self._make_nix_bin("/site-private/bin/nix")
         def unexpected(*args, **kwargs):
