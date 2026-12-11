@@ -47,7 +47,10 @@ def commands(scratch):
     """Every subcommand at least once: name -> list of argv. `live` ones look at this machine."""
     record, engine_file = scratch / "build-record.json", scratch / "model.engine"
     engine_file.write_bytes(b"not an engine: only hashed")
+    config = scratch / "config.json"
+    config.write_bytes(b"{}")
     return {
+        "pipeline": [["pipeline", "--workload", str(engine_file), "--config", str(config)]],
         "doctor": [["doctor"], ["doctor", "--json"]],
         "device": [["device"], ["device", "--inventory"], ["device", "--container-readiness"],
                    ["device", "--container-readiness", "--json"], ["device", "--observe"],
