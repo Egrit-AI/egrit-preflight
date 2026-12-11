@@ -89,8 +89,10 @@ def _find_nix_binary(root, path_env=None):
         seen.add(candidate)
         target = _under(root, candidate)
         try:
-            if stat.S_ISREG(target.stat().st_mode) and os.access(target, os.X_OK):
-                return candidate, "observed"
+            if stat.S_ISREG(target.stat().st_mode):
+                if os.access(target, os.X_OK):
+                    return candidate, "observed"
+                state = "denied"
         except (FileNotFoundError, NotADirectoryError):
             continue
         except PermissionError:
@@ -281,7 +283,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     elif bin_state == "missing":
         version_reason = "nix binary not found"
     elif bin_state == "denied":
-        version_reason = "permission denied locating nix binary"
+        version_reason = "permission denied accessing nix binary"
     elif bin_state == "error":
         version_reason = "could not inspect nix binary locations"
 

@@ -42,6 +42,19 @@ class NixCapabilityTests(unittest.TestCase):
         with patch("egrit_preflight.nix._under", side_effect=lambda _, path: self.root / path.lstrip("/")):
             return collect_nix_capability(runner=runner, root=Path("/"), **options)
 
+    def test_non_executable_candidate_preserves_uncertainty_and_allows_fallback(self):
+        candidate = self._make_nix_bin("/usr/local/bin/nix")
+        (self.root / candidate.lstrip("/")).chmod(0o644)
+        value = collect_nix_capability(root=self.root)["value"]
+        self.assertIsNone(value["nix_installed"])
+        self.assertEqual(value["nix_version_state"], "denied")
+
+        fallback = self._make_nix_bin("/usr/bin/nix")
+        value = collect_nix_capability(root=self.root)["value"]
+        self.assertTrue(value["nix_installed"])
+        self.assertEqual(value["nix_binary"], fallback)
+        self.assertEqual(value["nix_version_state"], "unknown")
+
     def test_nix_absent_non_nixos(self):
         (self.root / "etc").mkdir()
         (self.root / "etc/os-release").write_text('ID=ubuntu\nPRETTY_NAME="Ubuntu 22.04"\n')
