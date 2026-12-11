@@ -784,7 +784,7 @@ def _run(args, out, err, hooks):
 
     if args.command == "pipeline":
         try:
-            workload = pipeline.digest_file(args.workload)
+            workload = pipeline.read_workload_file(args.workload)
             config = pipeline.digest_file(args.config)
             declaration = safe.read_small_file(args.declaration) if args.declaration else None
             facts = safe.read_small_file(args.facts) if args.facts else None

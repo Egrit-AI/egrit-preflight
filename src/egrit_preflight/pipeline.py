@@ -9,6 +9,8 @@ import os
 import re
 import stat
 
+from . import assessment_v2
+
 FORMAT = "egrit-preflight.pipeline/1"
 FACTS = "egrit-preflight.pipeline-facts/1"
 RESULT = "egrit-preflight.pipeline-assessment/1"
@@ -18,6 +20,7 @@ FIELDS = ("inputs", "preprocessing", "postprocessing", "runtime_dependencies", "
 BINDINGS = ("workload_digest", "config_digest", "manifest_digest", "platform")
 
 
+MAX_DOCUMENT_BYTES = 1024 * 1024
 MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 
 
@@ -29,27 +32,35 @@ def digest(raw):
 
 def digest_file(path, *, max_bytes=MAX_ARTIFACT_BYTES):
     """Stream-hash a regular file in bounded chunks without loading it into memory."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
-    try:
-        st = os.fstat(fd)
+    return _read_artifact(path, max_bytes, keep_document=False)
+
+
+def read_workload_file(path):
+    """Keep small workload records for inspection and stream larger artifacts to a digest."""
+    return _read_artifact(path, MAX_ARTIFACT_BYTES, keep_document=True)
+
+
+def _read_artifact(path, max_bytes, *, keep_document):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        st = os.fstat(stream.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("expected regular file")
         if st.st_size > max_bytes:
             raise ValueError("artifact exceeds maximum size")
-        h = hashlib.sha256()
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
+        prefix = stream.read(MAX_DOCUMENT_BYTES + 1) if keep_document else b""
+        total = len(prefix)
+        if total > max_bytes:
+            raise ValueError("artifact exceeds maximum size")
+        if keep_document and total <= MAX_DOCUMENT_BYTES:
+            return prefix
+        h = hashlib.sha256(prefix)
+        for chunk in iter(lambda: stream.read(65536), b""):
             total += len(chunk)
             if total > max_bytes:
                 raise ValueError("artifact exceeds maximum size")
             h.update(chunk)
         return "sha256:" + h.hexdigest()
-    finally:
-        os.close(fd)
 
 
 def _pairs(pairs):
@@ -66,7 +77,7 @@ def _constant(value):
 
 
 def _load(raw):
-    if not isinstance(raw, bytes) or len(raw) > 1024 * 1024:
+    if not isinstance(raw, bytes) or len(raw) > MAX_DOCUMENT_BYTES:
         raise ValueError("expected JSON bytes, at most 1 MiB")
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
@@ -142,6 +153,24 @@ def _document(raw, format):
     return doc
 
 
+def _workload_manifest_check(workload, platform, expected):
+    if platform is None or expected is None:
+        return "unknown", "Supply the expected platform and manifest digest"
+    try:
+        record = _load(workload)
+    except ValueError:
+        record = None
+    if not isinstance(record, dict) or record.get("format") != assessment_v2.WORKLOAD_FORMAT:
+        return "unknown", "Manifest selection requires a bounded target-workload/2 record"
+    assessment_v2._workload(record)
+    for child in record["manifests"]:
+        if child["platform"] == platform:
+            if child["digest"] == expected:
+                return "match", "The selected workload record entry matches the expected manifest digest"
+            return "mismatch", "The selected workload record entry names a different manifest"
+    return "mismatch", "The workload record contains no manifest for the expected platform"
+
+
 def assess(workload, config, declaration=None, facts=None, *, declaration_pin=None, facts_pin=None,
            expected_manifest=None, expected_platform=None, expected_target=None):
     """Compare exact, independently pinned local documents; unknown is not success.
@@ -186,6 +215,7 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             else:
                 add(key, "match" if d[key] == expected and f[key] == expected else "mismatch",
                     "Compare declared and evidenced " + key + " with the independent expectation")
+        add("workload_manifest", *_workload_manifest_check(workload, expected_platform, expected_manifest))
         if expected_target is None:
             add("target_id", "unknown", "Supply an independent expected target identity")
         else:
@@ -205,7 +235,7 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
                 add(key, "match" if required == available else "mismatch",
                     "Compare complete input interface or ordered stage identities")
     else:
-        for key in ("manifest_digest", "platform", "target_id") + FIELDS:
+        for key in ("manifest_digest", "platform", "workload_manifest", "target_id") + FIELDS:
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}

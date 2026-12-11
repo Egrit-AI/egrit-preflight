@@ -9,7 +9,15 @@ def raw(doc):
 
 class PipelineTest(unittest.TestCase):
     def setUp(self):
-        self.workload = b"workload"
+        self.manifest = pipeline.digest(b"manifest")
+        self.workload_record = {
+            "format": "egrit-preflight.target-workload/2",
+            "manifests": [{"platform": "linux/arm64", "digest": self.manifest}],
+            "model_digest": None, "accelerators": [], "cpu_path": None,
+            "binary": {"result": "unknown", "evidence": {"kind": "declared"}},
+            "memory": {"resident_bytes": None, "evidence": {"kind": "declared"}},
+        }
+        self.workload = raw(self.workload_record)
         self.config = b"config"
         self.declaration = dict(format=pipeline.FORMAT,
             workload_digest=pipeline.digest(self.workload),
@@ -36,6 +44,30 @@ class PipelineTest(unittest.TestCase):
         self.assertFalse(result["hardware_verified"])
         self.assertFalse(result["execution_authorised"])
         self.assertEqual(result, self.run_assessment())
+
+    def test_manifest_must_come_from_the_pinned_workload(self):
+        for workload, decision in (
+            (b"opaque model bytes", "unresolved"),
+            (raw({**self.workload_record, "manifests": [
+                {"platform": "linux/amd64", "digest": self.manifest}]}), "reject"),
+            (raw({**self.workload_record, "manifests": [
+                {"platform": "linux/arm64", "digest": pipeline.digest(b"another manifest")}]}), "reject"),
+        ):
+            with self.subTest(workload=workload):
+                self.workload = workload
+                self.declaration["workload_digest"] = self.facts["workload_digest"] = pipeline.digest(workload)
+                self.assertEqual(self.run_assessment()["decision"], decision)
+
+    def test_digest_only_input_cannot_supply_manifest_evidence(self):
+        self.workload = pipeline.digest(self.workload)
+        self.assertEqual(self.run_assessment()["decision"], "unresolved")
+
+    def test_duplicate_manifest_platform_is_invalid(self):
+        self.workload_record["manifests"] *= 2
+        self.workload = raw(self.workload_record)
+        self.declaration["workload_digest"] = self.facts["workload_digest"] = pipeline.digest(self.workload)
+        with self.assertRaisesRegex(ValueError, "platforms must be distinct"):
+            self.run_assessment()
 
     def test_missing(self):
         self.assertEqual(pipeline.assess(self.workload, self.config)["decision"], "unresolved")

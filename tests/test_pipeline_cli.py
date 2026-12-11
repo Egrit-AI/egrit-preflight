@@ -12,9 +12,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class PipelineCliTests(unittest.TestCase):
     def setUp(self):
-        self.workload = b"onnx-model-bytes"
-        self.config = b'{"batch":1}'
         self.manifest = pipeline.digest(b"manifest-bytes")
+        self.workload = json.dumps({
+            "format": "egrit-preflight.target-workload/2",
+            "manifests": [{"platform": "linux/arm64", "digest": self.manifest}],
+            "model_digest": None, "accelerators": [], "cpu_path": None,
+            "binary": {"result": "unknown", "evidence": {"kind": "declared"}},
+            "memory": {"resident_bytes": None, "evidence": {"kind": "declared"}},
+        }).encode()
+        self.config = b'{"batch":1}'
         self.platform = "linux/arm64"
         self.target = "jetson-orin-nx"
         self.declaration = json.dumps({
@@ -72,6 +78,19 @@ class PipelineCliTests(unittest.TestCase):
             ]
             code, out, err = self._run(argv)
             self.assertEqual(self._run(argv), (code, out, err))
+            # Re-pin both caller documents to the opaque model. They still cannot
+            # establish the identity of a platform manifest in those bytes.
+            opaque = b"opaque-model"
+            (d / "w.bin").write_bytes(opaque)
+            for filename, option in (("decl.json", "--declaration-pin"), ("facts.json", "--facts-pin")):
+                path = d / filename
+                record = json.loads(path.read_bytes())
+                record["workload_digest"] = pipeline.digest(opaque)
+                path.write_text(json.dumps(record), encoding="utf-8")
+                argv[argv.index(option) + 1] = pipeline.digest(path.read_bytes())
+            strict_code, strict_out, strict_err = self._run(argv + ["--strict"])
+            self.assertEqual(strict_code, 3, strict_err)
+            self.assertEqual(json.loads(strict_out)["decision"], "unresolved")
         self.assertEqual(code, 0, err)
         result = json.loads(out)
         self.assertEqual(result["format"], pipeline.RESULT)
