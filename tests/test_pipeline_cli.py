@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from egrit_preflight import cli, pipeline
 
@@ -44,7 +45,10 @@ class PipelineCliTests(unittest.TestCase):
 
     def _run(self, argv):
         out, err = io.StringIO(), io.StringIO()
-        code = cli.main(argv, out=out, err=err)
+        with patch("socket.socket", side_effect=AssertionError("unexpected socket")), \
+             patch("socket.getaddrinfo", side_effect=AssertionError("unexpected DNS lookup")), \
+             patch("subprocess.Popen", side_effect=AssertionError("unexpected child process")):
+            code = cli.main(argv, out=out, err=err)
         return code, out.getvalue(), err.getvalue()
 
     def test_cli_static_match(self):
@@ -54,7 +58,7 @@ class PipelineCliTests(unittest.TestCase):
             (d / "c.json").write_bytes(self.config)
             (d / "decl.json").write_bytes(self.declaration)
             (d / "facts.json").write_bytes(self.facts)
-            code, out, err = self._run([
+            argv = [
                 "pipeline",
                 "--workload", str(d / "w.bin"),
                 "--config", str(d / "c.json"),
@@ -65,7 +69,9 @@ class PipelineCliTests(unittest.TestCase):
                 "--expected-manifest", self.manifest,
                 "--expected-platform", self.platform,
                 "--expected-target", self.target,
-            ])
+            ]
+            code, out, err = self._run(argv)
+            self.assertEqual(self._run(argv), (code, out, err))
         self.assertEqual(code, 0, err)
         result = json.loads(out)
         self.assertEqual(result["format"], pipeline.RESULT)
