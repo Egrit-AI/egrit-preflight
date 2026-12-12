@@ -104,13 +104,20 @@ def _discover_eeproms(root, entries):
     return eeproms
 
 
+def _public_id(value, pattern):
+    """Keep the sysfs spelling only when it matches the field's identifier format."""
+    return value if value is not None and re.fullmatch(pattern, value) else None
+
+
 def _discover_pcie(root, entries):
     devices = []
     for dev in entries:
         vendor, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/vendor")
         device, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/device")
         cls, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/class")
-        devices.append({"slot": dev.name, "vendor": vendor, "device": device, "class": cls})
+        devices.append({"slot": dev.name, "vendor": _public_id(vendor, r"0x[0-9a-fA-F]{4}"),
+                        "device": _public_id(device, r"0x[0-9a-fA-F]{4}"),
+                        "class": _public_id(cls, r"0x[0-9a-fA-F]{6}")})
     return devices
 
 
@@ -121,7 +128,8 @@ def _discover_usb(root, entries):
         pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
         if vid is None and pid is None:
             continue
-        devices.append({"bus_id": dev.name, "idVendor": vid, "idProduct": pid})
+        devices.append({"bus_id": dev.name, "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
+                        "idProduct": _public_id(pid, r"[0-9a-fA-F]{4}")})
     return devices
 
 
@@ -161,7 +169,12 @@ def _discover_dt_node_statuses(root, entries):
         if status_file.exists():
             val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
             if val is not None:
-                nodes.append({"node": entry.name, "status": val})
+                name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
+                # A failure suffix can contain a board-specific diagnostic.
+                status = "fail" if val.startswith("fail-") else val
+                if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
+                    status = None
+                nodes.append({"node": name, "status": status})
     return nodes
 
 

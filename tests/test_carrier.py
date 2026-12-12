@@ -243,6 +243,33 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertEqual(carrier["peripherals"]["usb"][0]["idVendor"], "046d")
             self.assertEqual(carrier["peripherals"]["video"], [{"device": "video0"}])
 
+    def test_shareable_fields_keep_rows_without_exporting_free_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = "internal-site-label"
+            _write(root, f"/proc/device-tree/{private}/status", "disabled")
+            _write(root, "/proc/device-tree/pcie@14100000/status", private)
+            usb = "/sys/bus/usb/devices/1-1"
+            _write(root, usb + "/idVendor", private)
+            _write(root, usb + "/idProduct", "ABcd")
+            slot = "/sys/bus/pci/devices/0000:01:00.0"
+            _write(root, slot + "/vendor", "0x10ec")
+            _write(root, slot + "/device", private)
+            _write(root, slot + "/class", "0x12345")
+
+            result = collect_inventory(root=root, workspace=root)["carrier"]
+            self.assertNotIn(private, json.dumps(result))
+            self.assertEqual(result["device_tree"]["node_statuses"], [
+                {"node": None, "status": "disabled"},
+                {"node": "pcie@14100000", "status": None},
+            ])
+            self.assertEqual(result["peripherals"]["usb"], [
+                {"bus_id": "1-1", "idVendor": None, "idProduct": "ABcd"},
+            ])
+            self.assertEqual(result["peripherals"]["pcie"], [
+                {"slot": "0000:01:00.0", "vendor": "0x10ec", "device": None, "class": None},
+            ])
+
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

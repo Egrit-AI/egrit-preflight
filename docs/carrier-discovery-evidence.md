@@ -1,6 +1,6 @@
 # Interpreting carrier discovery
 
-Last updated: 2026-12-10
+Last updated: 2026-12-12
 
 Engineering note for [#179](https://github.com/Egrit-AI/egrit-preflight/issues/179). The carrier section of `device --inventory --json` describes what the collecting process can see.
 
@@ -11,6 +11,8 @@ The [Antmicro board guide](https://github.com/antmicro/jetson-orin-baseboard/blo
 A recognised device-tree compatible yields a declared carrier. Conflicting recognised IDs or a module-only compatible leave carrier identity unknown. When neither device-tree compatible source yields entries, the carrier fact records the read failure and its source. A readable fallback can still supply a declaration. An unrecognised ID means the collector actually read compatible entries. The collector reads visible EEPROM paths for presence only. Each enumeration count describes directory entries before filtering. A visible empty directory has count zero. Missing, denied and over-limit scans have an unknown count and a reason. Retain that metadata when consuming a device list.
 
 Network rows retain short numbered `eth`, `wlan`, `can` and `usb` names. Other interface names are exported as `null` because they can contain site labels or MAC addresses. A row with a hidden name still represents a visible interface. Unrecognised operational states are also `null`.
+
+PCI and USB identifier fields retain their expected hexadecimal spelling. Other values are exported as `null`. Device-tree status rows retain common bus and peripheral node names with an optional hexadecimal unit address. Other names and unrecognised statuses are exported as `null`; a board-specific `fail-*` reason is exported as `fail`. The row remains visible when a field is withheld.
 
 ## Synthetic profile and discovery example
 
