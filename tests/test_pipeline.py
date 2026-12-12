@@ -88,6 +88,24 @@ class PipelineTest(unittest.TestCase):
         self.facts["runtime_dependencies"] = {}
         self.assertEqual(self.run_assessment()["decision"], "unresolved")
 
+    def test_resource_match_requires_known_capacity_units(self):
+        for key in ("memory", "max_latency_ms"):
+            with self.subTest(key=key):
+                self.declaration["resources"] = {key: 20}
+                self.facts["resources"] = {key: 100}
+                report = self.run_assessment()
+                self.assertEqual(report["decision"], "unresolved")
+                check = next(c for c in report["checks"] if c["id"] == "resources")
+                self.assertEqual(check["outcome"], "unknown")
+                self.assertIn(key, check["reason"])
+
+        self.declaration["resources"] = {"memory_bytes": 20, "custom": 1}
+        self.facts["resources"] = {"memory_bytes": 10, "custom": 2}
+        self.assertEqual(self.run_assessment()["decision"], "reject")
+        del self.declaration["resources"]["custom"]
+        self.facts["resources"]["memory_bytes"] = 20
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+
     def test_mismatches(self):
         for field, value in (("platform", "linux/amd64"), ("preprocessing", []),
                              ("resources", {"memory_bytes": 99}),

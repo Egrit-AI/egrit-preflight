@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- The draft pipeline assessor compares minimum memory in bytes. Other requested resource
+  names keep the resource check unknown until their units and comparison rules are defined (#157).
+
 - A static NIM candidate assessor keeps absent model/profile, target, access and offline-cache
   evidence unknown; explicit incompatibilities are rejected and no result claims hardware execution (#165).
 - CPU smoke reports Docker exit 125 as an unverified launch. The report records the exit code,

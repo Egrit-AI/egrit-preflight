@@ -153,6 +153,20 @@ def _document(raw, format):
     return doc
 
 
+def _resource_check(required, available):
+    # memory_bytes is a minimum capacity. Other resource names have no
+    # documented unit and comparison rule in this draft.
+    if "memory_bytes" in required and "memory_bytes" in available:
+        if available["memory_bytes"] < required["memory_bytes"]:
+            return "mismatch", "Available memory_bytes is below the required minimum"
+    unsupported = sorted(set(required) - {"memory_bytes"})
+    if unsupported:
+        return "unknown", "No comparison rule for: " + ", ".join(unsupported)
+    if "memory_bytes" in required and "memory_bytes" not in available:
+        return "unknown", "Supply available memory_bytes"
+    return "match", "All declared minimum capacities are satisfied"
+
+
 def _workload_manifest_check(workload, platform, expected):
     if platform is None or expected is None:
         return "unknown", "Supply the expected platform and manifest digest"
@@ -227,12 +241,14 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             required, available = d[key], f[key]
             if available is None:
                 add(key, "unknown", "Supply independent static facts")
-            elif key in ("runtime_dependencies", "resources"):
+            elif key == "resources":
+                add(key, *_resource_check(required, available))
+            elif key == "runtime_dependencies":
                 missing = set(required) - set(available)
-                bad = any((available[k] < required[k] if key == "resources" else available[k] != required[k])
+                bad = any(available[k] != required[k]
                           for k in set(required) & set(available))
                 add(key, "mismatch" if bad else "unknown" if missing else "match",
-                    "Compare required versions or minimum resources; supply any missing entries")
+                    "Compare required versions; supply any missing entries")
             else:
                 add(key, "match" if required == available else "mismatch",
                     "Compare complete input interface or ordered stage identities")
