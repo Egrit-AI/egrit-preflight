@@ -7,6 +7,7 @@ from pathlib import Path
 from .runner import run
 
 
+JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:[-+][\w.+~:-]+)?")
 RUNTIME_PACKAGES = {"cuda": "cuda-cudart-*", "tensorrt": "libnvinfer[0-9]*"}
 
 
@@ -19,7 +20,7 @@ def package_version(runner, pattern):
                 "reason": "package query failed, timed out or was truncated"}
     versions = set()
     for line in result.stdout.splitlines():
-        match = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)+)(?:-[\w.+~:-]+)?", line)
+        match = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)+)(?:[-+][\w.+~:-]+)?", line)
         if match:
             versions.add(match.group(1))
     value = next(iter(versions)) if len(versions) == 1 else None
@@ -39,8 +40,7 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     package = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"], timeout=5)
     jetpack = None
     if package.returncode == 0 and not package.timed_out and not package.truncated:
-        version = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?",
-                               package.stdout.strip())
+        version = JETPACK.fullmatch(package.stdout.strip())
         if version:
             jetpack = version.group(1)
 
