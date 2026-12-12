@@ -147,6 +147,27 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertIsNone(value["detected"])
                 self.assertEqual(value["state"], "ambiguous")
 
+    def test_unreadable_marker_does_not_discard_nix_observations(self):
+        self._make_nix_bin()
+        original_stat = Path.stat
+
+        def stat_path(path, *args, **kwargs):
+            if path == self.root / "run/.containerenv":
+                raise PermissionError("marker unavailable")
+            return original_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", stat_path):
+            value = collect_nix_capability(root=self.root)["value"]
+            self.assertIs(value["nix_installed"], True)
+            self.assertEqual(value["scope"]["scope"], "unestablished")
+            inventory = collect_inventory(runner=lambda *a, **k: _ok(), root=self.root, workspace=self.root)
+            self.assertIsNone(inventory["inventory"]["facts"]["container"]["value"])
+            self.assertEqual(inventory["environment"]["kind"], "unknown")
+            (self.root / ".dockerenv").touch()
+            value = collect_nix_capability(root=self.root)["value"]
+            self.assertEqual(value["scope"], {"scope": "ambiguous", "state": "ambiguous",
+                                             "markers": ["/.dockerenv"]})
+
     def test_container_and_ambiguous_scope(self):
         (self.root / ".dockerenv").write_text("")
         (self.root / "proc/1").mkdir(parents=True)

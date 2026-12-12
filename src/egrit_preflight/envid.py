@@ -18,7 +18,7 @@ import socket
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .context import CONTAINER_MARKERS
+from .context import CONTAINER_MARKERS, container_markers
 from .observe import mount_evidence
 
 SCOPES = ("device", "environment", "image", "declared-target", "unknown")
@@ -57,7 +57,7 @@ def _started_at(root, clock_ticks):
 
 def environment(root=Path("/"), hostname=None, clock_ticks=None):
     root = Path(root)
-    markers = [m for m in CONTAINER_MARKERS if (root / m).exists()]
+    markers, complete = container_markers(root)
     if hostname is None:
         hostname = socket.gethostname() if root == Path("/") else ""
     if clock_ticks is None:
@@ -73,9 +73,10 @@ def environment(root=Path("/"), hostname=None, clock_ticks=None):
     if inputs:
         text = ID_PREFIX + "".join(f"\n{name}={value}" for name, value in inputs)
         identity = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return {"kind": "container" if markers else "host",
+    return {"kind": "container" if markers else ("host" if complete else "unknown"),
             "kind_source": "container markers " + ", ".join("/" + m for m in CONTAINER_MARKERS)
-                           + ("; found " + ", ".join("/" + m for m in markers) if markers else "; none found"),
+                           + ("; found " + ", ".join("/" + m for m in markers) if markers else
+                              "; none found" if complete else "; lookup incomplete"),
             "started_at": started,
             "started_at_source": "start time of process 1 (/proc/1/stat and /proc/stat)" if started else None,
             "id": identity, "id_inputs": [name for name, _ in inputs], "note": NOTE}
@@ -88,7 +89,7 @@ def _set(fact, scope, reason=None):
 
 def scope_facts(facts, root=Path("/")):
     """Add `scope` and `scope_reason` to every inventory fact that was read. A fact not read gets neither."""
-    in_container = bool((facts.get("container") or {}).get("value"))
+    in_container = (facts.get("container") or {}).get("value")
     release = None
     if in_container:
         evidence = mount_evidence(Path(root))
@@ -97,7 +98,9 @@ def scope_facts(facts, root=Path("/")):
         if not isinstance(fact, dict) or fact.get("status") != "observed":
             continue
         if name == "jetson_linux":
-            if not in_container:
+            if in_container is None:
+                _set(fact, "unknown", "container markers could not be fully checked")
+            elif not in_container:
                 _set(fact, "device")
             elif release == "unreadable":
                 _set(fact, "unknown", "inside a container, and the mount table could not be read")

@@ -16,7 +16,7 @@ import stat
 from pathlib import Path
 
 from . import safe
-from .context import CONTAINER_MARKERS
+from .context import container_markers
 from .runner import run
 
 NIX_TIMEOUT = 5
@@ -54,10 +54,8 @@ def _read_text(root, path, limit=65536):
 
 def _detect_scope(root):
     """Determine host/container scope without inferring more than observable."""
-    markers = []
-    for marker in CONTAINER_MARKERS:
-        if _under(root, marker).exists():
-            markers.append("/" + marker)
+    found, _ = container_markers(root)
+    markers = ["/" + marker for marker in found]
     cgroup_text, _ = _read_text(root, "/proc/1/cgroup")
     cgroup_container = False
     if cgroup_text:
