@@ -69,6 +69,25 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertFalse(val["nixos"]["detected"])
         self.assertEqual(val["scope"]["scope"], "unestablished")
 
+    def test_unreadable_nixos_marker_cannot_confirm_absence(self):
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text("ID=ubuntu\n")
+        marker = self.root / "etc/NIXOS"
+        marker.symlink_to(marker.name)
+        fact = collect_nix_capability(root=self.root)
+        os_record = fact["value"]["nixos"]
+        self.assertIs(os_record["os_release_nixos"], False)
+        self.assertIsNone(os_record["etc_nixos_marker"])
+        self.assertIsNone(os_record["detected"])
+        self.assertEqual(os_record["state"], "error")
+        self.assertEqual(fact["status"], "unknown")
+
+        marker.unlink()
+        os_record = collect_nix_capability(root=self.root)["value"]["nixos"]
+        self.assertIs(os_record["etc_nixos_marker"], False)
+        self.assertIs(os_record["detected"], False)
+        self.assertEqual(os_record["state"], "missing")
+
     def test_nix_on_non_nixos(self):
         self._make_nix_bin("/nix/var/nix/profiles/default/bin/nix")
         (self.root / "nix/store").mkdir(parents=True)

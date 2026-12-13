@@ -148,10 +148,13 @@ def _detect_nixos(root):
         if re.fullmatch(r"[a-z0-9._-]+", identifier):
             nixos_id = identifier == "nixos"
 
-    etc_nixos_exists = False
+    etc_nixos_exists = None
     etc_nixos_err = None
     try:
-        etc_nixos_exists = _under(root, "/etc/NIXOS").exists()
+        _under(root, "/etc/NIXOS").stat()
+        etc_nixos_exists = True
+    except (FileNotFoundError, NotADirectoryError):
+        etc_nixos_exists = False
     except PermissionError:
         etc_nixos_err = "denied"
     except OSError:
@@ -184,6 +187,8 @@ def _detect_nixos(root):
     is_nixos = None
     if os_err == "denied" or etc_nixos_err == "denied" or current_system_state == "denied":
         state = "denied"
+    elif etc_nixos_err == "error":
+        state = "error"
     elif len(identifiers) > 1 or (nixos_id is False and etc_nixos_exists):
         state = "ambiguous"
     elif nixos_id is not None:
