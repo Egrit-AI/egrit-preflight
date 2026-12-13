@@ -88,6 +88,7 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertEqual(res["carrier"]["value"]["vendor"], "Antmicro")
             self.assertEqual(res["carrier"]["value"]["id"], "antmicro,jetson-orin-baseboard")
             self.assertEqual(len(res["eeproms"]), 1)
+            self.assertEqual(res["eeproms"][0]["path"], "/sys/bus/i2c/devices/0-0050/eeprom")
             self.assertEqual(res["eeproms"][0]["status"], "observed")
             self.assertTrue(res["eeproms"][0]["presence_only"])
 
@@ -269,6 +270,27 @@ class CarrierDiscoveryTests(unittest.TestCase):
             self.assertEqual(result["peripherals"]["pcie"], [
                 {"slot": "0000:01:00.0", "vendor": "0x10ec", "device": None, "class": None},
             ])
+
+    def test_nonstandard_sysfs_names_keep_presence_without_exporting_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = "workshop-station-26"
+            _write(root, f"/sys/bus/i2c/devices/{private}/eeprom", "")
+            _write(root, f"/sys/bus/pci/devices/{private}/vendor", "0x10ec")
+            _write(root, f"/sys/bus/usb/devices/{private}/idVendor", "046d")
+            (root / f"sys/block/{private}").mkdir(parents=True)
+            (root / f"sys/class/video4linux/{private}").mkdir(parents=True)
+
+            carrier = collect_inventory(root=root, workspace=root)["carrier"]
+            self.assertNotIn(private, json.dumps(carrier))
+            self.assertEqual(carrier["eeproms"], [
+                {"path": None, "status": "observed", "presence_only": True},
+            ])
+            for kind, field in (("pcie", "slot"), ("usb", "bus_id"),
+                                ("storage", "name"), ("video", "device")):
+                with self.subTest(kind=kind):
+                    self.assertEqual(carrier["enumeration"][kind]["value"], 1)
+                    self.assertIsNone(carrier["peripherals"][kind][0][field])
 
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:

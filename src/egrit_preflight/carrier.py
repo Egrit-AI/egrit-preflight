@@ -99,7 +99,8 @@ def _discover_eeproms(root, entries):
         eeprom_path = dev / "eeprom"
         if not eeprom_path.exists():
             continue
-        rel = "/" + str(eeprom_path.relative_to(root))
+        rel = ("/" + str(eeprom_path.relative_to(root))
+               if re.fullmatch(r"[0-9]{1,5}-[0-9a-f]{4}", dev.name) else None)
         eeproms.append({"path": rel, "status": "observed", "presence_only": True})
     return eeproms
 
@@ -115,7 +116,8 @@ def _discover_pcie(root, entries):
         vendor, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/vendor")
         device, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/device")
         cls, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/class")
-        devices.append({"slot": dev.name, "vendor": _public_id(vendor, r"0x[0-9a-fA-F]{4}"),
+        devices.append({"slot": _public_id(dev.name, r"[0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\.[0-7]"),
+                        "vendor": _public_id(vendor, r"0x[0-9a-fA-F]{4}"),
                         "device": _public_id(device, r"0x[0-9a-fA-F]{4}"),
                         "class": _public_id(cls, r"0x[0-9a-fA-F]{6}")})
     return devices
@@ -128,7 +130,8 @@ def _discover_usb(root, entries):
         pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
         if vid is None and pid is None:
             continue
-        devices.append({"bus_id": dev.name, "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
+        devices.append({"bus_id": _public_id(dev.name, r"(?:usb[0-9]{1,3}|[0-9]{1,3}-[0-9]{1,3}(?:\.[0-9]{1,3}){0,6})"),
+                        "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
                         "idProduct": _public_id(pid, r"[0-9a-fA-F]{4}")})
     return devices
 
@@ -138,7 +141,10 @@ def _discover_storage(root, entries):
     for dev in entries:
         if dev.name.startswith(("loop", "ram", "zram")):
             continue
-        devices.append({"name": dev.name})
+        name = _public_id(dev.name,
+                          r"(?:nvme[0-9]{1,5}(?:c[0-9]{1,5})?n[0-9]{1,5}|mmcblk[0-9]{1,5}(?:boot[01]|rpmb)?"
+                          r"|(?:sd|vd|xvd)[a-z]{1,3}|(?:dm-|md|nbd|sr)[0-9]{1,5})")
+        devices.append({"name": name})
     return devices
 
 
@@ -157,7 +163,7 @@ def _discover_network(root, entries):
 
 
 def _discover_video(root, entries):
-    return [{"device": dev.name} for dev in entries]
+    return [{"device": _public_id(dev.name, r"video[0-9]{1,3}")} for dev in entries]
 
 
 def _discover_dt_node_statuses(root, entries):

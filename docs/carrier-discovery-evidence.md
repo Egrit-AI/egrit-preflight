@@ -1,6 +1,6 @@
 # Interpreting carrier discovery
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 Engineering note for [#179](https://github.com/Egrit-AI/egrit-preflight/issues/179). The carrier section of `device --inventory --json` describes what the collecting process can see.
 
@@ -13,6 +13,8 @@ A recognised device-tree compatible yields a declared carrier. Conflicting recog
 Network rows retain short numbered `eth`, `wlan`, `can` and `usb` names. Other interface names are exported as `null` because they can contain site labels or MAC addresses. A row with a hidden name still represents a visible interface. Unrecognised operational states are also `null`.
 
 PCI and USB identifier fields retain their expected hexadecimal spelling. Other values are exported as `null`. Device-tree status rows retain common bus and peripheral node names with an optional hexadecimal unit address. Other names and unrecognised statuses are exported as `null`; a board-specific `fail-*` reason is exported as `fail`. The row remains visible when a field is withheld.
+
+The carrier section keeps conventional PCI slots, USB bus paths, I²C client paths, block device names and video device numbers. Other entry names appear as `null` while the device row and enumeration count remain available. In a full inventory, also review `inventory.facts.model.value`: the device tree can supply a site-specific model label.
 
 ## Synthetic profile and discovery example
 
