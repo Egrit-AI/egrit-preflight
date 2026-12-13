@@ -262,8 +262,10 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
 
     store_state = "missing"
     try:
-        if _under(root, "/nix/store").is_dir():
+        if stat.S_ISDIR(_under(root, "/nix/store").stat().st_mode):
             store_state = "observed"
+    except (FileNotFoundError, NotADirectoryError):
+        pass
     except PermissionError:
         store_state = "denied"
     except OSError:
@@ -305,7 +307,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     elif version_state == "timeout":
         overall_status = "unknown"
         overall_state = "timeout"
-    elif bin_state == "error":
+    elif bin_state == "error" or store_state == "error":
         overall_status = "unknown"
         overall_state = "error"
     elif nix_installed or nixos["detected"]:
@@ -317,6 +319,10 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     else:
         overall_status = "observed"
         overall_state = "missing"
+
+    reason = version_reason if overall_status != "observed" else None
+    if store_state == overall_state and store_state in ("denied", "error"):
+        reason = "permission denied inspecting Nix store" if store_state == "denied" else "cannot inspect Nix store"
 
     value = {
         "nix_installed": nix_installed,
@@ -335,5 +341,5 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "value": value,
         "source": "; ".join(sources),
         "status": overall_status,
-        "reason": version_reason if overall_status != "observed" else None,
+        "reason": reason,
     }

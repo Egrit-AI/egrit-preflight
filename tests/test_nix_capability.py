@@ -145,6 +145,23 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertIsNone(system["detected"])
                 link.unlink()
 
+    def test_unreadable_store_does_not_establish_nix_absence(self):
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text("ID=ubuntu\n")
+        store = self.root / "nix/store"
+        store.parent.mkdir()
+        store.symlink_to("store")
+        fact = collect_nix_capability(root=self.root)
+        self.assertEqual(fact["status"], "unknown")
+        self.assertEqual(fact["value"]["state"], "error")
+        self.assertEqual(fact["value"]["nix_store_state"], "error")
+        self.assertIsNone(fact["value"]["nix_installed"])
+
+        store.unlink()
+        absent = collect_nix_capability(root=self.root)
+        self.assertEqual(absent["value"]["nix_store_state"], "missing")
+        self.assertIs(absent["value"]["nix_installed"], False)
+
     def test_store_and_current_system_alone_do_not_establish_installation_or_os(self):
         (self.root / "nix/store").mkdir(parents=True)
         (self.root / "run/current-system").mkdir(parents=True)
