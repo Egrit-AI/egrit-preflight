@@ -8,6 +8,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import safe
+from .context import CONTAINER_MARKERS
 
 # Known NVIDIA reference carriers (carrier board IDs, distinct from module IDs like p3767/p3701)
 _NVIDIA_CARRIERS = {
@@ -219,9 +220,14 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     if carrier_info is not None:
         carrier_fact["status"] = "declared"
 
-    in_container = (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
-
-    scope = "container" if in_container else "host-or-unestablished"
+    scope = "host-or-unestablished"
+    for marker in CONTAINER_MARKERS:
+        try:
+            (root / marker).stat()
+        except OSError:
+            continue
+        scope = "container"
+        break
     sources = {
         "eeproms": ("/sys/bus/i2c/devices", _discover_eeproms),
         "pcie": ("/sys/bus/pci/devices", _discover_pcie),

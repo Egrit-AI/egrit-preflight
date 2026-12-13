@@ -292,6 +292,27 @@ class CarrierDiscoveryTests(unittest.TestCase):
                     self.assertEqual(carrier["enumeration"][kind]["value"], 1)
                     self.assertIsNone(carrier["peripherals"][kind][0][field])
 
+    def test_denied_container_marker_preserves_other_visible_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "/proc/device-tree/compatible", b"antmicro,jetson-orin-baseboard\x00")
+            original_stat = Path.stat
+
+            def stat(path, *args, **kwargs):
+                if path == root / ".dockerenv":
+                    raise PermissionError("marker unavailable")
+                return original_stat(path, *args, **kwargs)
+
+            with patch.object(Path, "stat", stat):
+                for scope in ("host-or-unestablished", "container"):
+                    with self.subTest(scope=scope):
+                        if scope == "container":
+                            _write(root, "/run/.containerenv", "")
+                        result = collect_carrier_discovery(root)
+                        self.assertEqual(result["scope"], scope)
+                        self.assertEqual(result["carrier"]["status"], "declared")
+                        self.assertEqual(result["enumeration"]["video"]["scope"], scope)
+
     def test_inventory_includes_carrier_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
