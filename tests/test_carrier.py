@@ -132,6 +132,21 @@ class CarrierDiscoveryTests(unittest.TestCase):
                 declared = collect_carrier_discovery(root)["carrier"]
                 self.assertEqual((declared["status"], declared["source"]), ("declared", fallback))
 
+    def test_sysfs_model_conflict_keeps_carrier_unknown_without_proc_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = "/sys/firmware/devicetree/base/"
+            _write(root, base + "compatible", "nvidia,p3768-0000+p3767-0005")
+            model = _write(root, base + "model", "Antmicro Jetson Orin Baseboard")
+            carrier = collect_carrier_discovery(root)["carrier"]
+            self.assertEqual(carrier["reason"], "conflicting configured carrier identities")
+            self.assertIsNone(carrier["value"])
+
+            model.write_text("NVIDIA p3768-0000")
+            carrier = collect_carrier_discovery(root)["carrier"]
+            self.assertEqual(carrier["status"], "declared")
+            self.assertEqual(carrier["value"]["id"], "p3768-0000")
+
     def test_conflicting_and_partial_carrier_ids_remain_unknown(self):
         reference = "nvidia,p3768-0000+p3767-0005"
         antmicro = "antmicro,jetson-orin-baseboard"

@@ -213,6 +213,8 @@ def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     """Collect read-only, offline-safe carrier-board and peripheral evidence."""
     root = Path(root)
     model, _ = _read_text(root, "/proc/device-tree/model")
+    if model is None:
+        model, _ = _read_text(root, "/sys/firmware/devicetree/base/model")
     compatibles, compat_src, read_error = _read_compatible(root)
 
     carrier_info, reason = _identify_carrier(model, compatibles)
