@@ -136,13 +136,19 @@ def _query_nix_version(runner, nix_bin):
     return match.group(1), "observed", None
 
 
-def _detect_nixos(root):
-    """Detect NixOS separately from Nix installation."""
+def read_os_release(root):
+    """Read the local release file, falling back to the vendor file only when missing."""
     release_path = "/etc/os-release"
     os_release, os_err = _read_text(root, release_path)
     if os_err == "missing":
         release_path = "/usr/lib/os-release"
         os_release, os_err = _read_text(root, release_path)
+    return os_release, os_err, release_path
+
+
+def _detect_nixos(root):
+    """Detect NixOS separately from Nix installation."""
+    os_release, os_err, release_path = read_os_release(root)
     identifiers = [line[3:].strip() for line in (os_release or "").splitlines() if line.startswith("ID=")]
     nixos_id = None
     if len(identifiers) == 1:

@@ -10,7 +10,7 @@ from . import safe
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
-from .nix import collect_nix_capability
+from .nix import collect_nix_capability, read_os_release
 from .runner import run
 from .network import check_network_hosts
 
@@ -75,10 +75,10 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     }
     model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
     facts["model"] = _fact(safe.as_str(model) if model else None, "/proc/device-tree/model")
-    os_release = _read(root, "/etc/os-release")
-    os_match = re.search(r'^PRETTY_NAME=(?:"([^"\n]+)"|([^\n]+))$', os_release, re.MULTILINE)
+    os_release, _, release_path = read_os_release(root)
+    os_match = re.search(r'^PRETTY_NAME=(?:"([^"\n]+)"|([^\n]+))$', os_release or "", re.MULTILINE)
     os_name = (os_match.group(1) or os_match.group(2)) if os_match else None
-    facts["os"] = _fact(safe.as_str(os_name), "/etc/os-release")
+    facts["os"] = _fact(safe.as_str(os_name), release_path)
     memory = _read(root, "/proc/meminfo")
     for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable"),
                        ("swap_total_bytes", "SwapTotal")):
