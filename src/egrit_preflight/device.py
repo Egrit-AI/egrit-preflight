@@ -20,9 +20,14 @@ def package_version(runner, pattern):
                 "reason": "package query failed, timed out or was truncated"}
     versions = set()
     for line in result.stdout.splitlines():
-        match = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)+)(?:[-+][\w.+~:-]+)?", line)
-        if match:
-            versions.add(match.group(1))
+        status, _, version = line.partition("\t")
+        if not re.fullmatch(r"\S+ ok installed", status):
+            continue
+        match = re.fullmatch(r"(?:\d+:)?(\d+(?:\.\d+)+)(?:[-+][\w.+~:-]+)?", version)
+        if not match:
+            return {"value": None, "source": source, "status": "unknown",
+                    "reason": "an installed package has an unrecognised version"}
+        versions.add(match.group(1))
     value = next(iter(versions)) if len(versions) == 1 else None
     return {"value": value, "source": source, "status": "observed" if value is not None else "unknown",
             "reason": None if value is not None else "no installed version or multiple installed versions"}
