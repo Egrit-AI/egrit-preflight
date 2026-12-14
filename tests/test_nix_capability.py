@@ -88,6 +88,29 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertIs(os_record["detected"], False)
         self.assertEqual(os_record["state"], "missing")
 
+    def test_vendor_os_release_fallback_preserves_etc_precedence(self):
+        vendor = self.root / "usr/lib/os-release"
+        vendor.parent.mkdir(parents=True)
+        vendor.write_text("ID=nixos\n")
+        fact = collect_nix_capability(root=self.root)
+        self.assertIs(fact["value"]["nixos"]["detected"], True)
+        self.assertIn("/usr/lib/os-release", fact["source"])
+
+        override = self.root / "etc/os-release"
+        override.parent.mkdir()
+        for content, expected in (("ID=ubuntu\n", False), ("ID=\n", None)):
+            with self.subTest(content=content):
+                override.write_text(content)
+                fact = collect_nix_capability(root=self.root)
+                self.assertIs(fact["value"]["nixos"]["detected"], expected)
+                self.assertNotIn("/usr/lib/os-release", fact["source"])
+
+        override.unlink()
+        override.mkdir()
+        fact = collect_nix_capability(root=self.root)
+        self.assertIsNone(fact["value"]["nixos"]["detected"])
+        self.assertNotIn("/usr/lib/os-release", fact["source"])
+
     def test_nix_on_non_nixos(self):
         self._make_nix_bin("/nix/var/nix/profiles/default/bin/nix")
         (self.root / "nix/store").mkdir(parents=True)

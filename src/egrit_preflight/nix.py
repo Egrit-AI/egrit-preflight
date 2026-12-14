@@ -138,7 +138,11 @@ def _query_nix_version(runner, nix_bin):
 
 def _detect_nixos(root):
     """Detect NixOS separately from Nix installation."""
-    os_release, os_err = _read_text(root, "/etc/os-release")
+    release_path = "/etc/os-release"
+    os_release, os_err = _read_text(root, release_path)
+    if os_err == "missing":
+        release_path = "/usr/lib/os-release"
+        os_release, os_err = _read_text(root, release_path)
     identifiers = [line[3:].strip() for line in (os_release or "").splitlines() if line.startswith("ID=")]
     nixos_id = None
     if len(identifiers) == 1:
@@ -205,7 +209,7 @@ def _detect_nixos(root):
         "active_system_path": current_system_path,
         "referenced_system_generation": referenced_generation,
         "active_system_state": current_system_state,
-    }
+    }, release_path
 
 
 def _unique_fields(pairs):
@@ -275,7 +279,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     version_state = bin_state
     version_reason = None
     live_root = root == Path("/")
-    sources = ["/etc/os-release", "/run/current-system"]
+    nixos, release_path = _detect_nixos(root)
+    sources = [release_path, "/run/current-system"]
     if nix_bin and bin_state == "observed":
         if live_root and nix_bin in NIX_SEARCH_PATHS:
             version, version_state, version_reason = _query_nix_version(runner, nix_bin)
@@ -292,7 +297,6 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     elif bin_state == "error":
         version_reason = "could not inspect nix binary locations"
 
-    nixos = _detect_nixos(root)
     scope = _detect_scope(root)
     flake_lock = inspect_flake_lock(flake_lock_path)
 
