@@ -1,0 +1,16 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "egrit-preflight",
+  "owner": {
+    "name": "Neul Space Ltd",
+    "url": "https://github.com/Egrit-AI"
+  },
+  "description": "The egrit-preflight repository as a Claude Code plugin marketplace: one plugin that teaches an agent to run the egrit-preflight CLI safely and report what it observed.",
+  "plugins": [
+    {
+      "name": "egrit-preflight",
+      "source": "./plugin",
+      "description": "A skill and a /preflight command for checking a machine, container image or NVIDIA Jetson board with the egrit-preflight CLI, keeping observed, declared and unknown apart."
+    }
+  ]
+}
