@@ -35,6 +35,19 @@ class DeviceRuntimeTests(unittest.TestCase):
                          {"source": "dpkg-query cuda-cudart-*", "status": "observed", "reason": None})
         self.assertEqual(record["status"], "declared")
 
+    def test_unrecognised_installed_cuda_version_prevents_a_single_version_claim(self):
+        query, installed = CUDA
+        for status, expected in (("hold ok installed", None), ("deinstall ok config-files", "12.6.68")):
+            for reverse in (False, True):
+                with self.subTest(status=status, reverse=reverse):
+                    rows = [installed.stdout.strip(), f"{status}\t13.0~rc1-1"]
+                    output = "\n".join(reversed(rows) if reverse else rows)
+                    record = device_record([JETPACK, (query, ok(output)), TENSORRT])
+                    self.assertEqual(record["runtimes"]["cuda"], expected)
+                    fact = record["runtime_sources"]["cuda"]
+                    self.assertEqual(fact["status"], "unknown" if expected is None else "observed")
+                    self.assertEqual(record["runtimes"]["tensorrt"], "10.3.0.30")
+
     def test_unread_runtimes_are_null_with_a_reason(self):
         record = device_record([JETPACK])
         self.assertEqual(record["runtimes"], {"cuda": None, "tensorrt": None})
