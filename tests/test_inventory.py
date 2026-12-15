@@ -60,12 +60,18 @@ class InventoryTests(unittest.TestCase):
                 (None, "NixOS fixture", "/usr/lib/os-release", True),
                 ('ID=ubuntu\nPRETTY_NAME="Ubuntu fixture"\n', "Ubuntu fixture", "/etc/os-release", False),
                 ("ID=ubuntu\n", None, "/etc/os-release", False),
+                ("ID=nixos\nPRETTY_NAME='NixOS fixture'\n", "NixOS fixture", "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME=""\n', None, "/etc/os-release", True),
+                ("ID=nixos\nPRETTY_NAME=''\n", None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS \\"Lab\\""\n', 'NixOS "Lab"', "/etc/os-release", True),
             ):
                 with self.subTest(content=content):
                     if content is not None:
                         override.write_text(content)
                     facts = collect_inventory(FakeRunner([]), root)["inventory"]["facts"]
                     self.assertEqual((facts["os"]["value"], facts["os"]["source"]), (name, source))
+                    self.assertEqual(facts["os"]["status"], "observed" if name else "unknown")
                     self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
 
     def test_conflicting_and_removed_packages_stay_unknown(self):

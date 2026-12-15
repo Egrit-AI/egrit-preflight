@@ -28,6 +28,24 @@ def _read(root, path):
         return ""
 
 
+def _os_display_name(release):
+    """Read PRETTY_NAME without treating shell quoting as observed text."""
+    for line in (release or "").splitlines():
+        if not line.startswith("PRETTY_NAME="):
+            continue
+        value = line.partition("=")[2].strip()
+        if value.startswith("'"):
+            match = re.fullmatch(r"'([^']*)'", value)
+            return (match.group(1) or None) if match else None
+        if value.startswith('"'):
+            match = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', value)
+            if not match:
+                return None
+            value = re.sub(r'\\(["\\$`])', r'\1', match.group(1))
+        return value or None
+    return None
+
+
 def _memory_bytes(text, field):
     prefix = field + ":"
     records = [line[len(prefix):] for line in text.replace("\r\n", "\n").split("\n")
@@ -76,8 +94,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
     facts["model"] = _fact(safe.as_str(model) if model else None, "/proc/device-tree/model")
     os_release, _, release_path = read_os_release(root)
-    os_match = re.search(r'^PRETTY_NAME=(?:"([^"\n]+)"|([^\n]+))$', os_release or "", re.MULTILINE)
-    os_name = (os_match.group(1) or os_match.group(2)) if os_match else None
+    os_name = _os_display_name(os_release)
     facts["os"] = _fact(safe.as_str(os_name), release_path)
     memory = _read(root, "/proc/meminfo")
     for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable"),
