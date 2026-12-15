@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import mock_open, patch
 
 from egrit_preflight import cli
-from egrit_preflight.device import inspect_device
+from egrit_preflight import observe
+from egrit_preflight.device import inspect_device, package_version
 from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner, ok
 
@@ -47,6 +48,28 @@ class DeviceTests(unittest.TestCase):
                     record = inspect_device(runner)
                 self.assertEqual(record["software"], {"jetson_linux": "36.5.2", "jetpack": expected})
                 self.assertEqual(record["status"], "declared")
+
+    def test_reads_a_jetpack_version_with_a_plus_build_suffix(self):
+        # JetPack 6 packages carry the build number in a "+bNN" suffix, e.g. 6.2+b77.
+        for output, expected in (
+            ("install ok installed\t6.2+b77", "6.2"),
+            ("install ok installed\t6.2.1+b38", "6.2.1"),
+            ("install ok installed\t1:6.2+b77", "6.2"),
+            ("install ok installed\t6.2~rc1+b3", "6.2"),
+        ):
+            with self.subTest(output=output):
+                record = self.read("# R36 (release), REVISION: 5.2,", output)
+                self.assertEqual(record["software"], {"jetson_linux": "36.5.2", "jetpack": expected})
+
+    def test_a_plus_build_suffix_keeps_the_runtime_versions_readable(self):
+        fact = package_version(FakeRunner([(("dpkg-query",), ok("install ok installed\t12.6.68+b1"))]), "cuda-cudart-*")
+        self.assertEqual(fact["value"], "12.6.68")
+        self.assertEqual(fact["status"], "observed")
+
+    def test_the_observe_pattern_reads_a_plus_build_suffix(self):
+        match = observe.JETPACK.fullmatch("install ok installed\t6.2+b77")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), "6.2")
 
     def test_no_sources(self):
         for release in (None, "# R36 (release), REVISION: 5.invalid,"):
