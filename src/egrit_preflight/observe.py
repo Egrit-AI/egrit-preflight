@@ -24,7 +24,7 @@ from .runner import run
 from . import outcomes as o
 
 RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
-JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
+JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:[-+~][\w.+~:-]+)?")
 RELEASE_FILE = "/etc/nv_tegra_release"
 # Disk filesystems a device's own root partition can carry. Overlay, tmpfs and other pseudo filesystems never qualify.
 BLOCK_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs")
