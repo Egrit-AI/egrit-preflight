@@ -176,7 +176,7 @@ def _workload_manifest_check(workload, platform, expected):
         record = None
     if not isinstance(record, dict) or record.get("format") != assessment_v2.WORKLOAD_FORMAT:
         return "unknown", "Manifest selection requires a bounded target-workload/2 record"
-    assessment_v2._workload(record)
+    assessment_v2.validate_workload(record)
     for child in record["manifests"]:
         if child["platform"] == platform:
             if child["digest"] != expected:

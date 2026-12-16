@@ -147,6 +147,15 @@ class PipelineTest(unittest.TestCase):
             doc["workload_digest"] = pipeline.digest(self.workload)
         self.assertEqual(self.run_assessment()["decision"], "reject")
 
+    def test_manifest_selection_uses_the_public_workload_validator(self):
+        # The pipeline's workload/2 reading must follow assessment_v2's public validator, not a copy.
+        from unittest.mock import patch
+        from egrit_preflight import assessment_v2
+        self.assertIs(assessment_v2._workload, assessment_v2.validate_workload)
+        with patch.object(assessment_v2, "validate_workload", side_effect=ValueError("validator called")):
+            with self.assertRaisesRegex(ValueError, "validator called"):
+                self.run_assessment()
+
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
         with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):
