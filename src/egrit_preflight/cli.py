@@ -175,8 +175,8 @@ def build_parser():
     vf.add_argument("--trust-roots", required=True, help="JSON file of key ids to public keys and their roles")
     vf.add_argument("--json", action="store_true", help="print the answer as JSON")
 
-    val = sub.add_parser("validate", help="check a saved Preflight evidence JSON file offline")
-    val.add_argument("file", metavar="FILE", help="a local regular evidence JSON file (not standard input)")
+    val = sub.add_parser("validate", help="check saved Preflight JSON, archive or native capture paste offline")
+    val.add_argument("file", metavar="FILE", help="a local regular JSON, archive or native capture paste file")
     val.add_argument("--reference-sha256", metavar="PIN",
                      help="independently supplied reference digest, only for a version 2 target assessment")
     val.add_argument("--json", action="store_true", help="print the validation result as JSON")
