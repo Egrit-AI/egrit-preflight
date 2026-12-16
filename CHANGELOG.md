@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- A Claude Code plugin in `plugin/` (a skill and a `/preflight` command, instructions only) and a marketplace
+  manifest in `.claude-plugin/`, kept in step with the CLI by `tests/test_plugin.py`. Not yet announced or listed.
 - Device inventory and observation now read JetPack package versions with a `+` build suffix.
   A synthetic `6.2+b77` package reports JetPack `6.2` for engine comparison. Inference still requires hardware (#200).
   Runtime inventory reports an unknown version when any matching installed package has an unrecognised version.
