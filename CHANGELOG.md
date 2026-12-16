@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- The draft pipeline assessor compares minimum memory in bytes. Other requested resource
+  names keep the resource check unknown until their units and comparison rules are defined (#157).
+
 - A Claude Code plugin in `plugin/` (a skill and a `/preflight` command, instructions only) and a marketplace
   manifest in `.claude-plugin/`, kept in step with the CLI by `tests/test_plugin.py`. Not yet announced or listed.
 - Device inventory and observation now read JetPack package versions with a `+` build suffix.

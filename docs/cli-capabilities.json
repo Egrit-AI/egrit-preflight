@@ -441,6 +441,89 @@
         }
       ]
     },
+    "pipeline": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--workload"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--config"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--declaration"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--facts"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--declaration-pin"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--facts-pin"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--expected-manifest"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--expected-platform"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--expected-target"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
     "report": {
       "options": [
         {

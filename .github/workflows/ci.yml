@@ -74,6 +74,11 @@ jobs:
           /tmp/clean/bin/egrit-preflight --version
           /tmp/clean/bin/egrit-preflight doctor || test $? -le 1
           /tmp/clean/bin/egrit-preflight doctor --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['schema_version']=='1'"
+      - name: Exercise offline pipeline assessment from the installed wheel
+        run: |
+          suite="$PWD/tests"
+          cd "$(mktemp -d)"
+          /tmp/clean/bin/python -I -m unittest discover -s "$suite" -p test_pipeline_cli.py -v
       - name: Verify installed wheel with and without its signature extra
         if: matrix.os == 'ubuntu-latest'
         run: |
