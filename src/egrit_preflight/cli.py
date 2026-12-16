@@ -1,5 +1,5 @@
 """Command line. Exit codes: 0 no FAIL; 1 at least one FAIL; 2 usage error or consent not given;
-3 (only with --strict) no FAIL but UNKNOWN present, or device --observe refused; 4 internal error (the tool failed, there is no result);
+3 unresolved pipeline decision, strict UNKNOWN, or device --observe refused; 4 internal error (the tool failed, there is no result);
 130 interrupted."""
 
 import argparse
