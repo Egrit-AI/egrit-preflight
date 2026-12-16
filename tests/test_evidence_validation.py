@@ -301,3 +301,68 @@ class CaptureManifestValidationTests(unittest.TestCase):
         self.assertEqual(validate_evidence(encode(manifest)),
                          {"valid": False, "kind": "capture-manifest", "version": None,
                           "code": "unsupported_version"})
+
+
+class ArchiveAndTargetRecordValidationTests(unittest.TestCase):
+    def test_valid_and_invalid_standalone_target_record(self):
+        from pathlib import Path as _Path
+        from egrit_preflight import evidence_validation
+        sample = (_Path(__file__).resolve().parent.parent / "src" / "egrit_preflight" / "targets" / "jetpack-6.2.json").read_bytes()
+        self.assertEqual(
+            evidence_validation.validate_evidence(sample),
+            {"valid": True, "kind": "target-record", "version": "1", "code": None},
+        )
+        self.assertEqual(
+            evidence_validation.validate_evidence(sample, expected_reference_sha256="sha256:" + "0" * 64),
+            {"valid": False, "kind": "target-record", "version": "1", "code": "unexpected_reference_pin"},
+        )
+        bad = b'{"name": "", "architecture": "aarch64", "software": {}, "runtimes": {}, "status": "declared", "sources": []}'
+        self.assertEqual(
+            evidence_validation.validate_evidence(bad),
+            {"valid": False, "kind": "target-record", "version": "1", "code": "invalid_evidence"},
+        )
+
+    def test_valid_and_unsafe_archives(self):
+        import io, tarfile, zipfile
+        from egrit_preflight import evidence_validation
+
+        # Valid zip
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("manifest.json", "{}")
+        self.assertEqual(
+            evidence_validation.validate_evidence(zbuf.getvalue()),
+            {"valid": True, "kind": "archive", "version": "1", "code": None},
+        )
+
+        # Path traversal zip
+        zbad = io.BytesIO()
+        with zipfile.ZipFile(zbad, "w") as zf:
+            zf.writestr("../escape.txt", "x")
+        self.assertEqual(
+            evidence_validation.validate_evidence(zbad.getvalue()),
+            {"valid": False, "kind": "archive", "version": "1", "code": "invalid_evidence"},
+        )
+
+        # Valid tar.gz
+        tbuf = io.BytesIO()
+        with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+            info = tarfile.TarInfo("a.txt")
+            info.size = 2
+            tf.addfile(info, io.BytesIO(b"hi"))
+        self.assertEqual(
+            evidence_validation.validate_evidence(tbuf.getvalue()),
+            {"valid": True, "kind": "archive", "version": "1", "code": None},
+        )
+
+        # Symlink in tar
+        tbad = io.BytesIO()
+        with tarfile.open(fileobj=tbad, mode="w:gz") as tf:
+            info = tarfile.TarInfo("link")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            tf.addfile(info)
+        self.assertEqual(
+            evidence_validation.validate_evidence(tbad.getvalue()),
+            {"valid": False, "kind": "archive", "version": "1", "code": "invalid_evidence"},
+        )
