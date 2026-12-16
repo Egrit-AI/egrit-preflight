@@ -10,6 +10,8 @@ repository; entries after it refer to this repository.
 - Breaking: a pipeline declaration or facts document whose bytes disagree with its expected digest, or that binds
   other workload or configuration bytes, is now refused (exit 2, no assessment; `ValueError` from the API) instead of
   reported as `reject`, so untrustworthy evidence is never read as an incompatibility (#157).
+- `docs/pipeline.md` now states the existing rule: input tensors and stage lists must match exactly, while extra
+  runtime dependencies or resources in the facts impose nothing. No behaviour change (#157).
 - The README and `llms.txt` say how to install and use the Claude Code plugin.
 - Inventory and capture optionally record a supplied flake lock digest/header and a static Nix closure path list
   with per-path presence evidence. Raw input paths and lock contents are omitted. This does not establish closure

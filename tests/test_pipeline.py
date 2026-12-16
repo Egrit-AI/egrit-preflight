@@ -116,6 +116,17 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(self.run_assessment()["decision"], "reject")
                 self.facts[field] = old
 
+    def test_extras_inputs_exact_dependencies_and_resources_lenient(self):
+        # docs/pipeline.md: inputs match exactly; extra runtime facts impose nothing.
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        self.facts["runtime_dependencies"]["cuda"] = "12.6"
+        self.facts["resources"]["gpu_count"] = 1
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        self.facts["inputs"]["mask"] = {"dtype": "uint8", "shape": [1, 1, 64, 64], "layout": "NCHW"}
+        report = self.run_assessment()
+        self.assertEqual(report["decision"], "reject")
+        self.assertEqual(next(c for c in report["checks"] if c["id"] == "inputs")["outcome"], "mismatch")
+
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
         with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):
