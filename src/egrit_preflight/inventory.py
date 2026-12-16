@@ -82,7 +82,7 @@ def _opencv_build(runner):
 
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
-                      check_sudo=False, context_hooks=None, check_network=False):
+                      check_sudo=False, context_hooks=None, check_network=False, flake_lock_path=None, closure_path=None):
     runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
     record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
@@ -124,7 +124,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
     if check_network:
         facts["network"] = check_network_hosts(runner)
-    facts["nix"] = collect_nix_capability(runner=runner, root=root)
+    facts["nix"] = collect_nix_capability(runner=runner, root=root, flake_lock_path=flake_lock_path,
+                                          closure_path=closure_path)
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
     record["environment"] = environment(root)

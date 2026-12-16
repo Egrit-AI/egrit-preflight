@@ -73,6 +73,13 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(data["output"], {"directory": "unprobed/bundle", "directory_is_template": False,
                                          "directory_checked": False, "paste": True})
 
+    def test_supplied_nix_inputs_are_previewed_without_reading_or_sharing_paths(self):
+        data = self.preview("--flake-lock", "/private/site/flake.lock",
+                            "--nix-closure", "/private/site/closure.txt")
+        self.assertIn("flake.lock", data["steps"][0]["intent"])
+        self.assertIn("Nix store paths", data["steps"][0]["intent"])
+        self.assertNotIn("/private/site", json.dumps(data))
+
     def test_unpinned_or_malformed_image_stays_skipped(self):
         for image in ("ubuntu:latest", "bad reference@sha256:" + "1" * 64, "ubuntu:24.04@sha256:short"):
             with self.subTest(image=image):

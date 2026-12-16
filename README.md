@@ -335,6 +335,28 @@ for the library used by that executable. The runner waits up to five seconds for
 Draining stdout and stderr can take additional time. Missing or ambiguous CUDA settings stay unknown. The
 query runs no GPU workload and retains only the parsed version and build setting.
 
+**Optional Nix evidence (#197).** Inventory separates visible Nix installation from NixOS identity;
+it does not qualify a NixOS Jetson target. Supply a local lock and an operator-exported list of workload store
+paths to include their static evidence in the existing inventory format. If the current-system link directly
+references a canonical store path, its path digest is recorded as a reference only, not as proof of the running
+system or its contents:
+
+```sh
+egrit-preflight device --inventory --flake-lock flake.lock --nix-closure closure.txt --json
+egrit-preflight capture --flake-lock flake.lock --nix-closure closure.txt --paste
+```
+
+The lock receipt hashes the exact input bytes and checks only its JSON header (not the dependency graph).
+The closure list is UTF-8/ASCII text containing one absolute canonical `/nix/store/<hash>-<name>` path per
+line, with no duplicate paths, at most 1 MiB and 1,024 entries. Preflight does not generate or resolve the
+list. It hashes the list and each listed path, without printing their names or reading store contents.
+It distinguishes present regular files/directories, missing, denied, error and ambiguous (including symlinks).
+Even if every listed path is present, closure completeness, store database validity, content identity, signature
+trust and offline execution remain unverified. The records describe only the filesystem visible to the process.
+Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with `device --inventory --strict`.
+Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
+privileged command or deployment is requested. This is static inspection, not a network-denied execution test.
+
 The additional `inventory` object has a collection timestamp and collection context. A detected container is
 labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
 its installation. The command reads fixed local files and bounded package/power-mode queries. With

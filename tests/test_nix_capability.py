@@ -1,6 +1,7 @@
 """CPU-only unit tests for read-only Nix and NixOS capability discovery (#197)."""
 
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -9,8 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from egrit_preflight import cli
 from egrit_preflight.inventory import collect_inventory
-from egrit_preflight.nix import collect_nix_capability, inspect_flake_lock
+from egrit_preflight.evidence_validation import validate_evidence
+from egrit_preflight.nix import collect_nix_capability, inspect_flake_lock, inspect_closure_paths
+from tests.fakes import FakeRunner
 from tests.test_capture import Session
 
 
@@ -167,6 +171,22 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertNotIn(target, json.dumps(fact))
                 self.assertIsNone(system["detected"])
                 link.unlink()
+
+    def test_direct_system_link_identity_does_not_claim_a_live_target(self):
+        link = self.root / "run/current-system"
+        link.parent.mkdir()
+        target = "/nix/store/" + "0" * 32 + "-private-system"
+        link.symlink_to(target)
+        fact = collect_nix_capability(root=self.root)
+        record = fact["value"]["nixos"]
+        self.assertEqual(record["referenced_system_store_path_sha256"], hashlib.sha256(target.encode()).hexdigest())
+        self.assertIsNone(record["referenced_system_generation"])
+        self.assertIsNone(record["detected"])
+        self.assertNotIn("private", json.dumps(fact))
+        link.unlink()
+        link.symlink_to(target + "/bin/nix")
+        record = collect_nix_capability(root=self.root)["value"]["nixos"]
+        self.assertIsNone(record["referenced_system_store_path_sha256"])
 
     def test_unreadable_store_does_not_establish_nix_absence(self):
         (self.root / "etc").mkdir()
@@ -417,6 +437,156 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
                 self.assertNotIn(str(path), json.dumps(result))
                 self.assertNotIn("node_count", result)
+
+    def test_supplied_closure_reports_static_presence_and_missing_without_paths(self):
+        first = "/nix/store/" + "0" * 32 + "-private-workload"
+        second = "/nix/store/" + "1" * 32 + "-private-runtime"
+        manifest = self.root / "private-list.txt"
+        payload = (second + "\n" + first + "\n").encode()
+        manifest.write_bytes(payload)
+        local = self.root / first.lstrip("/")
+        local.mkdir(parents=True)
+        with patch("egrit_preflight.nix.run", side_effect=AssertionError("ran Nix")):
+            result = inspect_closure_paths(manifest, self.root)
+        self.assertEqual(result["state"], "incomplete")
+        self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(result["entries"], [
+            {"path_sha256": hashlib.sha256(path.encode()).hexdigest(), "state": state}
+            for path, state in ((first, "present"), (second, "missing"))
+        ])
+        self.assertIsNone(result["closure_complete"])
+        self.assertFalse(result["byte_identity_verified"])
+        self.assertFalse(result["execution_verified"])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertEqual(result, inspect_closure_paths(manifest, self.root))
+
+        (self.root / second.lstrip("/")).touch()
+        all_present = inspect_closure_paths(manifest, self.root)
+        self.assertEqual(all_present["state"], "observed")
+        self.assertTrue(all(row["state"] == "present" for row in all_present["entries"]))
+        self.assertIsNone(all_present["closure_complete"])
+        self.assertFalse(all_present["byte_identity_verified"])
+
+    def test_closure_rejects_malformed_lists_before_store_lookups(self):
+        path = "/nix/store/" + "0" * 32 + "-private"
+        manifest = self.root / "closure.txt"
+        for payload in (b"", b"not-a-store-path", (path + "/bin/exe").encode(),
+                        (path + "\n" + path).encode(), (path + "\n\n").encode(),
+                        (path + "\r").encode(), b"\xff", b"x" * (1024 * 1024 + 1),
+                        ("\n".join("/nix/store/" + "0" * 32 + "-path" + str(i)
+                                    for i in range(1025))).encode()):
+            with self.subTest(payload=payload[:70]), patch("egrit_preflight.nix._under",
+                                                           side_effect=AssertionError("looked up store path")):
+                manifest.write_bytes(payload)
+                result = inspect_closure_paths(manifest, self.root)
+                self.assertEqual(result["state"], "error")
+                self.assertEqual(result["entries"], [])
+                self.assertNotIn("private", json.dumps(result))
+        self.assertEqual(inspect_closure_paths(self.root / "missing", self.root)["state"], "missing")
+        self.assertEqual(inspect_closure_paths(self.root, self.root)["state"], "error")
+        for invalid in ("-", "https://example.invalid/closure", "//example.invalid/closure", ""):
+            with patch("egrit_preflight.safe.read_small_file", side_effect=AssertionError("read non-local input")):
+                self.assertEqual(inspect_closure_paths(invalid, self.root)["state"], "error")
+                self.assertEqual(inspect_flake_lock(invalid)["state"], "error")
+
+    def test_closure_unknown_for_unreadable_or_redirected_entries(self):
+        store_path = "/nix/store/" + "0" * 32 + "-private"
+        manifest = self.root / "closure.txt"
+        manifest.write_text(store_path + "\n")
+        local = self.root / store_path.lstrip("/")
+        local.parent.mkdir(parents=True)
+        local.symlink_to("/private/possibly-external")
+        result = inspect_closure_paths(manifest, self.root)
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["entries"][0]["state"], "ambiguous")
+        local.unlink()
+        original = Path.lstat
+        for error, expected in ((PermissionError, "denied"), (OSError, "error")):
+            def lookup(path, *args, **kwargs):
+                if path == local:
+                    raise error("private diagnostic")
+                return original(path, *args, **kwargs)
+            with self.subTest(expected=expected), patch.object(Path, "lstat", lookup):
+                result = inspect_closure_paths(manifest, self.root)
+                self.assertEqual(result["state"], "unknown")
+                self.assertEqual(result["entries"][0]["state"], expected)
+                self.assertNotIn("private", json.dumps(result))
+        local.parent.rmdir()
+        local.parent.symlink_to("/nix/store")
+        result = inspect_closure_paths(manifest, self.root)
+        self.assertEqual(result["entries"][0]["state"], "ambiguous")
+        self.assertEqual(result["state"], "unknown")
+
+    def test_operator_inputs_through_device_inventory_cli(self):
+        lock = self.root / "private.lock"
+        lock.write_text('{"version":7,"root":"root","nodes":{"root":{}}}')
+        closure = self.root / "private-paths"
+        store_path = "/nix/store/" + "0" * 32 + "-private"
+        closure.write_text(store_path + "\n")
+        self._make_nix_bin()
+        def fixture_inventory(**kwargs):
+            record = collect_inventory(root=self.root, **kwargs)
+            # Isolate strict status of these two inputs from unrelated CPU-only
+            # unknown JetPack/driver facts; do not edit nested Nix observations.
+            for fact in record["inventory"]["facts"].values():
+                fact["status"] = "observed"
+            return record
+
+        def run(*args):
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(cli, "collect_inventory", side_effect=fixture_inventory):
+                code = cli.main(["device", *args], out=out, err=err, runner=FakeRunner([]))
+            return code, out.getvalue(), err.getvalue()
+
+        options = ("--flake-lock", str(lock), "--nix-closure", str(closure))
+        for flag in ("--json", "--observe"):
+            code, out, err = run(flag, *options)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("inventory" if flag == "--json" else "stands alone", err)
+
+        code, out, err = run("--inventory", "--json", "--strict", *options)
+        self.assertEqual((code, err), (3, ""))
+        fact = json.loads(out)["inventory"]["facts"]["nix"]
+        self.assertEqual(fact["value"]["flake_lock"]["state"], "observed")
+        self.assertEqual(fact["value"]["closure"]["state"], "incomplete")
+        self.assertNotIn("private", json.dumps(fact))
+        (self.root / store_path.lstrip("/")).mkdir(parents=True)
+        code, _, err = run("--inventory", "--json", "--strict", *options)
+        self.assertEqual((code, err), (0, ""))
+        lock.write_text("{broken")
+        code, out, err = run("--inventory", "--json", "--strict", *options)
+        self.assertEqual((code, err), (3, ""))
+        lock_record = json.loads(out)["inventory"]["facts"]["nix"]["value"]["flake_lock"]
+        self.assertEqual(lock_record["state"], "error")
+        self.assertEqual(lock_record["scope"], "digest-only")
+
+    def test_capture_replays_supplied_inputs_without_copying_contents(self):
+        with Session() as session:
+            lock = session.work / "private.lock"
+            lock.write_text('{"version":7,"root":"root","nodes":{"root":{"hidden":"private-origin"}}}')
+            closure = session.work / "private-paths"
+            store_path = "/nix/store/" + "0" * 32 + "-private-workload"
+            closure.write_text(store_path + "\n")
+            (session.root / store_path.lstrip("/")).mkdir(parents=True)
+            args = ("--flake-lock", str(lock), "--nix-closure", str(closure))
+            code, pasted, err = session.run("-d", "bundle", "--paste", *args)
+            self.assertEqual((code, err), (0, ""))
+            (session.work / "paste.txt").write_text(pasted)
+            code, _, err = session.run("--restore", "paste.txt", "-d", "restored", *args)
+            self.assertEqual(code, 2)
+            code, _, err = session.run("--restore", "paste.txt", "-d", "restored")
+            self.assertEqual((code, err), (0, ""))
+            original = session.work / "bundle/device-inventory.json"
+            restored = session.work / "restored/device-inventory.json"
+            self.assertEqual(original.read_bytes(), restored.read_bytes())
+            for member in (session.work / "bundle").iterdir():
+                self.assertEqual(member.read_bytes(), (session.work / "restored" / member.name).read_bytes())
+            validation = validate_evidence((session.work / "restored/manifest.json").read_bytes())
+            self.assertTrue(validation["valid"], validation)
+            fact = json.loads(restored.read_bytes())["inventory"]["facts"]["nix"]
+            self.assertEqual(fact["value"]["closure"]["state"], "observed")
+            self.assertEqual(fact["value"]["flake_lock"]["sha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
+            self.assertNotIn("private", json.dumps(fact))
 
     def test_capture_scopes_observed_nix_to_environment(self):
         with Session() as session:

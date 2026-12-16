@@ -137,6 +137,8 @@ def build_parser():
                              "(it can write a line to the host's security log; no other sudo command is ever run)")
     device.add_argument("--check-network", action="store_true",
                         help="with --inventory: explicitly contact four public package/registry hosts using HTTPS HEAD")
+    device.add_argument("--flake-lock", metavar="FILE", help="with --inventory: hash a supplied local flake.lock and inspect its header")
+    device.add_argument("--nix-closure", metavar="FILE", help="with --inventory: inspect static presence of a supplied list of Nix store paths")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
@@ -233,6 +235,8 @@ def build_parser():
     cap.add_argument("--workload", help="also assess this declared workload (with --assess-target)")
     cap.add_argument("--assess-target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION),
                      help="the target for --workload")
+    cap.add_argument("--flake-lock", metavar="FILE", help="include a supplied local flake.lock digest and header in inventory")
+    cap.add_argument("--nix-closure", metavar="FILE", help="include static presence evidence for a supplied list of Nix store paths")
     cap.add_argument("--paste", action="store_true",
                      help="also print the bundle as narrow, numbered, checksummed lines for copying from a console")
     cap.add_argument("--restore", metavar="FILE",
@@ -438,8 +442,8 @@ def _environment_line(env):
 
 
 def _capture_restore(args, out, err):
-    if not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
-                                  args.paste)):
+    if (not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
+                                  args.paste)) or args.flake_lock is not None or args.nix_closure is not None):
         print("usage: egrit-preflight capture --restore FILE -d NEW_DIRECTORY", file=err)
         return 2
     try:
@@ -489,6 +493,10 @@ def _capture_preview(args, steps, out):
         "engine": "Read the requested local engine and comparison records.",
         "assess": "Read and assess the requested local version 2 workload.",
     }
+    if args.flake_lock is not None:
+        descriptions["device-inventory"] += " Hash the supplied flake.lock and inspect its header."
+    if args.nix_closure is not None:
+        descriptions["device-inventory"] += " Inspect static presence of supplied Nix store paths."
     rows = [
         {"id": step, "selection": "skipped" if reason else "selected", "intent": reason or descriptions[step],
          "docker_endpoint": ("configured" if step in {"device-inventory", "device-container-readiness"}
@@ -563,7 +571,8 @@ def _capture(args, out, err, hooks):
         if reason:
             steps[step] = capturemod.not_run(reason)
         elif step == "device-inventory":
-            results[step] = collect_inventory(root=root, workspace=".", **kw)
+            results[step] = collect_inventory(root=root, workspace=".", flake_lock_path=args.flake_lock,
+                                              closure_path=args.nix_closure, **kw)
         elif step == "device-container-readiness":
             results[step] = inspect_readiness(**kw)
         elif step == "image":
@@ -790,7 +799,8 @@ def _run(args, out, err, hooks):
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
-        if args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network:
+        if (args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network
+                or args.flake_lock is not None or args.nix_closure is not None):
             print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
             return 2
         try:
@@ -829,8 +839,13 @@ def _run(args, out, err, hooks):
         if args.check_sudo and not args.inventory:
             print("--check-sudo needs --inventory", file=err or out)
             return 2
+        if (args.flake_lock is not None or args.nix_closure is not None) and not args.inventory:
+            print("--flake-lock and --nix-closure need --inventory", file=err or out)
+            return 2
         if args.inventory:
-            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, check_network=args.check_network, **kw)
+            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo,
+                                       check_network=args.check_network, flake_lock_path=args.flake_lock,
+                                       closure_path=args.nix_closure, **kw)
         else:
             record = inspect_device(**kw)
             record["environment"] = _environment(hooks)
@@ -852,6 +867,10 @@ def _run(args, out, err, hooks):
         if args.inventory:
             facts = record["inventory"]["facts"]
             unknown = any(fact["status"] == "unknown" for fact in facts.values())
+            for supplied, key in ((args.flake_lock, "flake_lock"), (args.nix_closure, "closure")):
+                if supplied is not None:
+                    result = facts["nix"]["value"].get(key)
+                    unknown = unknown or not result or result["state"] != "observed"
             if not args.json:
                 for name, fact in facts.items():
                     value = fact["value"]

@@ -2,7 +2,7 @@
 
 Discovers Nix installation separately from NixOS, host/container scope,
 architecture, Nix version, active system generation/store path where observable,
-and optional supplied flake.lock digest. Never evaluates untrusted flakes,
+and optional supplied flake.lock digest and closure path list. Never evaluates untrusted flakes,
 never fetches from the network, and never writes or runs privileged commands.
 """
 
@@ -27,6 +27,9 @@ CONTAINER_CGROUP_PATH = re.compile(
 )
 NIX_VERSION_RE = re.compile(r"^nix \(Nix\) ([0-9]+(?:\.[0-9]+)+(?:[a-zA-Z0-9._-]*)?)$")
 FLAKE_LOCK_MAX_BYTES = 1024 * 1024  # 1 MiB bounded read
+CLOSURE_MAX_BYTES = 1024 * 1024
+CLOSURE_MAX_PATHS = 1024  # Bound filesystem lookups and receipt size.
+STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
 NIX_SEARCH_PATHS = (
     "/run/current-system/sw/bin/nix",
@@ -172,6 +175,7 @@ def _detect_nixos(root):
 
     current_system_path = None
     referenced_generation = None
+    referenced_store_path_sha256 = None
     current_system_state = "missing"
     current_sys_path = _under(root, "/run/current-system")
     try:
@@ -182,6 +186,10 @@ def _detect_nixos(root):
             generation = re.fullmatch(r"/nix/var/nix/profiles/system-([1-9][0-9]{0,9})-link", target)
             if generation:
                 referenced_generation = int(generation.group(1))
+            elif STORE_PATH_RE.fullmatch(target):
+                # Match the path identity used by a supplied closure list; this
+                # does not establish that the target exists or what it contains.
+                referenced_store_path_sha256 = hashlib.sha256(target.encode("ascii")).hexdigest()
         if stat.S_ISLNK(mode) or stat.S_ISDIR(mode):
             current_system_path = "/run/current-system"
             current_system_state = "observed"
@@ -214,6 +222,7 @@ def _detect_nixos(root):
         "etc_nixos_marker": etc_nixos_exists,
         "active_system_path": current_system_path,
         "referenced_system_generation": referenced_generation,
+        "referenced_system_store_path_sha256": referenced_store_path_sha256,
         "active_system_state": current_system_state,
     }, release_path
 
@@ -229,19 +238,27 @@ def _reject_constant(_):
     raise ValueError("non-standard JSON constant")
 
 
+def _local_input(path):
+    """Refuse URI, network-share and stdin syntax; the operator supplies a local named file."""
+    path = os.fspath(path)
+    if (not path or path == "-" or path.replace("\\", "/").startswith("//")
+            or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", os.path.splitdrive(path)[1])):
+        raise ValueError("expected a local file path")
+    return path
+
+
 def inspect_flake_lock(flake_lock_path):
-    """API-only inspection of supplied bytes and header metadata; never resolve the dependency graph."""
+    """Inspect supplied bytes and header metadata; never resolve the dependency graph."""
     if flake_lock_path is None:
         return None
-    path = Path(flake_lock_path)
     try:
-        raw = safe.read_small_file(path, limit=FLAKE_LOCK_MAX_BYTES)
+        raw = safe.read_small_file(_local_input(flake_lock_path), limit=FLAKE_LOCK_MAX_BYTES)
     except FileNotFoundError:
         return {"state": "missing", "sha256": None, "reason": "flake.lock not found"}
     except PermissionError:
         return {"state": "denied", "sha256": None, "reason": "permission denied"}
-    except OSError:
-        return {"state": "error", "sha256": None, "reason": "cannot read bounded regular file"}
+    except (OSError, ValueError):
+        return {"state": "error", "sha256": None, "reason": "cannot read bounded local regular file"}
 
     digest = hashlib.sha256(raw).hexdigest()
     try:
@@ -265,7 +282,77 @@ def inspect_flake_lock(flake_lock_path):
     }
 
 
-def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None):
+def _store_path_state(root, path):
+    """One static metadata observation, never follow a final symlink or read its bytes."""
+    try:
+        mode = _under(root, path).lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except PermissionError:
+        return "denied"
+    except OSError:
+        return "error"
+    return "present" if stat.S_ISREG(mode) or stat.S_ISDIR(mode) else "ambiguous"
+
+
+def inspect_closure_paths(closure_path, root=Path("/")):
+    """Compare a supplied list of store identities with visible filesystem entries.
+
+    The list is declared, not derived from Nix. Presence is never proof that the
+    store database knows an entry, its contents match, or a closure is complete.
+    """
+    if closure_path is None:
+        return None
+    receipt = {"scope": "declared-path-list-static-presence", "sha256": None,
+               "state": "unknown", "reason": None, "entries": [],
+               "closure_complete": None, "byte_identity_verified": False,
+               "execution_verified": False}
+    try:
+        raw = safe.read_small_file(_local_input(closure_path), limit=CLOSURE_MAX_BYTES)
+    except FileNotFoundError:
+        return dict(receipt, state="missing", reason="closure list not found")
+    except PermissionError:
+        return dict(receipt, state="denied", reason="permission denied")
+    except (OSError, ValueError):
+        return dict(receipt, state="error", reason="cannot read bounded local regular file")
+    receipt["sha256"] = hashlib.sha256(raw).hexdigest()
+    try:
+        lines = raw.decode("ascii").replace("\r\n", "\n").split("\n")
+    except UnicodeDecodeError:
+        lines = []
+    if lines and lines[-1] == "":
+        lines.pop()
+    if (not lines or len(lines) > CLOSURE_MAX_PATHS or len(set(lines)) != len(lines)
+            or not all(STORE_PATH_RE.fullmatch(line) for line in lines)):
+        return dict(receipt, state="error", reason="invalid or over-limit closure path list")
+
+    # Do not follow a redirected store root, particularly when inspecting a fixture.
+    # A missing directory is conclusive for the listed names; inaccessible or
+    # non-directory/symlink roots are not.
+    root = Path(root)
+    for base in ("/nix", "/nix/store"):
+        try:
+            mode = _under(root, base).lstat().st_mode
+            store_state = "directory" if stat.S_ISDIR(mode) else "ambiguous"
+        except FileNotFoundError:
+            store_state = "missing"
+        except PermissionError:
+            store_state = "denied"
+        except OSError:
+            store_state = "error"
+        if store_state != "directory":
+            break
+
+    entries = [{"path_sha256": hashlib.sha256(path.encode("ascii")).hexdigest(),
+                "state": _store_path_state(root, path) if store_state == "directory" else store_state}
+               for path in sorted(lines)]
+    states = {entry["state"] for entry in entries}
+    state = "observed" if states == {"present"} else "incomplete" if "missing" in states else "unknown"
+    return dict(receipt, state=state, entries=entries,
+                reason=None if state == "observed" else "not every listed path was observed present")
+
+
+def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None, closure_path=None):
     """Collect bounded, read-only Nix and NixOS capability evidence."""
     root = Path(root)
     nix_bin, bin_state = _find_nix_binary(root, path_env=path_env)
@@ -305,6 +392,11 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
 
     scope = _detect_scope(root)
     flake_lock = inspect_flake_lock(flake_lock_path)
+    closure = inspect_closure_paths(closure_path, root=root)
+    if flake_lock_path is not None:
+        sources.append("supplied flake.lock")
+    if closure_path is not None:
+        sources.append("supplied closure path list; visible /nix/store metadata")
 
     nix_installed = None
     if bin_state == "observed":
@@ -345,6 +437,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "architecture": (platform.machine() or None) if live_root else None,
         "scope": scope,
         "flake_lock": flake_lock,
+        "closure": closure,
         "state": overall_state,
     }
     return {

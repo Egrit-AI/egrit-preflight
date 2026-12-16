@@ -16,7 +16,8 @@ class CliCapabilitiesTests(unittest.TestCase):
         commands = describe()["commands"]
         for name, flags in (
             ("report", ("--dry-run", "--smoke", "--yes", "--output", "-o")),
-            ("capture", ("--dry-run", "--restore", "--json", "--directory", "-d")),
+            ("capture", ("--dry-run", "--restore", "--json", "--directory", "-d", "--flake-lock", "--nix-closure")),
+            ("device", ("--inventory", "--flake-lock", "--nix-closure")),
             ("validate", ("--reference-sha256", "--json")),
         ):
             with self.subTest(command=name):
