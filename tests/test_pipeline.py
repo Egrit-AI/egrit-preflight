@@ -127,6 +127,26 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(report["decision"], "reject")
         self.assertEqual(next(c for c in report["checks"] if c["id"] == "inputs")["outcome"], "mismatch")
 
+    def test_variant_only_platform_difference_is_unknown(self):
+        for listed, expected in (("linux/arm64/v8", "linux/arm64"), ("linux/arm64", "linux/arm64/v8")):
+            with self.subTest(listed=listed):
+                self.workload_record["manifests"] = [{"platform": listed, "digest": self.manifest}]
+                self.workload = raw(self.workload_record)
+                for doc in (self.declaration, self.facts):
+                    doc["workload_digest"] = pipeline.digest(self.workload)
+                    doc["platform"] = expected
+                report = self.run_assessment()
+                check = next(c for c in report["checks"] if c["id"] == "workload_manifest")
+                self.assertEqual(check["outcome"], "unknown")
+                self.assertIn(listed, check["reason"])
+                self.assertEqual(report["decision"], "unresolved")
+        # A different architecture is still a contradiction.
+        self.workload_record["manifests"] = [{"platform": "linux/amd64", "digest": self.manifest}]
+        self.workload = raw(self.workload_record)
+        for doc in (self.declaration, self.facts):
+            doc["workload_digest"] = pipeline.digest(self.workload)
+        self.assertEqual(self.run_assessment()["decision"], "reject")
+
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
         with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):

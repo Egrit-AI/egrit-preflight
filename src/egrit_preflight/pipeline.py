@@ -184,6 +184,13 @@ def _workload_manifest_check(workload, platform, expected):
             if "unknown" in platform.split("/")[:2]:
                 return "unknown", "The manifest entry lacks a known operating system or architecture"
             return "match", "The selected workload record entry matches the expected manifest digest"
+    # Same operating system and architecture, different or absent variant (linux/arm64 against
+    # linux/arm64/v8): a naming difference the caller must settle, not a verified contradiction.
+    base = platform.split("/")[:2]
+    variants = sorted(c["platform"] for c in record["manifests"] if c["platform"].split("/")[:2] == base)
+    if variants:
+        return "unknown", ("The workload record names " + ", ".join(variants) + ", not exactly " + platform
+                           + "; confirm the variant and supply that platform")
     return "mismatch", "The workload record contains no manifest for the expected platform"
 
 
