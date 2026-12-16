@@ -549,6 +549,24 @@ real Jetson needs is declared, not observed, and no release has published a kit 
 On a hosted board, a lent kit or someone else's bench, read [Testing on a board you do not control](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/a-board-you-do-not-control.md)
 first: what to bring, what to expect, how to get results off the board and how to leave it clean.
 
+## Use it from Claude Code
+
+The repository is also a Claude Code plugin marketplace. The plugin gives an agent a skill and a `/preflight` command
+for using this CLI safely. It contains instructions only: no hooks, no servers and no code, and it does not install the
+CLI itself.
+
+```text
+/plugin marketplace add Egrit-AI/egrit-preflight
+/plugin install egrit-preflight@egrit-preflight
+```
+
+`/preflight` runs the four offline checks (`--version`, `device --inventory`, `target --list --json` and
+`capture --dry-run`) and summarises what the machine is, what Preflight can do there and what would need consent or a
+physical Jetson. It pulls nothing, runs no container and makes no network connection. If the CLI is missing it stops
+and offers to install a pinned release whose SHA-256 it checks first. Asked in plain words ("will this container run
+on our Jetson?"), the skill asks before anything that goes online, runs a container or installs, never uses `sudo` or
+`--yes`, and keeps observed, declared and unknown results apart. More in [`plugin/README.md`](https://github.com/Egrit-AI/egrit-preflight/blob/main/plugin/README.md).
+
 ## Free and open source
 
 Egrit-Preflight is Apache-2.0 and copyright 2026 Neul Space Ltd (see [NOTICE](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/NOTICE)). The local CLI needs no account, no login, no subscription and no usage credits, and it
