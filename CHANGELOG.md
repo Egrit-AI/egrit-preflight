@@ -7,6 +7,9 @@ repository; entries after it refer to this repository.
 
 - Breaking: `egrit-preflight pipeline` now exits 3 for an unresolved decision by default, because unknown is not
   success. `--allow-unresolved` restores exit 0; `--strict` is still accepted and keeps exit 3 (#157).
+- Breaking: a pipeline declaration or facts document whose bytes disagree with its expected digest, or that binds
+  other workload or configuration bytes, is now refused (exit 2, no assessment; `ValueError` from the API) instead of
+  reported as `reject`, so untrustworthy evidence is never read as an incompatibility (#157).
 - The README and `llms.txt` say how to install and use the Claude Code plugin.
 - Inventory and capture optionally record a supplied flake lock digest/header and a static Nix closure path list
   with per-path presence evidence. Raw input paths and lock contents are omitted. This does not establish closure

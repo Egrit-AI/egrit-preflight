@@ -116,7 +116,7 @@ class PipelineCliTests(unittest.TestCase):
                 self.assertEqual(code, expected, extra)
                 self.assertEqual(json.loads(out)["decision"], "unresolved")
 
-    def test_cli_reject_on_tampered_pin(self):
+    def test_cli_refuses_tampered_pin(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d / "w.bin").write_bytes(self.workload)
@@ -129,8 +129,8 @@ class PipelineCliTests(unittest.TestCase):
                 "--declaration", str(d / "decl.json"),
                 "--declaration-pin", "sha256:" + "0" * 64,
             ])
-        self.assertEqual(code, 1)
-        self.assertEqual(json.loads(out)["decision"], "reject")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
 
     def test_cli_usage_error_on_malformed_or_missing_file(self):
         with tempfile.TemporaryDirectory() as tmp:
