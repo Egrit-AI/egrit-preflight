@@ -13,6 +13,8 @@ repository; entries after it refer to this repository.
 - A workload record whose only entries for the expected operating system and architecture differ by variant
   (`linux/arm64` against `linux/arm64/v8`) now leaves the workload manifest check unknown, naming the listed
   platforms, instead of rejecting; a different architecture still rejects (#157).
+- A test runs pipeline documents through both the published schemas and the code, and CI fails if they disagree
+  anywhere except the documented case: the code refuses an integer written `1.0`, which JSON Schema accepts (#157).
 - `docs/pipeline.md` now states the existing rule: input tensors and stage lists must match exactly, while extra
   runtime dependencies or resources in the facts impose nothing. No behaviour change (#157).
 - The README and `llms.txt` say how to install and use the Claude Code plugin.

@@ -1,0 +1,96 @@
+"""The published pipeline schemas and the code agree on which documents are valid (#157, review follow-up 6).
+
+The code is authoritative. The only accepted divergence is KNOWN_STRICTER: JSON Schema 2020-12 counts 1.0 as an
+integer, the code refuses it. Any other disagreement fails. Needs the real `jsonschema` package; the CI verifier job
+installs it and fails if this module is skipped.
+"""
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from egrit_preflight import pipeline
+
+try:
+    from jsonschema import Draft202012Validator
+except ImportError:  # pragma: no cover - exercised where jsonschema is absent
+    Draft202012Validator = None
+
+ROOT = Path(__file__).resolve().parents[1]
+D = "sha256:" + "a" * 64
+
+DECLARATION = {
+    "format": pipeline.FORMAT, "workload_digest": D, "config_digest": D, "manifest_digest": D,
+    "platform": "linux/arm64",
+    "inputs": {"image": {"dtype": "float32", "shape": [1, 3, 64, 64], "layout": "NCHW"}},
+    "preprocessing": [D], "postprocessing": [],
+    "runtime_dependencies": {"onnxruntime": "1.31.0"}, "resources": {"memory_bytes": 100},
+}
+FACTS = dict(copy.deepcopy(DECLARATION), format=pipeline.FACTS, target_id="synthetic-orin")
+
+
+def _set(doc, path, value):
+    doc = copy.deepcopy(doc)
+    *parents, last = path
+    target = doc
+    for key in parents:
+        target = target[key]
+    if value is _DELETE:
+        del target[last]
+    else:
+        target[last] = value
+    return doc
+
+
+_DELETE = object()
+MUTATIONS = [
+    ("valid", (), None),
+    ("missing field", ("resources",), _DELETE),
+    ("extra field", ("extra",), 1),
+    ("wrong format", ("format",), "egrit-preflight.pipeline/2"),
+    ("bad digest", ("workload_digest",), "sha256:ABC"),
+    ("bad platform", ("platform",), "Linux/ARM64"),
+    ("platform with variant", ("platform",), "linux/arm64/v8"),
+    ("no inputs", ("inputs",), {}),
+    ("bad input name", ("inputs", "bad name!"), {"dtype": "float32", "shape": [1], "layout": "N"}),
+    ("zero dimension", ("inputs", "image", "shape"), [0, 3]),
+    ("nine dimensions", ("inputs", "image", "shape"), [1] * 9),
+    ("boolean dimension", ("inputs", "image", "shape"), [True, 3]),
+    ("float dimension", ("inputs", "image", "shape"), [1.0, 3, 64, 64]),
+    ("string dimension", ("inputs", "image", "shape"), ["1"]),
+    ("tensor extra key", ("inputs", "image", "extra"), 1),
+    ("stage not a digest", ("preprocessing",), ["resize"]),
+    ("dependency bad version", ("runtime_dependencies", "x"), "1 0"),
+    ("negative resource", ("resources", "memory_bytes"), -1),
+    ("float resource", ("resources", "memory_bytes"), 100.0),
+    ("huge resource", ("resources", "memory_bytes"), 2 ** 53),
+    ("null section", ("runtime_dependencies",), None),
+]
+# Names whose documents the schema accepts and the code refuses, by design.
+KNOWN_STRICTER = {"float dimension", "float resource"}
+
+
+@unittest.skipIf(Draft202012Validator is None, "needs the jsonschema package (installed in the CI verifier job)")
+class PipelineSchemaParity(unittest.TestCase):
+    def test_schema_and_code_agree(self):
+        for base, filename, format in ((DECLARATION, "pipeline.schema.json", pipeline.FORMAT),
+                                       (FACTS, "pipeline-facts.schema.json", pipeline.FACTS)):
+            schema = json.loads((ROOT / "schema" / filename).read_text(encoding="utf-8"))
+            validator = Draft202012Validator(schema)
+            for name, path, value in MUTATIONS:
+                doc = base if name == "valid" else _set(base, path, value)
+                with self.subTest(schema=filename, case=name):
+                    schema_ok = validator.is_valid(doc)
+                    try:
+                        pipeline._document(json.dumps(doc).encode(), format)
+                        code_ok = True
+                    except ValueError:
+                        code_ok = False
+                    if name in KNOWN_STRICTER:
+                        self.assertEqual((schema_ok, code_ok), (True, False))
+                    else:
+                        self.assertEqual(schema_ok, code_ok)
+
+
+if __name__ == "__main__":
+    unittest.main()

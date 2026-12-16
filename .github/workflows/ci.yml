@@ -46,6 +46,13 @@ jobs:
           set -o pipefail
           PYTHONPATH=src python -m unittest tests.test_verify -v 2>&1 | tee verify.log
           ! grep -q "skipped" verify.log
+      - name: Install the JSON Schema validator, pinned
+        run: python -m pip install jsonschema==4.26.0
+      - name: Pipeline schema and code agree (fails if skipped)
+        run: |
+          set -o pipefail
+          PYTHONPATH=src python -m unittest tests.test_pipeline_schema -v 2>&1 | tee schema.log
+          ! grep -q "skipped" schema.log
 
   clean-install:
     name: clean install (${{ matrix.os }})
