@@ -564,8 +564,8 @@ CLI itself.
 `capture --dry-run`) and summarises what the machine is, what Preflight can do there and what would need consent or a
 physical Jetson. It pulls nothing, runs no container and makes no network connection. If the CLI is missing it stops
 and offers to install a pinned release whose SHA-256 it checks first. Asked in plain words ("will this container run
-on our Jetson?"), the skill asks before anything that goes online, runs a container or installs, never uses `sudo` or
-`--yes`, and keeps observed, declared and unknown results apart. More in [`plugin/README.md`](https://github.com/Egrit-AI/egrit-preflight/blob/main/plugin/README.md).
+on our Jetson?"), the skill asks before network access, container runs or installs. The GPU probe requires explicit
+operator consent for `--yes`. The skill keeps observed, declared and unknown results apart. More in [`plugin/README.md`](https://github.com/Egrit-AI/egrit-preflight/blob/main/plugin/README.md).
 
 ## Free and open source
 
