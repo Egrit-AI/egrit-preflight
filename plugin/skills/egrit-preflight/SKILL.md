@@ -58,17 +58,24 @@ These read local facts only: no image, no container, no network.
 ```sh
 egrit-preflight --version
 egrit-preflight device --inventory
-egrit-preflight doctor
 egrit-preflight target --list --json
 egrit-preflight capture --dry-run
 ```
 
 `device --inventory` says what this environment is and lets you do, and for
-each limit what would change it. `doctor` says whether this machine can run
-`linux/arm64` containers and which commands can work here. `capture --dry-run`
+each limit what would change it. `capture --dry-run`
 shows what a bundle would collect, without running or writing anything.
 
 ## 3. Choose the path by where you are
+
+`doctor` queries the configured Docker daemon with `docker info`. A Docker
+context or `DOCKER_HOST` can point to another machine. Run this optional check
+only after confirming the endpoint is local or obtaining permission to contact
+the remote daemon. If the endpoint is unknown, skip it.
+
+```sh
+egrit-preflight doctor
+```
 
 **On a Jetson board (aarch64, Jetson Linux present):**
 

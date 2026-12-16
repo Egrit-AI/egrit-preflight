@@ -54,6 +54,16 @@ class Plugin(unittest.TestCase):
                       "the skill names the CLI minor release it was written for")
         self.assertTrue(frontmatter(COMMAND).get("description"))
 
+    def test_offline_first_checks_do_not_query_the_configured_docker_daemon(self):
+        text = SKILL.read_text(encoding="utf-8")
+        first_checks = text.split("## 2.", 1)[1].split("## 3.", 1)[0]
+        commands = [line.strip() for line in fenced_lines(first_checks) if line.strip()]
+        self.assertEqual(commands, [
+            "egrit-preflight --version", "egrit-preflight device --inventory",
+            "egrit-preflight target --list --json", "egrit-preflight capture --dry-run",
+        ])
+        self.assertNotIn("`doctor`", COMMAND.read_text(encoding="utf-8"))
+
     def test_every_command_in_the_skill_parses_against_the_real_cli(self):
         found = 0
         for line in fenced_lines(SKILL.read_text(encoding="utf-8")):
