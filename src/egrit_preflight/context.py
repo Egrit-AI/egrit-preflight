@@ -304,6 +304,22 @@ def _default_getrlimit():
     return resource.getrlimit
 
 
+def container_markers(root):
+    """Return positively observed markers and whether every lookup was conclusive."""
+    found = []
+    complete = True
+    for marker in CONTAINER_MARKERS:
+        try:
+            _under(root, marker).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            complete = False
+        else:
+            found.append(marker)
+    return found, complete
+
+
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
                     opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
                     stat_path=os.stat, getrlimit=_default_getrlimit()):
@@ -311,8 +327,9 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     root = Path(root)
     path_env = os.environ.get("PATH", DEFAULT_PATH) if path_env is None else path_env
     facts = {}
-    markers = [m for m in CONTAINER_MARKERS if _under(root, m).exists()]
-    facts["container"] = _fact(bool(markers), "container markers /.dockerenv, /run/.containerenv")
+    markers, complete = container_markers(root)
+    facts["container"] = _fact(bool(markers) if markers or complete else None,
+                               "container markers /.dockerenv, /run/.containerenv")
     if markers:
         facts["container"]["source"] += " (present: " + ", ".join("/" + m for m in markers) + ")"
 
@@ -376,6 +393,8 @@ def summary(facts):
     container = facts.get("container", {}).get("value")
     if container:
         add("!", "This is a container: these facts describe it, not necessarily the device")
+    elif container is None:
+        add("!", "Container markers could not be fully checked")
     else:
         add("!", "No container marker found: that alone does not prove this is the host")
 

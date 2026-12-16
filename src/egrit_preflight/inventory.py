@@ -11,6 +11,7 @@ from .carrier import collect_carrier_discovery
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
+from .nix import collect_nix_capability, read_os_release
 from .runner import run
 from .network import check_network_hosts
 
@@ -26,6 +27,24 @@ def _read(root, path):
         return safe.read_small_file(root / path.lstrip("/"), limit=65536).decode("utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _os_display_name(release):
+    """Read PRETTY_NAME without treating shell quoting as observed text."""
+    for line in (release or "").splitlines():
+        if not line.startswith("PRETTY_NAME="):
+            continue
+        value = line.partition("=")[2].strip()
+        if value.startswith("'"):
+            match = re.fullmatch(r"'([^']*)'", value)
+            return (match.group(1) or None) if match else None
+        if value.startswith('"'):
+            match = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', value)
+            if not match:
+                return None
+            value = re.sub(r'\\(["\\$`])', r'\1', match.group(1))
+        return value or None
+    return None
 
 
 def _memory_bytes(text, field):
@@ -64,7 +83,7 @@ def _opencv_build(runner):
 
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
-                      check_sudo=False, context_hooks=None, check_network=False):
+                      check_sudo=False, context_hooks=None, check_network=False, flake_lock_path=None, closure_path=None):
     runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
     record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
@@ -75,10 +94,9 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     }
     model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
     facts["model"] = _fact(safe.as_str(model) if model else None, "/proc/device-tree/model")
-    os_release = _read(root, "/etc/os-release")
-    os_match = re.search(r'^PRETTY_NAME=(?:"([^"\n]+)"|([^\n]+))$', os_release, re.MULTILINE)
-    os_name = (os_match.group(1) or os_match.group(2)) if os_match else None
-    facts["os"] = _fact(safe.as_str(os_name), "/etc/os-release")
+    os_release, _, release_path = read_os_release(root)
+    os_name = _os_display_name(os_release)
+    facts["os"] = _fact(safe.as_str(os_name), release_path)
     memory = _read(root, "/proc/meminfo")
     for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable"),
                        ("swap_total_bytes", "SwapTotal")):
@@ -107,6 +125,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts.update(collect_context(runner, root, check_sudo=check_sudo, **(context_hooks or {})))
     if check_network:
         facts["network"] = check_network_hosts(runner)
+    facts["nix"] = collect_nix_capability(runner=runner, root=root, flake_lock_path=flake_lock_path,
+                                          closure_path=closure_path)
     # Scope and environment identity (#131): optional, additive fields.
     scope_facts(facts, root)
     record["environment"] = environment(root)
