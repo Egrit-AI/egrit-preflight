@@ -1,0 +1,264 @@
+"""Read-only, offline-safe carrier-board and peripheral discovery (NVIDIA & Antmicro)."""
+
+from __future__ import annotations
+
+import os
+import re
+from itertools import islice
+from pathlib import Path
+
+from . import safe
+from .context import CONTAINER_MARKERS
+
+# Known NVIDIA reference carriers (carrier board IDs, distinct from module IDs like p3767/p3701)
+_NVIDIA_CARRIERS = {
+    "p3768-0000": ("NVIDIA", "Jetson Orin Nano Developer Kit Carrier (p3768-0000)"),
+    "p3737-0000": ("NVIDIA", "Jetson AGX Orin Developer Kit Carrier (p3737-0000)"),
+    "p3509-0000": ("NVIDIA", "Jetson Xavier NX Developer Kit Carrier (p3509-0000)"),
+    "p3449-0000": ("NVIDIA", "Jetson Nano Developer Kit Carrier (p3449-0000)"),
+}
+
+# Known Antmicro carriers
+_ANTMICRO_COMPATIBLES = {
+    "antmicro,jetson-orin-baseboard": ("Antmicro", "Jetson Orin Baseboard"),
+}
+
+
+def _fact(value, source, reason="unavailable or unreadable"):
+    return {
+        "value": value,
+        "source": source,
+        "status": "observed" if value is not None else "unknown",
+        "reason": None if value is not None else reason,
+    }
+
+
+def _read_bytes(root: Path, rel_path: str, limit: int = 4096):
+    target = root / rel_path.lstrip("/")
+    try:
+        return safe.read_small_file(target, limit=limit), None
+    except PermissionError:
+        return None, "permission denied"
+    except OSError:
+        return None, "unavailable or unreadable"
+
+
+def _read_text(root: Path, rel_path: str, limit: int = 4096):
+    raw, err = _read_bytes(root, rel_path, limit=limit)
+    if raw is None:
+        return None, err
+    text = raw.decode("utf-8", errors="replace").strip("\x00\n\r ")
+    return (text if text else None), (None if text else "empty")
+
+
+def _read_compatible(root: Path):
+    failures = {}
+    for path in ("/proc/device-tree/compatible", "/sys/firmware/devicetree/base/compatible"):
+        raw, err = _read_bytes(root, path, limit=4096)
+        if raw is not None:
+            items = [s.decode("utf-8", errors="replace").strip() for s in raw.split(b"\x00") if s.strip()]
+            if items:
+                return items, path, None
+            err = "empty compatible list"
+        failures.setdefault(err, path)
+    # Prefer a concrete access failure or empty property over a missing alias.
+    reason = next(reason for reason in ("permission denied", "empty compatible list", "unavailable or unreadable")
+                  if reason in failures)
+    return [], failures[reason], reason
+
+
+def _identify_carrier(model: str | None, compatibles: list[str]):
+    """Return a configured carrier only when explicit compatible IDs agree."""
+    candidates = set()
+    for compat in compatibles:
+        if compat in _ANTMICRO_COMPATIBLES:
+            candidates.add(compat)
+        if compat.startswith("nvidia,"):
+            board_ids = compat[len("nvidia,"):].split("+")
+            candidates.update(_NVIDIA_CARRIERS.keys() & board_ids)
+
+    if not candidates:
+        return None, "no recognised carrier ID in device-tree compatible"
+
+    # Model text can contradict a compatible but cannot establish a carrier alone.
+    model_tokens = set(re.findall(r"[a-z0-9-]+", (model or "").lower()))
+    model_ids = _NVIDIA_CARRIERS.keys() & model_tokens
+    if {"antmicro", "baseboard"} <= model_tokens:
+        model_ids.add("antmicro,jetson-orin-baseboard")
+    if len(candidates | model_ids) != 1:
+        return None, "conflicting configured carrier identities"
+
+    carrier_id = candidates.pop()
+    profiles = {**_NVIDIA_CARRIERS, **_ANTMICRO_COMPATIBLES}
+    vendor, name = profiles[carrier_id]
+    return {"vendor": vendor, "name": name, "id": carrier_id}, None
+
+
+def _discover_eeproms(root, entries):
+    eeproms = []
+    for dev in entries:
+        eeprom_path = dev / "eeprom"
+        if not eeprom_path.exists():
+            continue
+        rel = ("/" + str(eeprom_path.relative_to(root))
+               if re.fullmatch(r"[0-9]{1,5}-[0-9a-f]{4}", dev.name) else None)
+        eeproms.append({"path": rel, "status": "observed", "presence_only": True})
+    return eeproms
+
+
+def _public_id(value, pattern):
+    """Keep the sysfs spelling only when it matches the field's identifier format."""
+    return value if value is not None and re.fullmatch(pattern, value) else None
+
+
+def _discover_pcie(root, entries):
+    devices = []
+    for dev in entries:
+        vendor, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/vendor")
+        device, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/device")
+        cls, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/class")
+        devices.append({"slot": _public_id(dev.name, r"[0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\.[0-7]"),
+                        "vendor": _public_id(vendor, r"0x[0-9a-fA-F]{4}"),
+                        "device": _public_id(device, r"0x[0-9a-fA-F]{4}"),
+                        "class": _public_id(cls, r"0x[0-9a-fA-F]{6}")})
+    return devices
+
+
+def _discover_usb(root, entries):
+    devices = []
+    for dev in entries:
+        vid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
+        pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
+        if vid is None and pid is None:
+            continue
+        devices.append({"bus_id": _public_id(dev.name, r"(?:usb[0-9]{1,3}|[0-9]{1,3}-[0-9]{1,3}(?:\.[0-9]{1,3}){0,6})"),
+                        "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
+                        "idProduct": _public_id(pid, r"[0-9a-fA-F]{4}")})
+    return devices
+
+
+def _discover_storage(root, entries):
+    devices = []
+    for dev in entries:
+        if dev.name.startswith(("loop", "ram", "zram")):
+            continue
+        name = _public_id(dev.name,
+                          r"(?:nvme[0-9]{1,5}(?:c[0-9]{1,5})?n[0-9]{1,5}|mmcblk[0-9]{1,5}(?:boot[01]|rpmb)?"
+                          r"|(?:sd|vd|xvd)[a-z]{1,3}|(?:dm-|md|nbd|sr)[0-9]{1,5})")
+        devices.append({"name": name})
+    return devices
+
+
+def _discover_network(root, entries):
+    ifaces = []
+    for dev in entries:
+        if dev.name == "lo":
+            continue
+        operstate, _ = _read_text(root, f"sys/class/net/{dev.name}/operstate")
+        # Names can encode a MAC address or a site label. Keep the device row.
+        name = dev.name if re.fullmatch(r"(?:eth|wlan|can|usb)[0-9]{1,3}", dev.name) else None
+        if operstate not in {"unknown", "notpresent", "down", "lowerlayerdown", "testing", "dormant", "up"}:
+            operstate = None
+        ifaces.append({"name": name, "operstate": operstate})
+    return ifaces
+
+
+def _discover_video(root, entries):
+    return [{"device": _public_id(dev.name, r"video[0-9]{1,3}")} for dev in entries]
+
+
+def _discover_dt_node_statuses(root, entries):
+    nodes = []
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        status_file = entry / "status"
+        if status_file.exists():
+            val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
+            if val is not None:
+                name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
+                # A failure suffix can contain a board-specific diagnostic.
+                status = "fail" if val.startswith("fail-") else val
+                if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
+                    status = None
+                nodes.append({"node": name, "status": status})
+    return nodes
+
+
+_ENTRY_LIMIT = 256
+
+
+def _scan_directory(root, source, reader, scope):
+    """Report the number of visible directory entries before device filtering."""
+    count = None
+    reason = None
+    values = []
+    try:
+        with os.scandir(root / source.lstrip("/")) as listing:
+            names = [entry.name for entry in islice(listing, _ENTRY_LIMIT + 1)]
+        if len(names) > _ENTRY_LIMIT:
+            reason = "directory entry limit exceeded"
+        else:
+            directory = root / source.lstrip("/")
+            values = reader(root, [directory / name for name in sorted(names)])
+            count = len(names)
+    except PermissionError:
+        reason = "permission denied"
+    except OSError:
+        reason = "unavailable or unreadable"
+    return values, dict(_fact(count, source, reason), scope=scope)
+
+
+def collect_carrier_discovery(root: Path = Path("/")) -> dict:
+    """Collect read-only, offline-safe carrier-board and peripheral evidence."""
+    root = Path(root)
+    model, _ = _read_text(root, "/proc/device-tree/model")
+    if model is None:
+        model, _ = _read_text(root, "/sys/firmware/devicetree/base/model")
+    compatibles, compat_src, read_error = _read_compatible(root)
+
+    carrier_info, reason = _identify_carrier(model, compatibles)
+    carrier_fact = _fact(carrier_info, compat_src, read_error or reason)
+    if carrier_info is not None:
+        carrier_fact["status"] = "declared"
+
+    scope = "host-or-unestablished"
+    for marker in CONTAINER_MARKERS:
+        try:
+            (root / marker).stat()
+        except OSError:
+            continue
+        scope = "container"
+        break
+    sources = {
+        "eeproms": ("/sys/bus/i2c/devices", _discover_eeproms),
+        "pcie": ("/sys/bus/pci/devices", _discover_pcie),
+        "usb": ("/sys/bus/usb/devices", _discover_usb),
+        "storage": ("/sys/block", _discover_storage),
+        "network": ("/sys/class/net", _discover_network),
+        "video": ("/sys/class/video4linux", _discover_video),
+        "dt_node_statuses": ("/proc/device-tree", _discover_dt_node_statuses),
+    }
+    listings = {}
+    enumeration = {}
+    for name, (source, reader) in sources.items():
+        listings[name], enumeration[name] = _scan_directory(root, source, reader, scope)
+
+    return {
+        "schema_version": 1,
+        "enumeration": enumeration,
+        "scope": scope,
+        "device_tree": {
+            # Raw model/compatible strings and build paths can contain site identifiers.
+            "node_statuses": listings["dt_node_statuses"],
+        },
+        "carrier": carrier_fact,
+        "eeproms": listings["eeproms"],
+        "peripherals": {
+            "pcie": listings["pcie"],
+            "usb": listings["usb"],
+            "storage": listings["storage"],
+            "network": listings["network"],
+            "video": listings["video"],
+        },
+    }
