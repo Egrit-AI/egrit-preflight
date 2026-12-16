@@ -4,7 +4,11 @@
 
 ## Inputs and evidence
 
-The [upstream download manifest](https://github.com/ai-dynamo/dynamo/blob/377260f73ecfaff65f242aac425faeebc2feae98/recipes/nemotron-3.5-decision/model-cache/model-download.yaml) pins the NVFP4 checkpoint to `ef1a265d1bb1cf78685ef48cf249a9e3e0b28535` and BF16 to `23d5cfcfa6df559b92b1d4be81c7d980055f829e`. The [deployment manifests](https://github.com/ai-dynamo/dynamo/tree/377260f73ecfaff65f242aac425faeebc2feae98/recipes/nemotron-3.5-decision/vllm) select `nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.7.1-nemotron-3.5-decision-8b-post.1` by tag. Sources checked on 16 December 2026. Before execution, record the selected platform manifest digest, hash the local model files and retain the licence and applicable notices for that revision. Those items are outstanding.
+The [upstream download manifest](https://github.com/ai-dynamo/dynamo/blob/377260f73ecfaff65f242aac425faeebc2feae98/recipes/nemotron-3.5-decision/model-cache/model-download.yaml) pins the NVFP4 checkpoint to `ef1a265d1bb1cf78685ef48cf249a9e3e0b28535` and BF16 to `23d5cfcfa6df559b92b1d4be81c7d980055f829e`. The [deployment manifests](https://github.com/ai-dynamo/dynamo/tree/377260f73ecfaff65f242aac425faeebc2feae98/recipes/nemotron-3.5-decision/vllm) select `nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.7.1-nemotron-3.5-decision-8b-post.1` by tag. Sources checked on 16 December 2026.
+
+Both pinned releases include `LICENSE` and `NOTICE`. The [NVFP4 release commit](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4/commit/ef1a265d1bb1cf78685ef48cf249a9e3e0b28535) and [BF16 release commit](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16/commit/23d5cfcfa6df559b92b1d4be81c7d980055f829e) identify the files for each checkpoint. Both licences identify OpenMDW-1.1. Both notices attribute Nemotron-Labs-Diffusion-8B and Ministral-3-8B-Instruct-2512-BF16, and the NVFP4 notice also identifies the BF16 checkpoint it derives from.
+
+Before execution, retain the selected revision’s `LICENSE` and `NOTICE` alongside the cached model, record their SHA-256 digests and the model file hashes, and record the selected platform manifest digest. The offline bundle and target execution receipt are still outstanding.
 
 | Target | Evidence available | Decision for this model |
 |---|---|---|
