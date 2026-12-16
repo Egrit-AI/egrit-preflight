@@ -7,6 +7,9 @@ repository; entries after it refer to this repository.
 
 - A Claude Code plugin in `plugin/` (a skill and a `/preflight` command, instructions only) and a marketplace
   manifest in `.claude-plugin/`, kept in step with the CLI by `tests/test_plugin.py`. Not yet announced or listed.
+- Device inventory and observation now read JetPack package versions with a `+` build suffix.
+  A synthetic `6.2+b77` package reports JetPack `6.2` for engine comparison. Inference still requires hardware (#200).
+  Runtime inventory reports an unknown version when any matching installed package has an unrecognised version.
 - A static NIM candidate assessor keeps absent model/profile, target, access and offline-cache
   evidence unknown; explicit incompatibilities are rejected and no result claims hardware execution (#165).
 - CPU smoke reports Docker exit 125 as an unverified launch. The report records the exit code,
