@@ -1,7 +1,10 @@
 """Bounded offline validation for selected, distinct Preflight evidence records."""
 
 from datetime import datetime
+import io
 import json
+import tarfile
+import zipfile
 import math
 
 from . import assessment, assessment_v2, capture, contract, outcomes, pack, profile
@@ -181,6 +184,91 @@ def _gpu_probe_consistent(document):
             and bool(document["container_name"].strip()))
 
 
+
+_MAX_ARCHIVE_ENTRIES = 1024
+_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
+
+
+def _is_safe_archive_member_name(name):
+    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name:
+        return False
+    parts = name.split("/")
+    return ".." not in parts
+
+
+def _looks_like_archive(raw):
+    if raw.startswith(b"\x1f\x8b") or raw.startswith(b"PK\x03\x04") or raw.startswith(b"PK\x05\x06"):
+        return True
+    return len(raw) > 262 and raw[257:262] == b"ustar"
+
+
+def _validate_archive(raw, expected_reference_sha256):
+    kind = "archive"
+    if expected_reference_sha256 is not None:
+        return _outcome("unexpected_reference_pin", kind, "1")
+    if raw.startswith(b"PK\x03\x04") or raw.startswith(b"PK\x05\x06"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > _MAX_ARCHIVE_ENTRIES:
+                    return _outcome("invalid_evidence", kind, "1")
+                total = 0
+                for info in infos:
+                    if not _is_safe_archive_member_name(info.filename):
+                        return _outcome("invalid_evidence", kind, "1")
+                    if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                        return _outcome("invalid_evidence", kind, "1")
+                    total += info.file_size
+                    if total > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                        return _outcome("invalid_evidence", kind, "1")
+                if zf.testzip() is not None:
+                    return _outcome("invalid_evidence", kind, "1")
+        except (zipfile.BadZipFile, OSError, ValueError):
+            return _outcome("invalid_evidence", kind, "1")
+        return _outcome(None, kind, "1")
+    try:
+        mode = "r:gz" if raw.startswith(b"\x1f\x8b") else "r:"
+        with tarfile.open(fileobj=io.BytesIO(raw), mode=mode) as tf:
+            count = 0
+            total = 0
+            for member in tf:
+                count += 1
+                if count > _MAX_ARCHIVE_ENTRIES:
+                    return _outcome("invalid_evidence", kind, "1")
+                if not _is_safe_archive_member_name(member.name):
+                    return _outcome("invalid_evidence", kind, "1")
+                if not (member.isfile() or member.isdir()):
+                    return _outcome("invalid_evidence", kind, "1")
+                total += member.size
+                if total > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    return _outcome("invalid_evidence", kind, "1")
+    except (tarfile.TarError, EOFError, OSError, ValueError):
+        return _outcome("invalid_evidence", kind, "1")
+    return _outcome(None, kind, "1")
+
+
+def _target_record_consistent(document):
+    required = {"name", "architecture", "software", "runtimes", "status", "sources"}
+    if not required.issubset(document.keys()):
+        return False
+    for key in ("name", "architecture", "status"):
+        if not isinstance(document[key], str) or not document[key].strip():
+            return False
+    for key in ("software", "runtimes"):
+        if not isinstance(document[key], dict):
+            return False
+    sources = document["sources"]
+    if not isinstance(sources, list) or not sources:
+        return False
+    for item in sources:
+        if not isinstance(item, dict):
+            return False
+        for field in ("what", "url", "retrieved"):
+            if not isinstance(item.get(field), str) or not item[field].strip():
+                return False
+    return True
+
+
 def validate_evidence(data, *, expected_reference_sha256=None):
     """Return a stable validation result for bytes or text; never return input fields.
 
@@ -198,6 +286,8 @@ def validate_evidence(data, *, expected_reference_sha256=None):
         raw = data.encode("utf-8") if isinstance(data, str) else data
         if len(raw) > MAX_EVIDENCE_BYTES:
             return _outcome("input_too_large")
+        if isinstance(data, bytes) and _looks_like_archive(raw):
+            return _validate_archive(raw, expected_reference_sha256)
         document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
                               parse_constant=_reject_constant, parse_float=_finite_float)
     except (ValueError, RecursionError):
@@ -250,4 +340,8 @@ def validate_evidence(data, *, expected_reference_sha256=None):
         version = "1" if record_format == assessment.FORMAT else "2"
         return _outcome(_validate_assessment(document, version, expected_reference_sha256),
                         "target-assessment", version)
+    if isinstance(document, dict) and {"name", "architecture", "software", "runtimes", "status", "sources"}.issubset(document.keys()):
+        if expected_reference_sha256 is not None:
+            return _outcome("unexpected_reference_pin", "target-record", "1")
+        return _outcome(None if _target_record_consistent(document) else "invalid_evidence", "target-record", "1")
     return _outcome("unsupported_format")
