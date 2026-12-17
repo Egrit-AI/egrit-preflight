@@ -32,7 +32,9 @@ Preserve the distinction between observed, declared and unknown facts. An
 offline or CPU-only rehearsal is not a Jetson GPU pass. Use the
 [verification record](docs/verification.md) and [limitations](docs/limitations.md)
 to support claims. Keep each evidence format on its own versioned contract;
-see the [report contract](docs/report-contract.md) before changing a report.
+see the [report contract](docs/report-contract.md) before changing a report,
+and [pipeline assessment](docs/pipeline.md) before changing the `pipeline`
+command or its schemas.
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the unit suite. Add negative
 cases using scripted boundaries rather than reaching live services. Follow
