@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Pipeline declarations and facts may give `manifest_digest: null` when no container image exists yet. Both manifest
+  checks then stay unknown with the reason "No container image yet" (never a static match); an independent expected
+  manifest against a null document rejects. Additive: documents with a digest are read as before (#157).
 - Breaking: `egrit-preflight pipeline` now exits 3 for an unresolved decision by default, because unknown is not
   success. `--allow-unresolved` restores exit 0; `--strict` is still accepted and keeps exit 3 (#157).
 - Breaking: a pipeline declaration or facts document whose bytes disagree with its expected digest, or that binds

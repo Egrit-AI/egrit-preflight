@@ -156,6 +156,33 @@ class PipelineTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "validator called"):
                 self.run_assessment()
 
+    def test_no_container_image_yet(self):
+        # A null manifest_digest says no image exists yet: never a match, never a false contradiction.
+        self.declaration["manifest_digest"] = self.facts["manifest_digest"] = None
+        d, f = raw(self.declaration), raw(self.facts)
+        common = dict(declaration_pin=pipeline.digest(d), facts_pin=pipeline.digest(f),
+                      expected_platform="linux/arm64", expected_target="synthetic-orin")
+        report = pipeline.assess(self.workload, self.config, d, f, **common)
+        checks = {c["id"]: c for c in report["checks"]}
+        for key in ("manifest_digest", "workload_manifest"):
+            self.assertEqual(checks[key]["outcome"], "unknown")
+            self.assertIn("No container image yet", checks[key]["reason"])
+        self.assertEqual(report["decision"], "unresolved")
+        # An independent expectation of an image contradicts "no image".
+        report = pipeline.assess(self.workload, self.config, d, f, expected_manifest=self.manifest, **common)
+        self.assertEqual({c["id"]: c["outcome"] for c in report["checks"]}["manifest_digest"], "mismatch")
+        self.assertEqual(report["decision"], "reject")
+        # Only one side null: still just missing an expectation.
+        self.facts["manifest_digest"] = self.manifest
+        f = raw(self.facts)
+        report = pipeline.assess(self.workload, self.config, d, f, **dict(common, facts_pin=pipeline.digest(f)))
+        check = next(c for c in report["checks"] if c["id"] == "manifest_digest")
+        self.assertEqual((check["outcome"], check["reason"]), ("unknown", "Supply an independent expected manifest_digest"))
+        # Anything other than a digest or null is still refused.
+        self.declaration["manifest_digest"] = "none"
+        with self.assertRaisesRegex(ValueError, "invalid binding digest"):
+            pipeline.assess(self.workload, self.config, raw(self.declaration))
+
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
         with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):

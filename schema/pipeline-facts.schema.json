@@ -59,7 +59,10 @@
     "format": { "const": "egrit-preflight.pipeline-facts/1" },
     "workload_digest": { "$ref": "#/$defs/digest" },
     "config_digest": { "$ref": "#/$defs/digest" },
-    "manifest_digest": { "$ref": "#/$defs/digest" },
+    "manifest_digest": {
+      "description": "OCI manifest digest of the workload image, or null when no container image exists yet",
+      "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }]
+    },
     "platform": { "$ref": "#/$defs/platform" },
     "target_id": { "$ref": "#/$defs/name" },
     "inputs": {
