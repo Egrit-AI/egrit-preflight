@@ -128,9 +128,12 @@ def _document(raw, format):
     _exact(doc, ("format",) + BINDINGS + FIELDS + extra)
     if doc["format"] != format:
         raise ValueError("unsupported pipeline format")
-    for key in BINDINGS[:3]:
+    for key in BINDINGS[:2]:
         if not _digest(doc[key]):
             raise ValueError("invalid binding digest")
+    # null: no container image exists yet (for example, a bare model file).
+    if doc["manifest_digest"] is not None and not _digest(doc["manifest_digest"]):
+        raise ValueError("invalid binding digest")
     if not isinstance(doc["platform"], str) or not re.fullmatch(r"[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?", doc["platform"]):
         raise ValueError("invalid platform")
     if extra and not _name(doc["target_id"]):
@@ -236,13 +239,19 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             add(name, "match", "Exact document and workload/configuration bindings match")
 
     if all(c["outcome"] == "match" for c in checks):
+        no_image = d["manifest_digest"] is None and f["manifest_digest"] is None
         for key, expected in (("manifest_digest", expected_manifest), ("platform", expected_platform)):
-            if expected is None:
+            if key == "manifest_digest" and expected is None and no_image:
+                add(key, "unknown", "No container image yet: both documents give a null manifest_digest")
+            elif expected is None:
                 add(key, "unknown", "Supply an independent expected " + key)
             else:
                 add(key, "match" if d[key] == expected and f[key] == expected else "mismatch",
                     "Compare declared and evidenced " + key + " with the independent expectation")
-        add("workload_manifest", *_workload_manifest_check(workload, expected_platform, expected_manifest))
+        if expected_manifest is None and no_image:
+            add("workload_manifest", "unknown", "No container image yet, so no manifest can be selected")
+        else:
+            add("workload_manifest", *_workload_manifest_check(workload, expected_platform, expected_manifest))
         if expected_target is None:
             add("target_id", "unknown", "Supply an independent expected target identity")
         else:
