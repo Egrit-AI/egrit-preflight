@@ -13,6 +13,7 @@ from .device import RUNTIME_PACKAGES, inspect_device, package_version
 from .envid import environment, scope_facts
 from .nix import collect_nix_capability, read_os_release
 from .runner import run
+from .stack import collect_stack_evidence
 from .network import check_network_hosts
 
 
@@ -131,6 +132,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     scope_facts(facts, root)
     record["environment"] = environment(root)
     record["carrier"] = collect_carrier_discovery(root=root)
+    # Declared versus observed stack layers (#197 P1): additive, read only, outside the strict fact set.
+    record["software_stack"] = collect_stack_evidence(facts, record["carrier"], root=root)
     container = facts["container"]["value"]
     record["inventory"] = {
         "schema_version": 1,

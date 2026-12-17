@@ -360,6 +360,17 @@ Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with 
 Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
 privileged command or deployment is requested. This is static inspection, not a network-denied execution test.
 
+**Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
+JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
+`observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's
+`/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
+states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
+or in use. No layer is inferred from another, from the module identity or from Nix store paths. With an alternate root,
+the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no
+version interface, so its driver layer stays unknown. One check compares the declared JetPack and Jetson Linux values
+with the bundled target record for that exact JetPack version: `consistent`, `conflicting`, or `unknown` when there is no
+such record. The section runs no command and sits outside `inventory.facts`, so it does not change `--strict`.
+
 The additional `inventory` object has a collection timestamp and collection context. A detected container is
 labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
 its installation. The command reads fixed local files and bounded package/power-mode queries. With

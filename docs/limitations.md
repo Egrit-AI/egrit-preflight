@@ -9,6 +9,9 @@
 - **Vendor-customised devices.** A product family name does not identify the installed software. A
   [vendor target profile](vendor-target-profile.md) records what sources declare about one configuration; it is not
   read by the CLI and is not evidence that the device has those versions installed or that an image works on it.
+- **Installed versus in use.** The inventory's `software_stack` section marks package, release-file and device-tree
+  values as declared. It does not show which libraries load, which BSP booted, or which driver an integrated Jetson GPU
+  runs. A Nix closure list is checked for path presence only.
 - **Peripherals.** Cameras, radios, buses and other device interfaces need the physical device.
 - **Supply-chain assurance.** `image` reports which SBOM and provenance attestations a registry lists for the arm64 image.
   It does not read their contents, check a signature, or know who the publisher is. A digest fixes the content of an
