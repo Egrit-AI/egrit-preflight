@@ -3,6 +3,13 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
+## Unreleased
+
+- Device inventory adds a `software_stack` section that grades JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU
+  driver and carrier as `observed`, `declared` or `none`, with the source kind of each, and checks the declared JetPack
+  and Jetson Linux pair against the bundled record. Additive; existing inventory facts, `--strict` and the report
+  contract are unchanged. CPU-only fixtures; no device was exercised (#197).
+
 ## 0.6.0 (2026-12-17)
 
 A static `pipeline` assessment for an application pipeline, an offline `validate` command for saved evidence,
