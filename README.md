@@ -214,6 +214,9 @@ Expected: `[PASS] smoke.arch: linux/arm64 container ran the 'arch' test (prints 
 Where this fits in a build-to-device process, what to do with each outcome, and how to use it in CI:
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md).
 The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/report-contract.md).
+How `pipeline` compares a digest-pinned application declaration with independently supplied facts, offline, and
+what each outcome and exit code means (draft, on main; not necessarily in the published wheel):
+[docs/pipeline.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md).
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).

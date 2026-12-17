@@ -1,4 +1,6 @@
- # Standalone pipeline assessment (draft)
+# Standalone pipeline assessment (draft)
+
+Last updated: 2026-12-17 (heading fixed and linked from the README, llms.txt and AGENTS.md, #157)
 
 Refs #157. The Python API `egrit_preflight.pipeline.assess` compares independently supplied, digest-pinned declaration and facts documents entirely offline. It is not an Egrit integration and requires no account or additional runtime dependencies.
 
