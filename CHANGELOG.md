@@ -3,8 +3,17 @@
 Issue and pull request numbers in entries up to the public release of 2026-10-30 refer to the private development
 repository; entries after it refer to this repository.
 
-## Unreleased
+## 0.6.0 (2026-12-17)
 
+A static `pipeline` assessment for an application pipeline, an offline `validate` command for saved evidence,
+previews of `report` and `capture` that run and write nothing, and read-only Nix and carrier-board discovery.
+Breaking: `pipeline` exits 3 when unresolved and refuses a document whose pin or binding does not hold.
+See [the release notes](docs/releases/v0.6.0.md).
+
+- `egrit-preflight pipeline` (draft) compares a digest-pinned application pipeline declaration
+  (`egrit-preflight.pipeline/1`) with static facts (`egrit-preflight.pipeline-facts/1`) offline and prints a
+  `pipeline-assessment/1` result: static-match, unresolved or reject. A static match is not hardware acceptance or
+  execution permission. Schemas are in `schema/`; see `docs/pipeline.md` (#157, #168).
 - Pipeline declarations and facts may give `manifest_digest: null` when no container image exists yet. Both manifest
   checks then stay unknown with the reason "No container image yet" (never a static match); an independent expected
   manifest against a null document rejects. Additive: documents with a digest are read as before (#157).
@@ -23,6 +32,27 @@ repository; entries after it refer to this repository.
 - `docs/pipeline.md` now states the existing rule: input tensors and stage lists must match exactly, while extra
   runtime dependencies or resources in the facts impose nothing. No behaviour change (#157).
 - The README and `llms.txt` say how to install and use the Claude Code plugin.
+- `egrit-preflight validate FILE` checks saved Preflight evidence offline: a report, vendor profile, target
+  assessment, versioned target-pack envelope, `capture/1` manifest, `gpu-probe/1` record, standalone target record,
+  a bounded ZIP or TAR archive, or one native capture paste; `--reference-sha256` compares the file with a pin. It
+  verifies no signature, nested claim or hardware result (#170, #177, #181, #182, #185, #188, #195, #196).
+- `report --dry-run` and `capture --dry-run` (with `--json` for a machine-readable plan) show the steps they would
+  run, from the same step selector, without running anything or writing a bundle (#172, #183, #184).
+- `capture --restore` checks a native paste's integrity before writing any file, and describes unverified disk output
+  as such (#170, #191).
+- `device --inventory --check-network` makes bounded HTTPS checks, only when asked for explicitly (#115, #169).
+- Inventory reports carrier-board and peripheral facts without opening devices: an unambiguous device-tree carrier
+  identity is declared, and exposed EEPROM paths are reported by presence only (#179, #198).
+- Inventory stays available when Jetson telemetry cannot be observed, and truncated tegrastats CPU fields are
+  refused rather than read (#115, #162, #167).
+- `gpu-probe` and the board kit's runc probe distinguish bounded CUDA probe failure reasons. The report contract is
+  unchanged (#173, #178).
+- Image package inspection failures carry optional fixed diagnostic codes, and `database_removed_by_whiteout` is
+  reported only when layer replay actually removes the retained dpkg database. Outcomes are unchanged (#173, #186,
+  #190).
+- In the repository, not the wheel: `docs/cli-capabilities.json`, a command reference generated from the parser
+  (#174, #187); `scripts/check_public_cli.py`, an offline baseline for an installed CLI (#180); and a structured
+  verification matrix of past evidence (#171, #175).
 - Inventory and capture optionally record a supplied flake lock digest/header and a static Nix closure path list
   with per-path presence evidence. Raw input paths and lock contents are omitted. This does not establish closure
   completeness, content identity, an offline run or Jetson compatibility (#197).

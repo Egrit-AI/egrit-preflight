@@ -1,6 +1,6 @@
 ---
 name: egrit-preflight
-description: Check a machine, container image or NVIDIA Jetson board with the open-source egrit-preflight CLI, and report what it observed without overstating it. Use when someone asks whether a linux/arm64 or Jetson container will run, what a board or image declares (Jetson Linux, JetPack, CUDA, TensorRT), whether a GPU is reachable from a container, or wants a portable evidence bundle from a device. Written for egrit-preflight 0.5.x.
+description: Check a machine, container image or NVIDIA Jetson board with the open-source egrit-preflight CLI, and report what it observed without overstating it. Use when someone asks whether a linux/arm64 or Jetson container will run, what a board or image declares (Jetson Linux, JetPack, CUDA, TensorRT), whether a GPU is reachable from a container, or wants a portable evidence bundle from a device. Written for egrit-preflight 0.6.x.
 ---
 
 # Checking a machine or Jetson board with egrit-preflight
@@ -129,6 +129,9 @@ separate formats, each checked against its own contract.
 Exit codes: `0` no FAIL; `1` at least one FAIL; `2` usage error or consent not
 given; `3` with `--strict`, no FAIL but some UNKNOWN (also a refused
 `device --observe`); `4` the tool itself failed, so there is no result.
+`pipeline` differs: it exits `3` for an unresolved decision without
+`--strict`, and `2`, with no assessment, when a pin or binding does not hold
+(`docs/pipeline.md`).
 
 ## 6. Report
 
