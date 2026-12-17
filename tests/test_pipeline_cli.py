@@ -97,7 +97,7 @@ class PipelineCliTests(unittest.TestCase):
         self.assertEqual(result["decision"], "static-match")
         self.assertEqual(result["target_id"], self.target)
 
-    def test_cli_unresolved_and_strict(self):
+    def test_cli_unresolved_exits_3_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d / "w.bin").write_bytes(self.workload)
@@ -109,14 +109,14 @@ class PipelineCliTests(unittest.TestCase):
                 "--config", str(d / "c.json"),
                 "--declaration", str(d / "decl.json"),
             ]
-            code, out, _ = self._run(base)
-            self.assertEqual(code, 0)
-            self.assertEqual(json.loads(out)["decision"], "unresolved")
-            code_strict, out_strict, _ = self._run(base + ["--strict"])
-            self.assertEqual(code_strict, 3)
-            self.assertEqual(json.loads(out_strict)["decision"], "unresolved")
+            # Unknown is not success: unresolved exits 3 unless the caller opts out.
+            for extra, expected in (([], 3), (["--strict"], 3), (["--allow-unresolved"], 0),
+                                    (["--allow-unresolved", "--strict"], 3)):
+                code, out, _ = self._run(base + extra)
+                self.assertEqual(code, expected, extra)
+                self.assertEqual(json.loads(out)["decision"], "unresolved")
 
-    def test_cli_reject_on_tampered_pin(self):
+    def test_cli_refuses_tampered_pin(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d / "w.bin").write_bytes(self.workload)
@@ -129,8 +129,8 @@ class PipelineCliTests(unittest.TestCase):
                 "--declaration", str(d / "decl.json"),
                 "--declaration-pin", "sha256:" + "0" * 64,
             ])
-        self.assertEqual(code, 1)
-        self.assertEqual(json.loads(out)["decision"], "reject")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
 
     def test_cli_usage_error_on_malformed_or_missing_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,7 +165,7 @@ class PipelineCliTests(unittest.TestCase):
                 "--workload", str(d / "w.bin"),
                 "--config", str(d / "c.json"),
             ])
-        self.assertEqual(code, 0, err)
+        self.assertEqual(code, 3, err)  # unresolved
         report = json.loads(out)
         self.assertEqual(report["workload_digest"], pipeline.digest(large_workload))
         self.assertEqual(report["decision"], "unresolved")

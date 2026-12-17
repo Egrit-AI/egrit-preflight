@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-12-04 (the outcome vocabulary, optional `availability` and rule 15, additive, #135) · 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-12-16 (`pipeline` exits 3 for unresolved by default and refuses a broken pin or binding with exit 2, breaking, #157) · 2026-12-04 (the outcome vocabulary, optional `availability` and rule 15, additive, #135) · 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -178,7 +178,7 @@ output. A test runs every command where nothing can run and fails if a command s
 | `pack` | none: a pack is usable or refused | 0, 1 |
 | `verify` | none: `trusted` or `untrusted`, with a reason | 0 only for `trusted`, otherwise 1 |
 | `validate` | none: [offline evidence validation](evidence-validation.md) returns a validity verdict, not the outcomes in the retained evidence | 0 for valid evidence structure; 1 for invalid evidence; 2 for unreadable input or usage |
-| `pipeline` | none: the JSON report gives a static comparison decision | 0 for a static match or non-strict unresolved result, 1 for reject, 2 for input or usage errors, 3 for unresolved with `--strict` |
+| `pipeline` | none: the JSON report gives a static comparison decision | 0 for a static match, 1 for reject, 2 for input or usage errors and for a document refused for a broken pin or binding (no assessment), 3 for unresolved (0 with `--allow-unresolved`, unless `--strict` is also given) |
 | `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
 
 Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe

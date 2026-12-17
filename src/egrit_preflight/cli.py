@@ -1,5 +1,5 @@
 """Command line. Exit codes: 0 no FAIL; 1 at least one FAIL; 2 usage error or consent not given;
-3 (only with --strict) no FAIL but UNKNOWN present, or device --observe refused; 4 internal error (the tool failed, there is no result);
+3 unresolved pipeline decision, strict UNKNOWN, or device --observe refused; 4 internal error (the tool failed, there is no result);
 130 interrupted."""
 
 import argparse
@@ -136,7 +136,10 @@ def build_parser():
     pl.add_argument("--expected-manifest", help="independently supplied expected sha256 manifest digest")
     pl.add_argument("--expected-platform", help="independently supplied expected platform (e.g. linux/arm64)")
     pl.add_argument("--expected-target", help="independently supplied expected target identity")
-    pl.add_argument("--strict", action="store_true", help="exit 3 if decision is unresolved")
+    pl.add_argument("--allow-unresolved", action="store_true",
+                    help="exit 0 for an unresolved decision; by default unresolved exits 3, because unknown is not success")
+    pl.add_argument("--strict", action="store_true",
+                    help="accepted for compatibility; unresolved already exits 3 unless --allow-unresolved is given")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -814,7 +817,7 @@ def _run(args, out, err, hooks):
         print(json.dumps(result, indent=2), file=out)
         if result["decision"] == "reject":
             return 1
-        if args.strict and result["decision"] == "unresolved":
+        if result["decision"] == "unresolved" and not (args.allow_unresolved and not args.strict):
             return 3
         return 0
 

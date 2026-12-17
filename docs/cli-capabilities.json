@@ -545,6 +545,13 @@
         {
           "arity": 0,
           "flags": [
+            "--allow-unresolved"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
             "--strict"
           ],
           "required_by_parser": false

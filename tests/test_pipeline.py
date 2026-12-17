@@ -109,18 +109,66 @@ class PipelineTest(unittest.TestCase):
     def test_mismatches(self):
         for field, value in (("platform", "linux/amd64"), ("preprocessing", []),
                              ("resources", {"memory_bytes": 99}),
-                             ("runtime_dependencies", {"tensorrt": "9.0"}),
-                             ("config_digest", pipeline.digest(b"wrong"))):
+                             ("runtime_dependencies", {"tensorrt": "9.0"})):
             with self.subTest(field=field):
                 old = self.facts[field]
                 self.facts[field] = value
                 self.assertEqual(self.run_assessment()["decision"], "reject")
                 self.facts[field] = old
 
-    def test_bad_pin(self):
+    def test_extras_inputs_exact_dependencies_and_resources_lenient(self):
+        # docs/pipeline.md: inputs match exactly; extra runtime facts impose nothing.
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        self.facts["runtime_dependencies"]["cuda"] = "12.6"
+        self.facts["resources"]["gpu_count"] = 1
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        self.facts["inputs"]["mask"] = {"dtype": "uint8", "shape": [1, 1, 64, 64], "layout": "NCHW"}
+        report = self.run_assessment()
+        self.assertEqual(report["decision"], "reject")
+        self.assertEqual(next(c for c in report["checks"] if c["id"] == "inputs")["outcome"], "mismatch")
+
+    def test_variant_only_platform_difference_is_unknown(self):
+        for listed, expected in (("linux/arm64/v8", "linux/arm64"), ("linux/arm64", "linux/arm64/v8")):
+            with self.subTest(listed=listed):
+                self.workload_record["manifests"] = [{"platform": listed, "digest": self.manifest}]
+                self.workload = raw(self.workload_record)
+                for doc in (self.declaration, self.facts):
+                    doc["workload_digest"] = pipeline.digest(self.workload)
+                    doc["platform"] = expected
+                report = self.run_assessment()
+                check = next(c for c in report["checks"] if c["id"] == "workload_manifest")
+                self.assertEqual(check["outcome"], "unknown")
+                self.assertIn(listed, check["reason"])
+                self.assertEqual(report["decision"], "unresolved")
+        # A different architecture is still a contradiction.
+        self.workload_record["manifests"] = [{"platform": "linux/amd64", "digest": self.manifest}]
+        self.workload = raw(self.workload_record)
+        for doc in (self.declaration, self.facts):
+            doc["workload_digest"] = pipeline.digest(self.workload)
+        self.assertEqual(self.run_assessment()["decision"], "reject")
+
+    def test_manifest_selection_uses_the_public_workload_validator(self):
+        # The pipeline's workload/2 reading must follow assessment_v2's public validator, not a copy.
+        from unittest.mock import patch
+        from egrit_preflight import assessment_v2
+        self.assertIs(assessment_v2._workload, assessment_v2.validate_workload)
+        with patch.object(assessment_v2, "validate_workload", side_effect=ValueError("validator called")):
+            with self.assertRaisesRegex(ValueError, "validator called"):
+                self.run_assessment()
+
+    def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
-        self.assertEqual(pipeline.assess(self.workload, self.config, d,
-                         declaration_pin=pipeline.digest(b"wrong"))["decision"], "reject")
+        with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):
+            pipeline.assess(self.workload, self.config, d, declaration_pin=pipeline.digest(b"wrong"))
+        for field in ("workload_digest", "config_digest"):
+            with self.subTest(field=field):
+                old = self.facts[field]
+                self.facts[field] = pipeline.digest(b"other bytes")
+                with self.assertRaisesRegex(ValueError, "refused: facts binds different"):
+                    self.run_assessment()
+                self.facts[field] = old
+        with self.assertRaisesRegex(ValueError, "refused: declaration binds different"):
+            pipeline.assess(b"changed workload", self.config, d, declaration_pin=pipeline.digest(d))
 
     def test_unpinned(self):
         result = pipeline.assess(self.workload, self.config, raw(self.declaration), raw(self.facts))
@@ -163,16 +211,16 @@ class PipelineTest(unittest.TestCase):
 
     def test_mismatched_facts_pin_does_not_attribute_the_target(self):
         declaration, facts = raw(self.declaration), raw(self.facts)
-        result = pipeline.assess(
-            self.workload,
-            self.config,
-            declaration,
-            facts,
-            declaration_pin=pipeline.digest(declaration),
-            facts_pin=pipeline.digest(b"other facts"),
-        )
-        self.assertEqual(result["decision"], "reject")
-        self.assertIsNone(result["target_id"])
+        # Refused outright: no result exists, so no target can be attributed.
+        with self.assertRaisesRegex(ValueError, "refused: facts bytes disagree"):
+            pipeline.assess(
+                self.workload,
+                self.config,
+                declaration,
+                facts,
+                declaration_pin=pipeline.digest(declaration),
+                facts_pin=pipeline.digest(b"other facts"),
+            )
 
     def test_invalid(self):
         for value in (b'{"format": 1, "format": 2}', b'{"x": NaN}', b'[]'):

@@ -1,7 +1,7 @@
 """Standalone, static application pipeline declaration comparison (#157).
 
 Pins establish byte identity, not authenticity or physical compatibility.
-No I/O, network, execution, Egrit account or platform dependency.
+Reads only the local files it is given; no network, execution, Egrit account or platform dependency.
 """
 import hashlib
 import json
@@ -176,7 +176,7 @@ def _workload_manifest_check(workload, platform, expected):
         record = None
     if not isinstance(record, dict) or record.get("format") != assessment_v2.WORKLOAD_FORMAT:
         return "unknown", "Manifest selection requires a bounded target-workload/2 record"
-    assessment_v2._workload(record)
+    assessment_v2.validate_workload(record)
     for child in record["manifests"]:
         if child["platform"] == platform:
             if child["digest"] != expected:
@@ -184,12 +184,22 @@ def _workload_manifest_check(workload, platform, expected):
             if "unknown" in platform.split("/")[:2]:
                 return "unknown", "The manifest entry lacks a known operating system or architecture"
             return "match", "The selected workload record entry matches the expected manifest digest"
+    # Same operating system and architecture, different or absent variant (linux/arm64 against
+    # linux/arm64/v8): a naming difference the caller must settle, not a verified contradiction.
+    base = platform.split("/")[:2]
+    variants = sorted(c["platform"] for c in record["manifests"] if c["platform"].split("/")[:2] == base)
+    if variants:
+        return "unknown", ("The workload record names " + ", ".join(variants) + ", not exactly " + platform
+                           + "; confirm the variant and supply that platform")
     return "mismatch", "The workload record contains no manifest for the expected platform"
 
 
 def assess(workload, config, declaration=None, facts=None, *, declaration_pin=None, facts_pin=None,
            expected_manifest=None, expected_platform=None, expected_target=None):
     """Compare exact, independently pinned local documents; unknown is not success.
+
+    A pinned document whose bytes disagree with its pin, or that binds other workload or
+    configuration bytes, raises ValueError: the evidence is refused, not assessed.
 
     Facts are caller-supplied static evidence, not authenticated observations.
     Resource keys have explicit units by contract; versions compare exactly.
@@ -218,9 +228,10 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
         if raw is None or pin is None:
             add(name, "unknown", "Missing document or independently supplied digest")
         elif digest(raw) != pin:
-            add(name, "mismatch", "Document bytes disagree with expected digest")
+            # Untrustworthy evidence is refused, not judged incompatible (#157).
+            raise ValueError("refused: " + name + " bytes disagree with the expected digest")
         elif doc["workload_digest"] != workload_id or doc["config_digest"] != config_id:
-            add(name, "mismatch", "Document binds different workload or configuration bytes")
+            raise ValueError("refused: " + name + " binds different workload or configuration bytes")
         else:
             add(name, "match", "Exact document and workload/configuration bindings match")
 
