@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `egrit-preflight --help` now lists the `assess` command, which worked but was missing from the list of
+  commands. A test checks that the list names every command.
 - Device inventory adds a `software_stack` section that grades JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU
   driver and carrier as `observed`, `declared` or `none`, with the source kind of each, and checks the declared JetPack
   and Jetson Linux pair against the bundled record. Additive; existing inventory facts, `--strict` and the report

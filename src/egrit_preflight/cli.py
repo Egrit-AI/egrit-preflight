@@ -101,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,pipeline}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
