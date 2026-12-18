@@ -153,7 +153,7 @@ def build_parser():
     device.add_argument("--check-network", action="store_true",
                         help="with --inventory: explicitly contact four public package/registry hosts using HTTPS HEAD")
     device.add_argument("--flake-lock", metavar="FILE", help="with --inventory: hash a supplied local flake.lock and inspect its header")
-    device.add_argument("--nix-closure", metavar="FILE", help="with --inventory: inspect static presence of a supplied list of Nix store paths")
+    device.add_argument("--nix-closure", metavar="FILE", help="with --inventory: inspect static presence of a supplied list of Nix store paths, or of a nix path-info --json export and its references")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
@@ -251,7 +251,7 @@ def build_parser():
     cap.add_argument("--assess-target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION),
                      help="the target for --workload")
     cap.add_argument("--flake-lock", metavar="FILE", help="include a supplied local flake.lock digest and header in inventory")
-    cap.add_argument("--nix-closure", metavar="FILE", help="include static presence evidence for a supplied list of Nix store paths")
+    cap.add_argument("--nix-closure", metavar="FILE", help="include static presence evidence for a supplied list of Nix store paths or a nix path-info --json export")
     cap.add_argument("--paste", action="store_true",
                      help="also print the bundle as narrow, numbered, checksummed lines for copying from a console")
     cap.add_argument("--restore", metavar="FILE",
@@ -511,7 +511,7 @@ def _capture_preview(args, steps, out):
     if args.flake_lock is not None:
         descriptions["device-inventory"] += " Hash the supplied flake.lock and inspect its header."
     if args.nix_closure is not None:
-        descriptions["device-inventory"] += " Inspect static presence of supplied Nix store paths."
+        descriptions["device-inventory"] += " Inspect static presence of supplied Nix store paths and any exported references."
     rows = [
         {"id": step, "selection": "skipped" if reason else "selected", "intent": reason or descriptions[step],
          "docker_endpoint": ("configured" if step in {"device-inventory", "device-container-readiness"}

@@ -369,6 +369,14 @@ list. It hashes the list and each listed path, without printing their names or r
 It distinguishes present regular files/directories, missing, denied, error and ambiguous (including symlinks).
 Even if every listed path is present, closure completeness, store database validity, content identity, signature
 trust and offline execution remain unverified. The records describe only the filesystem visible to the process.
+`--nix-closure` also accepts the JSON written by `nix path-info --json --recursive` on the operator's own machine,
+in either the array form or the object form keyed by path (bare store names are accepted), up to 4 MiB, 1,024 paths
+and 65,536 references. The receipt's `format` is then `nix-path-info-json` and its `references` object says whether
+every reference stays inside the export (`self-contained`) or names unlisted paths (`missing`, with their path
+digests), and whether any declared `closureSize` agrees with the listed `narSize` values. A missing reference makes
+the result `incomplete`; disagreeing sizes leave it unknown. The export is a declaration: Preflight never runs Nix,
+and does not check `narHash`, signatures or the store database, so `closure_complete` stays null even when the
+declared graph is self-contained and every path is present.
 Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with `device --inventory --strict`.
 Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
 privileged command or deployment is requested. This is static inspection, not a network-denied execution test.
