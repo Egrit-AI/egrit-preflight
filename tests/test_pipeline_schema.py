@@ -1,7 +1,8 @@
 """The published pipeline schemas and the code agree on which documents are valid (#157, review follow-up 6).
 
-The code is authoritative. The only accepted divergence is KNOWN_STRICTER: JSON Schema 2020-12 counts 1.0 as an
-integer, the code refuses it. Any other disagreement fails. Needs the real `jsonschema` package; the CI verifier job
+The code is authoritative. The only accepted divergences are KNOWN_STRICTER: JSON Schema 2020-12 counts 1.0 as an
+integer, the code refuses it; a schema date pattern accepts 2026-02-30, the code refuses a date that does not exist;
+and the schema cannot refuse provenance for a fact that is null, the code does. Any other disagreement fails. Needs the real `jsonschema` package; the CI verifier job
 installs it and fails if this module is skipped.
 """
 import copy
@@ -76,8 +77,26 @@ MUTATIONS = [
     ("huge resource", ("resources", "memory_bytes"), 2 ** 53),
     ("null section", ("runtime_dependencies",), None),
 ]
+ENTRY = {"grade": "declared", "supplier": "vendor", "reference": "vendor answer", "as_of": "2026-12-20"}
+# Facts documents only: where each fact came from (#157).
+FACTS_MUTATIONS = [
+    ("provenance", ("provenance",), {"inputs": ENTRY, "resources": dict(ENTRY, grade="observed", sha256=D)}),
+    ("provenance null digest", ("provenance",), {"inputs": dict(ENTRY, sha256=None)}),
+    ("provenance empty", ("provenance",), {}),
+    ("provenance unknown fact", ("provenance",), {"target": ENTRY}),
+    ("provenance bad grade", ("provenance",), {"inputs": dict(ENTRY, grade="verified")}),
+    ("provenance named person", ("provenance",), {"inputs": dict(ENTRY, supplier="Jane Smith")}),
+    ("provenance empty reference", ("provenance",), {"inputs": dict(ENTRY, reference="")}),
+    ("provenance control character", ("provenance",), {"inputs": dict(ENTRY, reference="a\nb")}),
+    ("provenance long reference", ("provenance",), {"inputs": dict(ENTRY, reference="x" * 257)}),
+    ("provenance bad digest", ("provenance",), {"inputs": dict(ENTRY, sha256="sha256:ABC")}),
+    ("provenance bad date form", ("provenance",), {"inputs": dict(ENTRY, as_of="20 December")}),
+    ("provenance missing field", ("provenance",), {"inputs": {k: ENTRY[k] for k in ("grade", "supplier", "as_of")}}),
+    ("provenance extra field", ("provenance",), {"inputs": dict(ENTRY, extra=1)}),
+    ("provenance impossible date", ("provenance",), {"inputs": dict(ENTRY, as_of="2026-02-30")}),
+]
 # Names whose documents the schema accepts and the code refuses, by design.
-KNOWN_STRICTER = {"float dimension", "float resource"}
+KNOWN_STRICTER = {"float dimension", "float resource", "provenance impossible date"}
 
 
 @unittest.skipIf(Draft202012Validator is None, "needs the jsonschema package (installed in the CI verifier job)")
@@ -87,7 +106,7 @@ class PipelineSchemaParity(unittest.TestCase):
                                        (FACTS, "pipeline-facts.schema.json", pipeline.FACTS)):
             schema = json.loads((ROOT / "schema" / filename).read_text(encoding="utf-8"))
             validator = Draft202012Validator(schema)
-            for name, path, value in MUTATIONS:
+            for name, path, value in MUTATIONS + (FACTS_MUTATIONS if base is FACTS else []):
                 doc = base if name == "valid" else _set(base, path, value)
                 with self.subTest(schema=filename, case=name):
                     schema_ok = validator.is_valid(doc)
@@ -102,8 +121,16 @@ class PipelineSchemaParity(unittest.TestCase):
                         self.assertEqual(schema_ok, code_ok)
 
 
+    def test_provenance_for_a_null_fact_is_the_only_other_divergence(self):
+        # The schema cannot tie a provenance key to its fact being non-null; the code refuses it.
+        doc = _set(_set(FACTS, ("runtime_dependencies",), None), ("provenance",), {"runtime_dependencies": ENTRY})
+        validator = Draft202012Validator(json.loads((ROOT / "schema" / "pipeline-facts.schema.json").read_text()))
+        self.assertTrue(validator.is_valid(doc))
+        with self.assertRaisesRegex(ValueError, "null fact"):
+            pipeline._document(json.dumps(doc).encode(), pipeline.FACTS)
+
     def test_result_schema_requires_exact_end_of_identity_tokens(self):
-        schema = json.loads((ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8"))
         validator = Draft202012Validator(schema)
         result = pipeline.assess(D, D, expected_manifest=D,
                                  expected_platform="linux/arm64", expected_target="synthetic-orin")
@@ -116,7 +143,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_result_schema_accepts_producer_decisions(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()
@@ -135,7 +162,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_result_schema_refuses_impossible_check_sets_and_decisions(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()
@@ -163,7 +190,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_binding_check_rows_agree_with_presence_and_prerequisites(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()

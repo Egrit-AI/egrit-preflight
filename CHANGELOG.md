@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Breaking for consumers of `pipeline` output: the result is now `egrit-preflight.pipeline-assessment/2`
+  ([schema](schema/pipeline-assessment-2.schema.json); the `/1` schema stays for 0.6.0 results). A facts document may
+  carry an optional `provenance` object saying, per fact, its grade (`observed` or `declared`), its supplier role,
+  a reference, an optional source digest and a date. Each check that compares a fact reports that `evidence`, or
+  `ungraded`, and `weakest_match_grade` gives the weakest behind a match. The grade never changes an outcome, the
+  decision or the exit status. Provenance is not authenticated. A 0.6.0 reader refuses facts carrying it. Facts
+  stay `pipeline-facts/1`; declarations are unchanged (#157).
 - `--nix-closure` accepts a `nix path-info --json --recursive` export as well as a plain path list. The receipt
   reports whether the declared references stay inside the export, the digests of any unlisted dependencies and
   whether declared closure sizes agree. Additive: plain lists keep their receipt, with a new `format` field and
