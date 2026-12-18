@@ -87,6 +87,19 @@ the wheel and determine what the release supports.
 The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have
 neither. Signature verification needs the optional `verify` extra.
 
+### Quick install with pipx or uv
+
+On a machine that can reach PyPI, pipx or uv installs the command in its own environment. Pin the version:
+
+```sh
+pipx install "egrit-preflight==0.6.0"
+uv tool install "egrit-preflight==0.6.0"
+```
+
+To run it once without installing, use `uvx --from "egrit-preflight==0.6.0" egrit-preflight doctor`.
+
+These routes trust PyPI's copy. To check the wheel's digest yourself, or to carry it to a machine with no network, use the steps below. All three commands printed `egrit-preflight 0.6.0` on 2026-12-18, on x86_64 Linux with pipx 1.21.8 and uv 0.14.0. They have not been run on a Jetson.
+
 ### Verify the wheel
 
 In a new directory on a connected machine, replace `X.Y.Z` once with the
