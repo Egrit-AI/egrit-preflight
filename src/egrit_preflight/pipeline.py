@@ -42,25 +42,30 @@ def read_workload_file(path):
 
 def _read_artifact(path, max_bytes, *, keep_document):
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        st = os.fstat(stream.fileno())
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("expected regular file")
         if st.st_size > max_bytes:
             raise ValueError("artifact exceeds maximum size")
-        prefix = stream.read(MAX_DOCUMENT_BYTES + 1) if keep_document else b""
-        total = len(prefix)
-        if total > max_bytes:
-            raise ValueError("artifact exceeds maximum size")
-        if keep_document and total <= MAX_DOCUMENT_BYTES:
-            return prefix
-        h = hashlib.sha256(prefix)
-        for chunk in iter(lambda: stream.read(65536), b""):
-            total += len(chunk)
+        # Own the descriptor explicitly, even if fdopen fails before returning a stream.
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            prefix = stream.read(MAX_DOCUMENT_BYTES + 1) if keep_document else b""
+            total = len(prefix)
             if total > max_bytes:
                 raise ValueError("artifact exceeds maximum size")
-            h.update(chunk)
-        return "sha256:" + h.hexdigest()
+            if keep_document and total <= MAX_DOCUMENT_BYTES:
+                return prefix
+            h = hashlib.sha256(prefix)
+            for chunk in iter(lambda: stream.read(65536), b""):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("artifact exceeds maximum size")
+                h.update(chunk)
+            return "sha256:" + h.hexdigest()
+    finally:
+        os.close(fd)
 
 
 def _pairs(pairs):
