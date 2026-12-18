@@ -161,5 +161,49 @@ class PipelineSchemaParity(unittest.TestCase):
                 self.assertFalse(validator.is_valid(dict(match, **{key: None})))
 
 
+    def test_binding_check_rows_agree_with_presence_and_prerequisites(self):
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+        fixture = test_pipeline.PipelineTest()
+        fixture.setUp()
+        match = fixture.run_assessment()
+        missing = pipeline.assess(fixture.workload, fixture.config)
+        # Both unpinned and one-sided facts-pinned results are legitimate producer outputs.
+        d = test_pipeline.raw(fixture.declaration)
+        f = test_pipeline.raw(fixture.facts)
+        facts_only = pipeline.assess(fixture.workload, fixture.config, facts=f,
+                                     facts_pin=pipeline.digest(f), expected_target=fixture.facts["target_id"])
+        unpinned = pipeline.assess(fixture.workload, fixture.config, d, f)
+        self.assertIsNotNone(facts_only["target_id"])
+        for result in (match, missing, facts_only, unpinned):
+            self.assertTrue(validator.is_valid(result))
+
+        def change(doc, check_id, outcome, decision):
+            result = copy.deepcopy(doc)
+            next(c for c in result["checks"] if c["id"] == check_id)["outcome"] = outcome
+            result["decision"] = decision
+            return result
+
+        controls = [
+            ("unbound declaration claims match", change(missing, "declaration", "match", "unresolved")),
+            ("unbound facts claims match", change(missing, "facts", "match", "unresolved")),
+            ("declaration mismatch is refusal not assessment", change(match, "declaration", "mismatch", "reject")),
+            ("facts mismatch is refusal not assessment", change(match, "facts", "mismatch", "reject")),
+            ("downstream mismatch before documents match", change(missing, "inputs", "mismatch", "reject")),
+            ("downstream match before documents match", change(facts_only, "resources", "match", "unresolved")),
+            ("target attributed without a facts pin", dict(missing, target_id="synthetic-orin")),
+            ("target attribution conflicts with mismatch", change(match, "target_id", "mismatch", "reject")),
+        ]
+        # Preserve document comparison but remove individual expectations. The corresponding check
+        # must be UNKNOWN; make another row unknown so the original decision-only rule does not catch it.
+        unresolved = change(match, "resources", "unknown", "unresolved")
+        for name, field in (("manifest_digest", "expected_manifest_digest"),
+                            ("platform", "expected_platform"), ("target_id", "expected_target_id")):
+            controls.append((name + " match without expectation", dict(unresolved, **{field: None})))
+        for label, doc in controls:
+            with self.subTest(case=label):
+                self.assertFalse(validator.is_valid(doc))
+
+
 if __name__ == "__main__":
     unittest.main()
