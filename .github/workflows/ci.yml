@@ -86,6 +86,36 @@ jobs:
           suite="$PWD/tests"
           cd "$(mktemp -d)"
           /tmp/clean/bin/python -I -m unittest discover -s "$suite" -p test_pipeline_cli.py -v
+      - name: Exercise installed pipeline with networking isolated (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          suite="$PWD/tests"
+          host_net="$(readlink /proc/self/ns/net)"
+          uid="$(id -u)"
+          gid="$(id -g)"
+          test "$uid" -ne 0
+          cd "$(mktemp -d)"
+          # CI-only namespace creation requires privilege; drop it before executing repository tests.
+          # Failure to create or verify the isolated namespace must fail this step, never skip the tests.
+          sudo -n unshare --net -- setpriv --reuid "$uid" --regid "$gid" --clear-groups -- \
+            /tmp/clean/bin/python -I - "$suite" "$host_net" "$uid" "$gid" <<'PY'
+          import os
+          import socket
+          import sys
+          import unittest
+
+          suite, host_net, uid, gid = sys.argv[1:]
+          assert os.getresuid() == (int(uid),) * 3 and int(uid) != 0
+          assert os.getresgid() == (int(gid),) * 3 and not os.getgroups()
+          assert os.readlink("/proc/self/ns/net") != host_net, "network namespace did not change"
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}, "unexpected network interface"
+          print("Installed wheel: isolated Linux network namespace (loopback only), unprivileged test process")
+          tests = unittest.defaultTestLoader.discover(suite, pattern="test_pipeline_cli.py")
+          assert tests.countTestCases() > 0, "no pipeline tests collected"
+          result = unittest.TextTestRunner(verbosity=2).run(tests)
+          sys.exit(0 if result.wasSuccessful() and not result.skipped else 1)
+          PY
       - name: Verify installed wheel with and without its signature extra
         if: matrix.os == 'ubuntu-latest'
         run: |
