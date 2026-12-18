@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Static pipeline artifact reads reject non-regular files before creating a stream and close the descriptor on
+  both success and failure; digest pins, size bounds and evidence meaning are unchanged (#157).
+
 - README: a quick install with pipx, `uv tool install` or `uvx`, pinned to a version, before the verified-wheel route.
 - `egrit-preflight --help` now lists the `assess` command, which worked but was missing from the list of
   commands. A test checks that the list names every command.

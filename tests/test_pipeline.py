@@ -1,10 +1,79 @@
+import errno
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 from egrit_preflight import pipeline
 
 
 def raw(doc):
     return json.dumps(doc, sort_keys=True).encode()
+
+
+class ArtifactReadTest(unittest.TestCase):
+    def test_directory_rejected_without_leaking_descriptor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real_open = os.open
+            try:
+                probe = real_open(directory, os.O_RDONLY)
+            except OSError:
+                self.skipTest("platform does not permit opening a directory")
+            os.close(probe)
+            for reader in (pipeline.digest_file, pipeline.read_workload_file):
+                with self.subTest(reader=reader.__name__):
+                    opened = []
+
+                    def track_open(path, flags):
+                        fd = real_open(path, flags)
+                        opened.append(fd)
+                        return fd
+
+                    try:
+                        with patch.object(pipeline.os, "open", side_effect=track_open):
+                            with self.assertRaises((OSError, ValueError)):
+                                reader(directory)
+                        self.assertEqual(len(opened), 1)
+                        with self.assertRaises(OSError) as error:
+                            os.fstat(opened[0])
+                        self.assertEqual(error.exception.errno, errno.EBADF)
+                    finally:
+                        for fd in opened:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+
+    def test_regular_file_streaming_and_size_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "artifact"
+            small = b"exact artifact"
+            path.write_bytes(small)
+            self.assertEqual(pipeline.read_workload_file(path), small)
+            self.assertEqual(pipeline.digest_file(path, max_bytes=len(small)), pipeline.digest(small))
+            with self.assertRaisesRegex(ValueError, "artifact exceeds maximum size"):
+                pipeline.digest_file(path, max_bytes=len(small) - 1)
+            large = b"x" * (pipeline.MAX_DOCUMENT_BYTES + 1)
+            path.write_bytes(large)
+            self.assertEqual(pipeline.read_workload_file(path), pipeline.digest(large))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo") and hasattr(os, "O_NOFOLLOW"), "requires POSIX FIFO and nofollow")
+    def test_fifo_and_symlink_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / "regular"
+            regular.write_bytes(b"target")
+            fifo = root / "fifo"
+            os.mkfifo(fifo)
+            link = root / "link"
+            link.symlink_to(regular)
+            for reader in (pipeline.digest_file, pipeline.read_workload_file):
+                with self.subTest(reader=reader.__name__):
+                    with self.assertRaises(ValueError):
+                        reader(fifo)
+                    with self.assertRaises(OSError):
+                        reader(link)
 
 
 class PipelineTest(unittest.TestCase):
