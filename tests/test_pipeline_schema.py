@@ -53,6 +53,12 @@ MUTATIONS = [
     ("manifest not a digest", ("manifest_digest",), "none"),
     ("workload digest null", ("workload_digest",), None),
     ("bad platform", ("platform",), "Linux/ARM64"),
+    ("trailing LF digest", ("workload_digest",), D + "\n"),
+    ("trailing LF stage digest", ("preprocessing",), [D + "\n"]),
+    ("trailing LF platform", ("platform",), "linux/arm64\n"),
+    ("trailing LF dtype", ("inputs", "image", "dtype"), "float32\n"),
+    ("trailing LF input name", ("inputs", "image\n"), {"dtype": "float32", "shape": [1], "layout": "N"}),
+    ("trailing LF dependency version", ("runtime_dependencies", "onnxruntime"), "1.31.0\n"),
     ("platform with variant", ("platform",), "linux/arm64/v8"),
     ("no inputs", ("inputs",), {}),
     ("bad input name", ("inputs", "bad name!"), {"dtype": "float32", "shape": [1], "layout": "N"}),
@@ -93,6 +99,18 @@ class PipelineSchemaParity(unittest.TestCase):
                         self.assertEqual((schema_ok, code_ok), (True, False))
                     else:
                         self.assertEqual(schema_ok, code_ok)
+
+
+    def test_result_schema_requires_exact_end_of_identity_tokens(self):
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8"))
+        validator = Draft202012Validator(schema)
+        result = pipeline.assess(D, D, expected_manifest=D,
+                                 expected_platform="linux/arm64", expected_target="synthetic-orin")
+        self.assertTrue(validator.is_valid(result))
+        for key in ("workload_digest", "expected_manifest_digest", "expected_platform", "expected_target_id"):
+            with self.subTest(field=key):
+                doc = dict(result, **{key: result[key] + "\n"})
+                self.assertFalse(validator.is_valid(doc))
 
 
 if __name__ == "__main__":

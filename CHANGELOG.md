@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Pipeline declaration, facts and result schemas require the true end of digest, name and platform tokens,
+  matching the existing Python parser (no trailing newline); valid documents and evidence semantics are unchanged (#157).
+
 - Static pipeline artifact reads reject non-regular files before creating a stream and close the descriptor on
   both success and failure; digest pins, size bounds and evidence meaning are unchanged (#157).
 
