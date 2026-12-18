@@ -252,6 +252,84 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid binding digest"):
             pipeline.assess(self.workload, self.config, raw(self.declaration))
 
+    def test_provenance_is_reported_and_never_decides(self):
+        # Where a fact came from is reported on its check; the outcome and decision are unchanged (#157).
+        plain = self.run_assessment()
+        self.assertEqual(plain["format"], "egrit-preflight.pipeline-assessment/2")
+        checks = {c["id"]: c for c in plain["checks"]}
+        for key in ("declaration", "facts", "workload_manifest"):
+            self.assertNotIn("evidence", checks[key])
+        for key in pipeline.GRADED:
+            self.assertEqual(checks[key]["evidence"], "ungraded")
+        self.assertEqual(plain["weakest_match_grade"], "ungraded")
+
+        entry = {"grade": "observed", "supplier": "tool", "reference": "read from the pinned model", "as_of": "2026-12-16"}
+        self.facts["provenance"] = {key: dict(entry) for key in pipeline.GRADED}
+        self.facts["provenance"]["runtime_dependencies"] = {
+            "grade": "declared", "supplier": "vendor", "reference": "vendor answer", "sha256": None, "as_of": "2026-12-20"}
+        graded = self.run_assessment()
+        checks = {c["id"]: c for c in graded["checks"]}
+        self.assertEqual(checks["inputs"]["evidence"], {"grade": "observed", "supplier": "tool", "as_of": "2026-12-16"})
+        self.assertEqual(checks["runtime_dependencies"]["evidence"],
+                         {"grade": "declared", "supplier": "vendor", "as_of": "2026-12-20"})
+        self.assertEqual(graded["weakest_match_grade"], "declared")
+        self.assertEqual(graded["decision"], plain["decision"])
+        self.assertEqual([c["outcome"] for c in graded["checks"]], [c["outcome"] for c in plain["checks"]])
+
+        # Every compared fact observed: the weakest is observed. One left ungraded: ungraded.
+        self.facts["provenance"]["runtime_dependencies"] = dict(entry)
+        self.assertEqual(self.run_assessment()["weakest_match_grade"], "observed")
+        del self.facts["provenance"]["platform"]
+        self.assertEqual(self.run_assessment()["weakest_match_grade"], "ungraded")
+
+        # A declared fact behind a mismatch does not count towards the weakest match grade.
+        self.facts["provenance"] = {key: dict(entry) for key in pipeline.GRADED}
+        self.facts["provenance"]["resources"] = dict(entry, grade="declared")
+        self.facts["resources"]["memory_bytes"] = 1
+        rejected = self.run_assessment()
+        self.assertEqual(rejected["decision"], "reject")
+        self.assertEqual(rejected["weakest_match_grade"], "observed")
+
+        # A null fact carries no evidence; nothing matched that compared a fact: null.
+        report = pipeline.assess(self.workload, self.config)
+        self.assertIsNone(report["weakest_match_grade"])
+        self.assertTrue(all("evidence" not in c for c in report["checks"]))
+
+    def test_provenance_is_validated(self):
+        entry = {"grade": "declared", "supplier": "vendor", "reference": "vendor answer", "as_of": "2026-12-20"}
+        self.facts["provenance"] = {"inputs": entry}
+        self.run_assessment()
+        bad = [
+            ({}, "non-empty provenance"),
+            ({"target": entry}, "unknown fact"),
+            ({"inputs": dict(entry, grade="verified")}, "grade or supplier"),
+            ({"inputs": dict(entry, supplier="Jane Smith")}, "grade or supplier"),
+            ({"inputs": dict(entry, reference="")}, "reference"),
+            ({"inputs": dict(entry, reference="line\nbreak")}, "reference"),
+            ({"inputs": dict(entry, reference="x" * 257)}, "reference"),
+            ({"inputs": dict(entry, sha256="sha256:ABC")}, "provenance digest"),
+            ({"inputs": dict(entry, as_of="2026-02-30")}, "provenance date"),
+            ({"inputs": dict(entry, as_of="20 December")}, "provenance date"),
+            ({"inputs": dict(entry, extra=1)}, "provenance fields"),
+            ({"inputs": {"grade": "declared", "supplier": "vendor", "as_of": "2026-12-20"}}, "provenance fields"),
+            ([entry], "non-empty provenance"),
+        ]
+        for provenance, message in bad:
+            with self.subTest(provenance=provenance):
+                self.facts["provenance"] = provenance
+                with self.assertRaisesRegex(ValueError, message):
+                    self.run_assessment()
+        # Nothing to grade on a null fact.
+        self.facts["provenance"] = {"runtime_dependencies": entry}
+        self.facts["runtime_dependencies"] = None
+        with self.assertRaisesRegex(ValueError, "null fact"):
+            self.run_assessment()
+        # A declaration states the ISV's claim; it carries no provenance.
+        self.facts["runtime_dependencies"] = {}
+        self.declaration["provenance"] = {"inputs": entry}
+        with self.assertRaisesRegex(ValueError, "unexpected or missing document fields"):
+            self.run_assessment()
+
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)
         with self.assertRaisesRegex(ValueError, "refused: declaration bytes disagree"):

@@ -171,7 +171,7 @@ class PipelineCliTests(unittest.TestCase):
         self.assertEqual(report["decision"], "unresolved")
 
     def test_assessment_schema_parity(self):
-        schema = json.loads((ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8"))
         report = pipeline.assess(
             self.workload,
             self.config,
@@ -190,7 +190,7 @@ class PipelineSchemaTests(unittest.TestCase):
         expected = {
             "pipeline.schema.json": pipeline.FORMAT,
             "pipeline-facts.schema.json": pipeline.FACTS,
-            "pipeline-assessment.schema.json": pipeline.RESULT,
+            "pipeline-assessment-2.schema.json": pipeline.RESULT,
         }
         for filename, schema_id in expected.items():
             path = ROOT / "schema" / filename

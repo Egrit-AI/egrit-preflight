@@ -3,6 +3,7 @@
 Pins establish byte identity, not authenticity or physical compatibility.
 Reads only the local files it is given; no network, execution, Egrit account or platform dependency.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -13,11 +14,16 @@ from . import assessment_v2
 
 FORMAT = "egrit-preflight.pipeline/1"
 FACTS = "egrit-preflight.pipeline-facts/1"
-RESULT = "egrit-preflight.pipeline-assessment/1"
+RESULT = "egrit-preflight.pipeline-assessment/2"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 NAME = re.compile(r"[a-zA-Z0-9_.:/-]{1,128}")
 FIELDS = ("inputs", "preprocessing", "postprocessing", "runtime_dependencies", "resources")
 BINDINGS = ("workload_digest", "config_digest", "manifest_digest", "platform")
+# Facts that a facts document may say the origin of (#157): every value an assessment compares.
+GRADED = ("manifest_digest", "platform", "target_id") + FIELDS
+GRADES = ("observed", "declared")  # strongest first
+SUPPLIERS = ("vendor", "isv", "operator", "tool", "third-party")
+REFERENCE = re.compile(r"[^\x00-\x1f\x7f]{1,256}")
 
 
 MAX_DOCUMENT_BYTES = 1024 * 1024
@@ -127,9 +133,42 @@ def _resource(value):
     return type(value) is int and 0 <= value <= 2**53-1
 
 
+def _date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _provenance(value, doc):
+    """Where each fact came from: a grade and a supplier role, never a person's name."""
+    if not isinstance(value, dict) or not value:
+        raise ValueError("expected a non-empty provenance object")
+    for key, entry in value.items():
+        if key not in GRADED:
+            raise ValueError("provenance names an unknown fact")
+        if doc[key] is None:
+            raise ValueError("provenance for a null fact")
+        if not isinstance(entry, dict) or not {"grade", "supplier", "reference", "as_of"} <= set(entry) \
+                or not set(entry) <= {"grade", "supplier", "reference", "sha256", "as_of"}:
+            raise ValueError("unexpected or missing provenance fields")
+        if entry["grade"] not in GRADES or entry["supplier"] not in SUPPLIERS:
+            raise ValueError("invalid provenance grade or supplier")
+        if not isinstance(entry["reference"], str) or not REFERENCE.fullmatch(entry["reference"]):
+            raise ValueError("invalid provenance reference")
+        if entry.get("sha256") is not None and not _digest(entry["sha256"]):
+            raise ValueError("invalid provenance digest")
+        if not _date(entry["as_of"]):
+            raise ValueError("invalid provenance date")
+
+
 def _document(raw, format):
     doc = _load(raw)
     extra = ("target_id",) if format == FACTS else ()
+    provenance = doc.pop("provenance", None) if format == FACTS and isinstance(doc, dict) else None
     _exact(doc, ("format",) + BINDINGS + FIELDS + extra)
     if doc["format"] != format:
         raise ValueError("unsupported pipeline format")
@@ -158,6 +197,9 @@ def _document(raw, format):
             _map(value, _name)
         elif key == "resources":
             _map(value, _resource)
+    if provenance is not None:
+        _provenance(provenance, doc)
+    doc["provenance"] = provenance or {}
     return doc
 
 
@@ -209,7 +251,9 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
     A pinned document whose bytes disagree with its pin, or that binds other workload or
     configuration bytes, raises ValueError: the evidence is refused, not assessed.
 
-    Facts are caller-supplied static evidence, not authenticated observations.
+    Facts are caller-supplied static evidence, not authenticated observations. A facts document may
+    say where each fact came from (`provenance`); each compared check then reports that grade, and
+    `weakest_match_grade` the weakest behind a match. The grade never changes an outcome.
     Resource keys have explicit units by contract; versions compare exactly.
     """
     for pin in (declaration_pin, facts_pin):
@@ -244,6 +288,7 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             add(name, "match", "Exact document and workload/configuration bindings match")
 
     if all(c["outcome"] == "match" for c in checks):
+        start = len(checks)
         no_image = d["manifest_digest"] is None and f["manifest_digest"] is None
         for key, expected in (("manifest_digest", expected_manifest), ("platform", expected_platform)):
             if key == "manifest_digest" and expected is None and no_image:
@@ -277,11 +322,25 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             else:
                 add(key, "match" if required == available else "mismatch",
                     "Compare complete input interface or ordered stage identities")
+        # Where each compared fact came from (#157). Reported only; it never changes an outcome.
+        for check in checks[start:]:
+            key = check["id"]
+            if key in GRADED and f[key] is not None:
+                entry = f["provenance"].get(key)
+                check["evidence"] = ({k: entry[k] for k in ("grade", "supplier", "as_of")}
+                                     if entry else "ungraded")
     else:
         for key in ("manifest_digest", "platform", "workload_manifest", "target_id") + FIELDS:
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}
+    graded = [c["evidence"] for c in checks if c["outcome"] == "match" and "evidence" in c]
+    if not graded:
+        weakest = None
+    elif "ungraded" in graded:
+        weakest = "ungraded"
+    else:
+        weakest = max((e["grade"] for e in graded), key=GRADES.index)
     facts_verified = next(c for c in checks if c["id"] == "facts")["outcome"] == "match"
     target_verified = facts_verified and expected_target is not None and f["target_id"] == expected_target
     return {"format": RESULT, "scope": "static-declarations", "hardware_verified": False,
@@ -293,5 +352,5 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             "expected_platform": expected_platform,
             "expected_target_id": expected_target,
             "target_id": f["target_id"] if target_verified else None,
-            "checks": checks, "decision": "reject" if "mismatch" in outcomes else
+            "checks": checks, "weakest_match_grade": weakest, "decision": "reject" if "mismatch" in outcomes else
             "unresolved" if "unknown" in outcomes else "static-match"}
