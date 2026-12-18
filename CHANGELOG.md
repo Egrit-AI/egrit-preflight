@@ -5,6 +5,7 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- README: a quick install with pipx, `uv tool install` or `uvx`, pinned to a version, before the verified-wheel route.
 - `egrit-preflight --help` now lists the `assess` command, which worked but was missing from the list of
   commands. A test checks that the list names every command.
 - Device inventory adds a `software_stack` section that grades JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU
