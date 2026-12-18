@@ -100,6 +100,50 @@
       "enum": ["static-match", "unresolved", "reject"]
     }
   },
+  "allOf": [
+    {
+      "if": {"anyOf": [{"properties": {"declaration_digest": {"type": "null"}}}, {"properties": {"expected_declaration_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "unknown"}}}}}},
+      "else": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "match"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"facts_digest": {"type": "null"}}}, {"properties": {"expected_facts_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}},
+      "else": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "match"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "unknown"}}}}}}, {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}}]},
+      "then": {"properties": {"checks": {"items": {"if": {"properties": {"id": {"not": {"enum": ["declaration", "facts"]}}}}, "then": {"properties": {"outcome": {"const": "unknown"}}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_manifest_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "manifest_digest"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_platform": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "platform"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_platform": {"type": "null"}}}, {"properties": {"expected_manifest_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "workload_manifest"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_target_id": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}}, {"anyOf": [{"properties": {"expected_target_id": {"type": "null"}}}]}]},
+      "then": {"properties": {"target_id": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "match"}}}}}},
+      "then": {"properties": {"target_id": {"type": "string"}}}
+    },
+    {
+      "if": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "mismatch"}}}}}},
+      "then": {"properties": {"target_id": {"type": "null"}}}
+    }
+  ],
   "if": {
     "properties": {
       "checks": { "contains": { "properties": { "outcome": { "const": "mismatch" } } } }
