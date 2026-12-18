@@ -5,15 +5,15 @@
   "$defs": {
     "digest": {
       "type": "string",
-      "pattern": "^sha256:[0-9a-f]{64}$"
+      "pattern": "^sha256:[0-9a-f]{64}$(?![\\s\\S])"
     },
     "name": {
       "type": "string",
-      "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$"
+      "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$(?![\\s\\S])"
     },
     "platform": {
       "type": "string",
-      "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$"
+      "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$(?![\\s\\S])"
     },
     "tensor": {
       "type": "object",
