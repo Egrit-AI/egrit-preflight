@@ -29,6 +29,9 @@ NIX_VERSION_RE = re.compile(r"^nix \(Nix\) ([0-9]+(?:\.[0-9]+)+(?:[a-zA-Z0-9._-]
 FLAKE_LOCK_MAX_BYTES = 1024 * 1024  # 1 MiB bounded read
 CLOSURE_MAX_BYTES = 1024 * 1024
 CLOSURE_MAX_PATHS = 1024  # Bound filesystem lookups and receipt size.
+EXPORT_MAX_BYTES = 4 * 1024 * 1024  # A path-info export carries hashes and signatures per path.
+EXPORT_MAX_REFERENCES = 65536
+STORE_NAME_RE = re.compile(r"[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
 NIX_SEARCH_PATHS = (
@@ -295,20 +298,99 @@ def _store_path_state(root, path):
     return "present" if stat.S_ISREG(mode) or stat.S_ISDIR(mode) else "ambiguous"
 
 
-def inspect_closure_paths(closure_path, root=Path("/")):
-    """Compare a supplied list of store identities with visible filesystem entries.
+def _canonical_store_path(value):
+    """A canonical store path from a full path or, as newer exports give it, a bare store name."""
+    if isinstance(value, str):
+        if STORE_PATH_RE.fullmatch(value):
+            return value
+        if STORE_NAME_RE.fullmatch(value):
+            return "/nix/store/" + value
+    return None
 
-    The list is declared, not derived from Nix. Presence is never proof that the
-    store database knows an entry, its contents match, or a closure is complete.
+
+def _size(value):
+    return value if type(value) is int and 0 <= value < 2 ** 63 else None
+
+
+def _parse_path_info(raw):
+    """Paths, references and sizes from `nix path-info --json --recursive` output, or None if unrecognised.
+
+    Accepts the array form (objects with a `path` field) and the object form keyed by path. The export is the
+    operator's declaration: nothing here asks Nix, and narHash and signatures are not checked.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(data, list):
+        items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
+    elif isinstance(data, dict):
+        items = list(data.items())
+    else:
+        return None
+    if not items or len(items) > CLOSURE_MAX_PATHS:
+        return None
+    infos = {}
+    edges = 0
+    for key, info in items:
+        path = _canonical_store_path(key)
+        # A null entry is a path the exporting store did not hold: the export cannot describe it.
+        if path is None or path in infos or not isinstance(info, dict) or not isinstance(info.get("references"), list):
+            return None
+        references = [_canonical_store_path(ref) for ref in info["references"]]
+        edges += len(references)
+        if None in references or len(set(references)) != len(references) or edges > EXPORT_MAX_REFERENCES:
+            return None
+        infos[path] = {"references": references, "nar_size": _size(info.get("narSize")),
+                       "closure_size": _size(info.get("closureSize"))}
+    return infos
+
+
+def _reference_receipt(infos):
+    """Whether the declared reference graph stays inside the export, and whether declared sizes agree."""
+    missing = sorted({ref for info in infos.values() for ref in info["references"] if ref not in infos})
+    receipt = {"state": "missing" if missing else "self-contained",
+               "listed_paths": len(infos),
+               "reference_edges": sum(len(info["references"]) for info in infos.values()),
+               "missing_path_sha256": [hashlib.sha256(ref.encode("ascii")).hexdigest() for ref in missing],
+               "closure_size_check": "not-declared",
+               "declared_nar_bytes": None}
+    sizes = [info["nar_size"] for info in infos.values()]
+    if None not in sizes:
+        receipt["declared_nar_bytes"] = sum(sizes)
+    declared = {path: info["closure_size"] for path, info in infos.items() if info["closure_size"] is not None}
+    if not declared:
+        return receipt
+    if missing or None in sizes:
+        receipt["closure_size_check"] = "unknown"
+        return receipt
+    agree = True
+    for path, closure_size in declared.items():
+        seen, stack = set(), [path]
+        while stack:
+            current = stack.pop()
+            if current not in seen:
+                seen.add(current)
+                stack.extend(infos[current]["references"])
+        agree = agree and sum(infos[item]["nar_size"] for item in seen) == closure_size
+    receipt["closure_size_check"] = "consistent" if agree else "inconsistent"
+    return receipt
+
+
+def inspect_closure_paths(closure_path, root=Path("/")):
+    """Compare a supplied list or path-info export of store identities with visible filesystem entries.
+
+    The input is declared, not derived from Nix. Presence is never proof that the store database knows an entry,
+    its contents match, or a closure is complete. An export's references are checked only against the export.
     """
     if closure_path is None:
         return None
-    receipt = {"scope": "declared-path-list-static-presence", "sha256": None,
-               "state": "unknown", "reason": None, "entries": [],
+    receipt = {"scope": "declared-path-list-static-presence", "format": None, "sha256": None,
+               "state": "unknown", "reason": None, "entries": [], "references": None,
                "closure_complete": None, "byte_identity_verified": False,
                "execution_verified": False}
     try:
-        raw = safe.read_small_file(_local_input(closure_path), limit=CLOSURE_MAX_BYTES)
+        raw = safe.read_small_file(_local_input(closure_path), limit=EXPORT_MAX_BYTES)
     except FileNotFoundError:
         return dict(receipt, state="missing", reason="closure list not found")
     except PermissionError:
@@ -316,15 +398,25 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     except (OSError, ValueError):
         return dict(receipt, state="error", reason="cannot read bounded local regular file")
     receipt["sha256"] = hashlib.sha256(raw).hexdigest()
-    try:
-        lines = raw.decode("ascii").replace("\r\n", "\n").split("\n")
-    except UnicodeDecodeError:
-        lines = []
-    if lines and lines[-1] == "":
-        lines.pop()
-    if (not lines or len(lines) > CLOSURE_MAX_PATHS or len(set(lines)) != len(lines)
-            or not all(STORE_PATH_RE.fullmatch(line) for line in lines)):
-        return dict(receipt, state="error", reason="invalid or over-limit closure path list")
+    references = None
+    if raw.lstrip(b" \t\r\n")[:1] in (b"[", b"{"):
+        receipt.update(scope="declared-path-info-export-static-presence", format="nix-path-info-json")
+        infos = _parse_path_info(raw)
+        if infos is None:
+            return dict(receipt, state="error", reason="unrecognised, invalid or over-limit path-info export")
+        lines = list(infos)
+        references = _reference_receipt(infos)
+    else:
+        receipt["format"] = "path-list"
+        try:
+            lines = raw.decode("ascii").replace("\r\n", "\n").split("\n")
+        except UnicodeDecodeError:
+            lines = []
+        if lines and lines[-1] == "":
+            lines.pop()
+        if (len(raw) > CLOSURE_MAX_BYTES or not lines or len(lines) > CLOSURE_MAX_PATHS
+                or len(set(lines)) != len(lines) or not all(STORE_PATH_RE.fullmatch(line) for line in lines)):
+            return dict(receipt, state="error", reason="invalid or over-limit closure path list")
 
     # Do not follow a redirected store root, particularly when inspecting a fixture.
     # A missing directory is conclusive for the listed names; inaccessible or
@@ -348,8 +440,14 @@ def inspect_closure_paths(closure_path, root=Path("/")):
                for path in sorted(lines)]
     states = {entry["state"] for entry in entries}
     state = "observed" if states == {"present"} else "incomplete" if "missing" in states else "unknown"
-    return dict(receipt, state=state, entries=entries,
-                reason=None if state == "observed" else "not every listed path was observed present")
+    reason = None if state == "observed" else "not every listed path was observed present"
+    if references is not None and references["state"] == "missing":
+        state = "incomplete"
+        reason = "the export references paths it does not list" + ("" if reason is None else "; " + reason)
+    elif references is not None and references["closure_size_check"] == "inconsistent" and state == "observed":
+        state = "unknown"
+        reason = "declared closure sizes disagree with the listed path sizes"
+    return dict(receipt, state=state, entries=entries, references=references, reason=reason)
 
 
 def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None, closure_path=None):

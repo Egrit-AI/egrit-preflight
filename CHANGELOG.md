@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `--nix-closure` accepts a `nix path-info --json --recursive` export as well as a plain path list. The receipt
+  reports whether the declared references stay inside the export, the digests of any unlisted dependencies and
+  whether declared closure sizes agree. Additive: plain lists keep their receipt, with a new `format` field and
+  `references` null. Nix is never run; `closure_complete` stays null. Synthetic fixtures only (#197).
+
 - The draft pipeline result schema now requires document identity and independent binding prerequisites for its check rows; portable result validation still does not authenticate evidence (#157).
 
 - The static pipeline result schema requires the complete, unique producer check set and a consistent aggregate
