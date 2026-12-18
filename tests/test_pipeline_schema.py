@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from egrit_preflight import pipeline
+from tests import test_pipeline
 
 try:
     from jsonschema import Draft202012Validator
@@ -111,6 +112,53 @@ class PipelineSchemaParity(unittest.TestCase):
             with self.subTest(field=key):
                 doc = dict(result, **{key: result[key] + "\n"})
                 self.assertFalse(validator.is_valid(doc))
+
+
+    def test_result_schema_accepts_producer_decisions(self):
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+        fixture = test_pipeline.PipelineTest()
+        fixture.setUp()
+        match = fixture.run_assessment()
+        missing = pipeline.assess(fixture.workload, fixture.config)
+        fixture.facts["resources"]["memory_bytes"] = 0
+        reject = fixture.run_assessment()
+        fixture.facts["runtime_dependencies"] = {}
+        mixed = fixture.run_assessment()
+        self.assertIn("unknown", {c["outcome"] for c in mixed["checks"]})
+        for doc, decision in ((match, "static-match"), (missing, "unresolved"), (reject, "reject"), (mixed, "reject")):
+            with self.subTest(decision=decision):
+                self.assertEqual(doc["decision"], decision)
+                self.assertTrue(validator.is_valid(doc))
+                # Ordering is an output convention, not a new condition on the portable schema.
+                self.assertTrue(validator.is_valid(dict(doc, checks=list(reversed(doc["checks"])))))
+
+    def test_result_schema_refuses_impossible_check_sets_and_decisions(self):
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment.schema.json").read_text(encoding="utf-8")))
+        fixture = test_pipeline.PipelineTest()
+        fixture.setUp()
+        match = fixture.run_assessment()
+        missing = pipeline.assess(fixture.workload, fixture.config)
+        fixture.facts["resources"]["memory_bytes"] = 0
+        reject = fixture.run_assessment()
+        for doc in (match, missing, reject):
+            for decision in {"static-match", "unresolved", "reject"} - {doc["decision"]}:
+                with self.subTest(actual=doc["decision"], forged=decision):
+                    self.assertFalse(validator.is_valid(dict(doc, decision=decision)))
+        checks = match["checks"]
+        for name, rows in (
+            ("empty", []), ("missing", checks[:-1]), ("duplicate", checks[:-1] + checks[:1]),
+            ("unexpected", checks[:-1] + [dict(checks[-1], id="unrecognised")]),
+            ("extra", checks + checks[:1]),
+        ):
+            with self.subTest(check_set=name):
+                self.assertFalse(validator.is_valid(dict(match, checks=rows)))
+        for key in ("declaration_digest", "facts_digest", "expected_declaration_digest",
+                    "expected_facts_digest", "expected_manifest_digest", "expected_platform",
+                    "expected_target_id", "target_id"):
+            with self.subTest(null_match_binding=key):
+                self.assertFalse(validator.is_valid(dict(match, **{key: None})))
 
 
 if __name__ == "__main__":

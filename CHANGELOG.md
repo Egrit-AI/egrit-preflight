@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- The static pipeline result schema requires the complete, unique producer check set and a consistent aggregate
+  decision; static-match results also require non-null independent bindings. No producer, input or report/v1
+  changes; this structural validation is not authentication or device acceptance (#157).
+
 - Pipeline declaration, facts and result schemas require the true end of digest, name and platform tokens,
   matching the existing Python parser (no trailing newline); valid documents and evidence semantics are unchanged (#157).
 

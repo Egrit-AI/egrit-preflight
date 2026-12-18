@@ -79,10 +79,52 @@
     "target_id": { "$ref": "#/$defs/name_or_null" },
     "checks": {
       "type": "array",
-      "items": { "$ref": "#/$defs/check" }
+      "minItems": 11,
+      "maxItems": 11,
+      "items": { "$ref": "#/$defs/check" },
+      "allOf": [
+        { "contains": { "properties": { "id": { "const": "declaration" } } } },
+        { "contains": { "properties": { "id": { "const": "facts" } } } },
+        { "contains": { "properties": { "id": { "const": "manifest_digest" } } } },
+        { "contains": { "properties": { "id": { "const": "platform" } } } },
+        { "contains": { "properties": { "id": { "const": "workload_manifest" } } } },
+        { "contains": { "properties": { "id": { "const": "target_id" } } } },
+        { "contains": { "properties": { "id": { "const": "inputs" } } } },
+        { "contains": { "properties": { "id": { "const": "preprocessing" } } } },
+        { "contains": { "properties": { "id": { "const": "postprocessing" } } } },
+        { "contains": { "properties": { "id": { "const": "runtime_dependencies" } } } },
+        { "contains": { "properties": { "id": { "const": "resources" } } } }
+      ]
     },
     "decision": {
       "enum": ["static-match", "unresolved", "reject"]
+    }
+  },
+  "if": {
+    "properties": {
+      "checks": { "contains": { "properties": { "outcome": { "const": "mismatch" } } } }
+    }
+  },
+  "then": { "properties": { "decision": { "const": "reject" } } },
+  "else": {
+    "if": {
+      "properties": {
+        "checks": { "contains": { "properties": { "outcome": { "const": "unknown" } } } }
+      }
+    },
+    "then": { "properties": { "decision": { "const": "unresolved" } } },
+    "else": {
+      "properties": {
+        "decision": { "const": "static-match" },
+        "declaration_digest": { "$ref": "#/$defs/digest" },
+        "facts_digest": { "$ref": "#/$defs/digest" },
+        "expected_declaration_digest": { "$ref": "#/$defs/digest" },
+        "expected_facts_digest": { "$ref": "#/$defs/digest" },
+        "expected_manifest_digest": { "$ref": "#/$defs/digest" },
+        "expected_platform": { "type": "string" },
+        "expected_target_id": { "type": "string" },
+        "target_id": { "type": "string" }
+      }
     }
   }
 }
