@@ -377,6 +377,24 @@ digests), and whether any declared `closureSize` agrees with the listed `narSize
 the result `incomplete`; disagreeing sizes leave it unknown. The export is a declaration: Preflight never runs Nix,
 and does not check `narHash`, signatures or the store database, so `closure_complete` stays null even when the
 declared graph is self-contained and every path is present.
+
+The Nix fact also carries a `staging` object with three read-only receipts (#222), each with `evidence`, `state` and
+`reason`. They are evidence for whoever plans delivery and recovery; Preflight stages, fetches, switches and rolls back
+nothing.
+
+- `store_space`: free and total bytes on the filesystem holding `/nix/store`, as visible now (observed). What a
+  staging run needs, and what else writes there, is not known.
+- `cache_trust`: what the system `/etc/nix/nix.conf` declares, read inside the inspected root with links followed as
+  a chroot would. Substituters are reported by scheme, with a host digest; only `cache.nixos.org` is named. Signing
+  keys are reported by name digest and key digest; only `cache.nixos.org-1` is named. No path, port, user, query or
+  token is kept. `require_sigs` is `true`, `false` or null when unset. `include` directives are counted, not
+  followed (`partial`), and unrecognised lines make the receipt `ambiguous`. User configuration, `NIX_CONFIG` and
+  daemon options are not read, so this is what the file declares, not what the daemon enforces.
+- `generations`: the `system-N-link` generations in `/nix/var/nix/profiles`, the one the `system` link names, and
+  whether each generation's store target is visible (observed). A retained link does not show that its closure is
+  complete or that it would boot; boot loader entries are not read.
+
+These receipts do not change the Nix fact's own `state` or `--strict`.
 Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with `device --inventory --strict`.
 Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
 privileged command or deployment is requested. This is static inspection, not a network-denied execution test.

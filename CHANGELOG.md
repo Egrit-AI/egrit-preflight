@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- The inventory's Nix fact adds a `staging` object: free space on the filesystem holding `/nix/store`, the cache
+  trust declared in the system `nix.conf` (scheme and digests only; `cache.nixos.org` named) and the retained system
+  generations with whether each target is visible. Links resolve inside the inspected root. Evidence only: nothing
+  is staged, fetched or rolled back, and the fact's state and `--strict` are unchanged. Synthetic fixtures (#222).
+
 - `--nix-closure` accepts a `nix path-info --json --recursive` export as well as a plain path list. The receipt
   reports whether the declared references stay inside the export, the digests of any unlisted dependencies and
   whether declared closure sizes agree. Additive: plain lists keep their receipt, with a new `format` field and

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import safe
 from .context import container_markers
+from .nix_staging import collect_staging_evidence
 from .runner import run
 
 NIX_TIMEOUT = 5
@@ -536,6 +537,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "scope": scope,
         "flake_lock": flake_lock,
         "closure": closure,
+        # Staging space, cache trust and rollback generations (#222): evidence only, outside the overall state.
+        "staging": collect_staging_evidence(root),
         "state": overall_state,
     }
     return {

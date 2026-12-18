@@ -12,6 +12,8 @@
 - **Installed versus in use.** The inventory's `software_stack` section marks package, release-file and device-tree
   values as declared. It does not show which libraries load, which BSP booted, or which driver an integrated Jetson GPU
   runs. A Nix closure list is checked for path presence only.
+- **Nix delivery and recovery.** Store space, declared cache trust and retained generations are evidence only. They do
+  not show what the Nix daemon enforces, that a staging run fits, or that a rollback would boot.
 - **Peripherals.** Cameras, radios, buses and other device interfaces need the physical device.
 - **Supply-chain assurance.** `image` reports which SBOM and provenance attestations a registry lists for the arm64 image.
   It does not read their contents, check a signature, or know who the publisher is. A digest fixes the content of an
