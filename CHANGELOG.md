@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `docs/pipeline.md` states the resource rule as the contract and is no longer marked draft: `memory_bytes` is
+  the only resource compared, as a minimum; any other resource stays unknown until a source defines its unit and
+  rule. Behaviour is unchanged (#157).
 - Breaking for consumers of `pipeline` output: the result is now `egrit-preflight.pipeline-assessment/2`
   ([schema](schema/pipeline-assessment-2.schema.json); the `/1` schema stays for 0.6.0 results). A facts document may
   carry an optional `provenance` object saying, per fact, its grade (`observed` or `declared`), its supplier role,

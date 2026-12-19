@@ -204,8 +204,8 @@ def _document(raw, format):
 
 
 def _resource_check(required, available):
-    # memory_bytes is a minimum capacity. Other resource names have no
-    # documented unit and comparison rule in this draft.
+    # memory_bytes is a minimum capacity and the only resource compared.
+    # Other names stay unknown until a source defines their unit and rule.
     if "memory_bytes" in required and "memory_bytes" in available:
         if available["memory_bytes"] < required["memory_bytes"]:
             return "mismatch", "Available memory_bytes is below the required minimum"
