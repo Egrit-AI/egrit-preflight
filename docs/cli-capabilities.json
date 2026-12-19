@@ -927,7 +927,7 @@
     ],
     "positionals": []
   },
-  "package_version": "0.6.0",
+  "package_version": "0.7.0",
   "program": "egrit-preflight",
   "scope": "Parser inventory for the source used to run the renderer. The package version alone does not identify a published wheel. Arity is argparse nargs (0 takes no value; 1 takes one). Requiredness is parser-only. Defaults, choices, prose help, conditional runtime constraints, consent, privileges, network, hardware and evidence support are not inferred.",
   "subcommand_required_by_parser": true
