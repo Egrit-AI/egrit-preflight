@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import safe
 from .context import container_markers
+from .nix_cache import inspect_cache_configuration
 from .runner import run
 
 NIX_TIMEOUT = 5
@@ -605,6 +606,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "staging_space": inspect_staging_space(root),
         "state": overall_state,
     }
+    value["cache_configuration"] = inspect_cache_configuration(root, _under(root, "/etc"))
+    sources.append("visible /etc/nix/nix.conf declarations")
     return {
         "value": value,
         "source": "; ".join(sources),
