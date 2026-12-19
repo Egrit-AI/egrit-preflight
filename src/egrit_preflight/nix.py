@@ -6,6 +6,7 @@ and optional supplied flake.lock digest and closure path list. Never evaluates u
 never fetches from the network, and never writes or runs privileged commands.
 """
 
+import errno
 import hashlib
 import inspect
 import json
@@ -450,6 +451,71 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     return dict(receipt, state=state, entries=entries, references=references, reason=reason)
 
 
+def _filesystem_space(fd):
+    """Report available bytes from the visible filesystem, not device capacity."""
+    try:
+        info = os.fstatvfs(fd)
+    except PermissionError:
+        return {"state": "denied", "available_bytes": None}
+    except OSError:
+        return {"state": "error", "available_bytes": None}
+    fields = tuple(getattr(info, name, None) for name in ("f_bavail", "f_frsize", "f_blocks"))
+    if any(type(v) is not int for v in fields):
+        return {"state": "malformed", "available_bytes": None}
+    available, fragment, blocks = fields
+    if not (0 <= available <= blocks and 0 < fragment and blocks * fragment <= 2**63 - 1):
+        return {"state": "malformed", "available_bytes": None}
+    return {"state": "observed", "available_bytes": available * fragment}
+
+
+def _open_space_directory(path, flags, **kwargs):
+    try:
+        return os.open(path, flags, **kwargs), None
+    except FileNotFoundError:
+        return None, "missing"
+    except PermissionError:
+        return None, "denied"
+    except OSError as exc:
+        return None, "ambiguous" if exc.errno in (errno.ELOOP, errno.ENOTDIR) else "error"
+
+
+def inspect_staging_space(root):
+    """Read-only available space on /nix and optionally its separate store mount.
+
+    Never follow symlinks at either Nix path component. An alternate-root
+    measurement is about the filesystem visible to this process, not the
+    declared target or a physical device.
+    """
+    result = {
+        "scope": "visible-filesystem" if Path(root) == Path("/") else "alternate-root-filesystem",
+        "nix": {"state": "unknown", "available_bytes": None},
+        "store": {"state": "unknown", "available_bytes": None},
+    }
+    if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+            and hasattr(os, "fstatvfs") and os.open in os.supports_dir_fd):
+        return result
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    nix_fd, error = _open_space_directory(_under(root, "/nix"), flags)
+    if error is not None:
+        result["nix"]["state"] = error
+        # No independent store observation when its parent is inaccessible.
+        result["store"]["state"] = error
+        return result
+    try:
+        result["nix"] = _filesystem_space(nix_fd)
+        store_fd, error = _open_space_directory("store", flags, dir_fd=nix_fd)
+        if error is not None:
+            result["store"]["state"] = error
+        else:
+            try:
+                result["store"] = _filesystem_space(store_fd)
+            finally:
+                os.close(store_fd)
+    finally:
+        os.close(nix_fd)
+    return result
+
+
 def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None, closure_path=None):
     """Collect bounded, read-only Nix and NixOS capability evidence."""
     root = Path(root)
@@ -471,7 +537,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     version_reason = None
     live_root = root == Path("/")
     nixos, release_path = _detect_nixos(root)
-    sources = [release_path, "/run/current-system"]
+    sources = [release_path, "/run/current-system", "fstatvfs of visible /nix and /nix/store"]
     if nix_bin and bin_state == "observed":
         if live_root and nix_bin in NIX_SEARCH_PATHS:
             version, version_state, version_reason = _query_nix_version(runner, nix_bin)
@@ -536,6 +602,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "scope": scope,
         "flake_lock": flake_lock,
         "closure": closure,
+        "staging_space": inspect_staging_space(root),
         "state": overall_state,
     }
     return {

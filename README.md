@@ -381,6 +381,15 @@ Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with 
 Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
 privileged command or deployment is requested. This is static inspection, not a network-denied execution test.
 
+For staging-space planning (#222), the additive `facts.nix.value.staging_space` observations report
+unprivileged available bytes (`f_bavail * f_frsize`) separately for the filesystem visible at
+`/nix` and at `/nix/store`, which might be different mounts. Zero is an observed value; missing,
+denied, ambiguous, malformed or unsupported observations have null bytes. Directory symlinks
+are not followed. An alternate-root fixture is explicitly labelled `alternate-root-filesystem`;
+neither scope is evidence of target hardware capacity. The values are point-in-time observations,
+not reservations or estimates of a closure's staging requirements. They do not change strict
+inventory acceptance, establish cache trust, prove rollback, or execute a workload.
+
 **Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
 JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
 `observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's
