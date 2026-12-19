@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Additive Nix inventory: bounded read-only observations of visible system generation
+  links, retaining only generation numbers, link states and canonical store-path digests.
+  No target traversal, rollback acceptance or physical result; CPU fixtures only (#222).
+
 ## 0.7.0 (2026-12-19)
 
 `pipeline` results say where each compared fact came from, in a new `pipeline-assessment/2` format, and
