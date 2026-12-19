@@ -158,10 +158,11 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.run_assessment()["decision"], "unresolved")
 
     def test_resource_match_requires_known_capacity_units(self):
-        for key in ("memory", "max_latency_ms"):
-            with self.subTest(key=key):
+        # An unknown resource never passes and never rejects, whichever way the numbers fall.
+        for key, available in (("memory", 100), ("max_latency_ms", 100), ("gpu_count", 1)):
+            with self.subTest(key=key, available=available):
                 self.declaration["resources"] = {key: 20}
-                self.facts["resources"] = {key: 100}
+                self.facts["resources"] = {key: available}
                 report = self.run_assessment()
                 self.assertEqual(report["decision"], "unresolved")
                 check = next(c for c in report["checks"] if c["id"] == "resources")
