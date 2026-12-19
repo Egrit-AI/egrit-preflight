@@ -586,6 +586,12 @@ class NixCapabilityTests(unittest.TestCase):
             fact = json.loads(restored.read_bytes())["inventory"]["facts"]["nix"]
             self.assertEqual(fact["value"]["closure"]["state"], "observed")
             self.assertEqual(fact["value"]["flake_lock"]["sha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
+            space = fact["value"]["staging_space"]
+            self.assertEqual(space["scope"], "alternate-root-filesystem")
+            if hasattr(os, "fstatvfs") and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd:
+                self.assertEqual(space["nix"]["state"], "observed")
+                self.assertEqual(space["store"]["state"], "observed")
+                self.assertGreaterEqual(space["store"]["available_bytes"], 0)
             self.assertNotIn("private", json.dumps(fact))
 
     def test_capture_scopes_observed_nix_to_environment(self):

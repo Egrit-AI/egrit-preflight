@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Nix staging inventory reports available bytes separately for the visible `/nix` and
+  `/nix/store` filesystems, with explicit unknown/error states and alternate-root scope.
+  No symlink following, capacity reservation, cache or rollback acceptance; strict behaviour
+  is unchanged. CPU fixtures only (#222).
+
 - Breaking for consumers of `pipeline` output: the result is now `egrit-preflight.pipeline-assessment/2`
   ([schema](schema/pipeline-assessment-2.schema.json); the `/1` schema stays for 0.6.0 results). A facts document may
   carry an optional `provenance` object saying, per fact, its grade (`observed` or `declared`), its supplier role,
