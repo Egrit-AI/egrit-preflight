@@ -8,10 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from egrit_preflight.nix import collect_nix_capability
+from egrit_preflight.nix_cache import inspect_cache_configuration
 from tests.test_capture import Session
 
 SUPPORTED = (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
-             and os.open in os.supports_dir_fd)
+             and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+             and os.stat in os.supports_follow_symlinks)
 KEY = base64.b64encode(b"p" * 32).decode("ascii")
 
 
@@ -85,6 +87,39 @@ class CacheConfiguration(unittest.TestCase):
         self.assertEqual(self.receipt()["state"], "over-limit")
         with patch("egrit_preflight.nix_cache._read_config", side_effect=PermissionError):
             self.assertEqual(self.receipt()["state"], "denied")
+
+    def test_changing_file_is_not_reported_as_a_stable_declaration(self):
+        for mutation in ("truncate", "rewrite", "replace"):
+            with self.subTest(mutation=mutation):
+                self.path.write_text("substituters = https://first.example\n")
+                original = self.path.stat()
+                read = os.read
+                changed = False
+
+                def mutate_on_read(fd, size):
+                    nonlocal changed
+                    data = read(fd, size)
+                    if not changed and os.fstat(fd).st_ino == original.st_ino:
+                        changed = True
+                        if mutation == "truncate":
+                            self.path.write_bytes(b"")
+                        elif mutation == "rewrite":
+                            self.path.write_text("substituters = https://other.example\n")
+                            os.utime(self.path, ns=(original.st_atime_ns, original.st_mtime_ns + 10**9))
+                        else:
+                            staged = self.path.with_name("staged")
+                            staged.write_text("substituters = https://other.example\n")
+                            staged.replace(self.path)
+                    return data
+
+                with patch("egrit_preflight.nix_cache.os.read", side_effect=mutate_on_read):
+                    r = inspect_cache_configuration(self.root, self.root / "etc")
+                self.assertTrue(changed)
+                self.assertEqual(r["state"], "ambiguous")
+                self.assertIsNone(r["substituter_hosts"])
+                self.assertIsNone(r["trusted_key_names"])
+                self.assertFalse(r["effective_configuration_verified"])
+                self.assertFalse(r["cache_trust_verified"])
 
     def test_capture_paste_restore_preserves_redacted_declarations(self):
         with Session() as session:

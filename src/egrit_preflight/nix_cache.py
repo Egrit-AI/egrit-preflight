@@ -26,7 +26,8 @@ class _Uncertain(Exception):
 def _read_config(etc):
     """No symlink traversal, includes, blocking special files or arbitrary paths."""
     if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
-            and os.open in os.supports_dir_fd):
+            and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks):
         raise _Uncertain("unknown")
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     descriptors = []
@@ -49,6 +50,20 @@ def _read_config(etc):
             data.extend(chunk)
         if len(data) > MAX_CONFIG_BYTES:
             raise _Uncertain("over-limit")
+        # A short read or changing source cannot establish even a file declaration.
+        # Compare the opened regular file and its current directory entry; never
+        # follow a replacement symlink. Ignore atime (our read can update it).
+        def version(st):
+            return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+        try:
+            after = os.fstat(fd)
+            named = os.stat("nix.conf", dir_fd=descriptors[-2], follow_symlinks=False)
+        except OSError:
+            raise _Uncertain("ambiguous") from None
+        if (len(data) != info.st_size or version(info) != version(after)
+                or not stat.S_ISREG(named.st_mode) or version(after) != version(named)):
+            raise _Uncertain("ambiguous")
         return bytes(data)
     finally:
         for descriptor in reversed(descriptors):
