@@ -5,6 +5,10 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Additive Nix inventory: bounded system cache configuration declarations, retaining only explicit
+  substituter hosts and public key names. Symlinks, includes and conflicts remain unresolved.
+  No effective configuration, cache-trust or physical acceptance; CPU fixtures only (#222).
+
 ## 0.7.0 (2026-12-19)
 
 `pipeline` results say where each compared fact came from, in a new `pipeline-assessment/2` format, and
