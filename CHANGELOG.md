@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.7.0 (2026-12-19)
+
+`pipeline` results say where each compared fact came from, in a new `pipeline-assessment/2` format, and
+`docs/pipeline.md` is no longer marked draft. Inventory grades the Jetson software stack and reports Nix staging
+space, and `--nix-closure` reads a `nix path-info` export. Breaking for consumers of `pipeline` output: the
+result format is `/2`. See [the release notes](docs/releases/v0.7.0.md).
+
 - `docs/pipeline.md` states the resource rule as the contract and is no longer marked draft: `memory_bytes` is
   the only resource compared, as a minimum; any other resource stays unknown until a source defines its unit and
   rule. Behaviour is unchanged (#157).
