@@ -469,7 +469,12 @@ def _filesystem_space(fd):
     available, fragment, blocks = fields
     if not (0 <= available <= blocks and 0 < fragment and blocks * fragment <= 2**63 - 1):
         return {"state": "malformed", "available_bytes": None}
-    return {"state": "observed", "available_bytes": available * fragment}
+    available_bytes = available * fragment
+    # This receipt is read by JSON clients with binary64 numbers. Do not
+    # emit an available-byte count they cannot use as a safe integer.
+    if available_bytes > (1 << 53) - 1:
+        return {"state": "unknown", "available_bytes": None}
+    return {"state": "observed", "available_bytes": available_bytes}
 
 
 def _open_space_directory(path, flags, **kwargs):
