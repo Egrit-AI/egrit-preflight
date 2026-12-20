@@ -568,6 +568,13 @@ class NixCapabilityTests(unittest.TestCase):
             store_path = "/nix/store/" + "0" * 32 + "-private-workload"
             closure.write_text(store_path + "\n")
             (session.root / store_path.lstrip("/")).mkdir(parents=True)
+            safe_generation_links = (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+                                     and os.open in os.supports_dir_fd and os.scandir in os.supports_fd
+                                     and os.readlink in os.supports_dir_fd)
+            if safe_generation_links:
+                profiles = session.root / "nix/var/nix/profiles"
+                profiles.mkdir(parents=True)
+                (profiles / "system-4-link").symlink_to(store_path)
             args = ("--flake-lock", str(lock), "--nix-closure", str(closure))
             code, pasted, err = session.run("-d", "bundle", "--paste", *args)
             self.assertEqual((code, err), (0, ""))
@@ -592,6 +599,13 @@ class NixCapabilityTests(unittest.TestCase):
                 self.assertEqual(space["nix"]["state"], "observed")
                 self.assertEqual(space["store"]["state"], "observed")
                 self.assertGreaterEqual(space["store"]["available_bytes"], 0)
+            generations = fact["value"]["retained_system_generations"]
+            self.assertEqual(generations["scope"], "alternate-root-profile-links")
+            if safe_generation_links:
+                self.assertEqual(generations["state"], "observed")
+                self.assertEqual(generations["generations"], [
+                    {"generation": 4, "state": "observed",
+                     "store_path_sha256": hashlib.sha256(store_path.encode("ascii")).hexdigest()}])
             self.assertNotIn("private", json.dumps(fact))
 
     def test_capture_scopes_observed_nix_to_environment(self):
