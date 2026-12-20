@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from itertools import islice
 from pathlib import Path
 
@@ -51,24 +52,47 @@ def _read_text(root: Path, rel_path: str, limit: int = 4096):
     return (text if text else None), (None if text else "empty")
 
 
+def _valid_compatible_token(token: bytes) -> bool:
+    if not re.fullmatch(rb"[!-~]+", token):
+        return False
+    if token.startswith(b"nvidia,"):
+        return all(token[len(b"nvidia,"):].split(b"+"))
+    return True
+
+
 def _read_compatible(root: Path):
     failures = {}
+    observations = []
     for path in ("/proc/device-tree/compatible", "/sys/firmware/devicetree/base/compatible"):
         raw, err = _read_bytes(root, path, limit=4096)
         if raw is not None:
-            items = [s.decode("utf-8", errors="replace").strip() for s in raw.split(b"\x00") if s.strip()]
-            if items:
-                return items, path, None
-            err = "empty compatible list"
+            if not raw.strip(b"\x00 \t\r\n"):
+                err = "empty compatible list"
+            else:
+                # Never turn invalid bytes or padding into a recognised board ID.
+                # Some saved observations omit the final NUL; interior empties are invalid.
+                raw_items = raw.removesuffix(b"\x00").split(b"\x00")
+                if all(_valid_compatible_token(item) for item in raw_items):
+                    observations.append(([item.decode("ascii") for item in raw_items], path))
+                    continue
+                err = "malformed compatible list"
         failures.setdefault(err, path)
+    if observations:
+        primary_items, primary_path = observations[0]
+        primary_ids = _compatible_carrier_ids(primary_items)
+        for alternate_items, _ in observations[1:]:
+            alternate_ids = _compatible_carrier_ids(alternate_items)
+            if primary_ids and alternate_ids and primary_ids != alternate_ids:
+                return [], primary_path, "conflicting carrier IDs across device-tree aliases"
+        return primary_items, primary_path, None
     # Prefer a concrete access failure or empty property over a missing alias.
-    reason = next(reason for reason in ("permission denied", "empty compatible list", "unavailable or unreadable")
+    reason = next(reason for reason in ("permission denied", "malformed compatible list",
+                                      "empty compatible list", "unavailable or unreadable")
                   if reason in failures)
     return [], failures[reason], reason
 
 
-def _identify_carrier(model: str | None, compatibles: list[str]):
-    """Return a configured carrier only when explicit compatible IDs agree."""
+def _compatible_carrier_ids(compatibles: list[str]):
     candidates = set()
     for compat in compatibles:
         if compat in _ANTMICRO_COMPATIBLES:
@@ -77,6 +101,12 @@ def _identify_carrier(model: str | None, compatibles: list[str]):
             board_ids = compat[len("nvidia,"):].split("+")
             candidates.update(_NVIDIA_CARRIERS.keys() & board_ids)
 
+    return candidates
+
+
+def _identify_carrier(model: str | None, compatibles: list[str]):
+    """Return a configured carrier only when explicit compatible IDs agree."""
+    candidates = _compatible_carrier_ids(compatibles)
     if not candidates:
         return None, "no recognised carrier ID in device-tree compatible"
 
@@ -98,7 +128,13 @@ def _discover_eeproms(root, entries):
     eeproms = []
     for dev in entries:
         eeprom_path = dev / "eeprom"
-        if not eeprom_path.exists():
+        # A directory or other non-file at this path is not an EEPROM attribute.
+        try:
+            if not eeprom_path.is_file():
+                continue
+        except OSError:
+            # Unreadable metadata cannot establish this attribute's presence.
+            # It does not erase independently observed entries in the listing.
             continue
         rel = ("/" + str(eeprom_path.relative_to(root))
                if re.fullmatch(r"[0-9]{1,5}-[0-9a-f]{4}", dev.name) else None)
@@ -170,18 +206,30 @@ def _discover_video(root, entries):
 def _discover_dt_node_statuses(root, entries):
     nodes = []
     for entry in entries:
-        if not entry.is_dir():
+        try:
+            if not entry.is_dir():
+                continue
+        except OSError:
+            # The directory enumeration remains evidence; this entry's kind is unknown.
             continue
-        status_file = entry / "status"
-        if status_file.exists():
+        try:
+            metadata = (entry / "status").stat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            # Do not confuse an inaccessible status attribute with an absent one.
+            val = None
+        else:
+            if not stat.S_ISREG(metadata.st_mode):
+                continue
+            # Metadata established the attribute, even if its payload cannot be read.
             val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
-            if val is not None:
-                name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
-                # A failure suffix can contain a board-specific diagnostic.
-                status = "fail" if val.startswith("fail-") else val
-                if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
-                    status = None
-                nodes.append({"node": name, "status": status})
+        name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
+        # A failure suffix can contain a board-specific diagnostic.
+        status = "fail" if val is not None and val.startswith("fail-") else val
+        if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
+            status = None
+        nodes.append({"node": name, "status": status})
     return nodes
 
 
