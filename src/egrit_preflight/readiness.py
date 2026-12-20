@@ -17,6 +17,11 @@ _TOOLKIT_RECEIPT = re.compile(
 )
 
 
+# A listed device is one complete stdout line, not a token recovered from
+# Python's broader Unicode/control-character line separator rules.
+_CDI_DEVICE_LINE = re.compile(rf"(?:\A|\n){re.escape(CDI_DEVICE)}(?=\r?\n|\Z)")
+
+
 def _coherent_receipt(result):
     return (type(result.returncode) is int
             and all(type(flag) is bool for flag in (result.not_found, result.timed_out, result.truncated))
@@ -85,7 +90,7 @@ def inspect_readiness(runner=run):
                           available_when=o.WHEN_DOCKER_CLI if result.not_found is True and _coherent_receipt(result) and not configured else None))
     if usable and not configured:
         listing = runner(["nvidia-ctk", "cdi", "list"], timeout=5)
-        declared = _complete(listing) and CDI_DEVICE in listing.stdout.splitlines()
+        declared = _complete(listing) and _CDI_DEVICE_LINE.search(listing.stdout) is not None
         checks.append(o.check(
             "nvidia.cdi", o.PASS if declared else o.UNKNOWN,
             f"Local CDI configuration lists {CDI_DEVICE}." if declared else
