@@ -139,7 +139,12 @@ def _parse(raw):
     def values_for(name):
         if name not in declarations and "extra-" + name not in declarations:
             return None
-        return declarations.get(name, []) + declarations.get("extra-" + name, [])
+        base, extra = declarations.get(name, []), declarations.get("extra-" + name, [])
+        # Apply the bound to the combined roster before projecting or
+        # coalescing names. Repeated values still count as input evidence.
+        if len(base) + len(extra) > MAX_VALUES:
+            raise _Uncertain("over-limit")
+        return base + extra
 
     urls = values_for("substituters")
     keys = values_for("trusted-public-keys")

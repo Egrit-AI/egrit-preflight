@@ -125,13 +125,15 @@ def assess(candidate, target):
     else:
         add("offline-assets", "unknown", "Local-asset offline compatibility is outside the cached-manifest assessment")
 
-    if candidate["access"] == "public":
+    authorised = candidate["access_authorized"]
+    if authorised is False:
+        # Public catalogue visibility does not override a declared denial.
+        add("access", "mismatch", "Required access is not authorised")
+    elif candidate["access"] == "public":
         add("access", "match", "Candidate is declared public; image and model terms still require review")
     elif candidate["access"] == "credential-required":
-        authorised = candidate["access_authorized"]
-        add("access", "match" if authorised is True else "mismatch" if authorised is False else "unknown",
+        add("access", "match" if authorised is True else "unknown",
             "Required access is declared authorised" if authorised is True else
-            "Required access is not authorised" if authorised is False else
             "Required access authorisation is unestablished")
     else:
         add("access", "unknown", "Candidate access and entitlement are unestablished")

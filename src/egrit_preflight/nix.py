@@ -565,6 +565,10 @@ def inspect_system_generations(root):
         matches = [(name, SYSTEM_GENERATION_RE.fullmatch(name)) for name in names]
         if any(match is None for _, match in matches):
             return dict(receipt, state="malformed")
+        if len(set(names)) != len(names):
+            # A changing listing can repeat a generation name. Reading the
+            # same link twice is not evidence of two retained generations.
+            return dict(receipt, state="ambiguous")
         for name, match in sorted(matches, key=lambda item: int(item[1].group(1))):
             generation = {"generation": int(match.group(1)), "state": "unknown",
                           "store_path_sha256": None}
