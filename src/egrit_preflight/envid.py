@@ -29,7 +29,8 @@ NOTE = ("For comparing Preflight outputs with each other: two outputs with the s
 # Facts the kernel gives every process alike, so in a container they still describe the device.
 KERNEL_FACTS = {"model": "/proc/device-tree/model", "kernel": "the running kernel",
                 "ram_total_bytes": "/proc/meminfo", "ram_available_bytes": "/proc/meminfo",
-                "swap_total_bytes": "/proc/meminfo"}
+                "swap_total_bytes": "/proc/meminfo", "clocks_locked": "sysfs and debugfs",
+                "throttling": "sysfs thermal zones"}
 KERNEL_REASON = "kernel interface, which a container shares with the device"
 
 
