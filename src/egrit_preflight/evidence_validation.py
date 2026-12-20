@@ -9,6 +9,8 @@ import math
 
 from . import assessment, assessment_v2, capture, contract, outcomes, pack, profile
 from .image import DIGEST_RE, valid_reference
+from .gpu_probe import _failure_reason, _success_evidence, _GENERIC_FAILURE
+from .runner import CmdResult
 
 MAX_EVIDENCE_BYTES = min(contract.MAX_REPORT_BYTES, profile.MAX_PROFILE_BYTES)
 _ASSESSMENT_PREFIX = assessment.FORMAT.rsplit("/", 1)[0] + "/"
@@ -124,12 +126,12 @@ def _capture_manifest_consistent(document):
                                          for digest in files.values())
 
 
-def _gpu_probe_consistent(document):
+def _gpu_probe_consistent(document, *, platform="linux/arm64", control_stopped=False):
     """Check the retained Docker probe record, not any command or child metadata."""
     if not _GPU_PROBE_FIELDS.issubset(document):
         return False
     optional = set(document) - _GPU_PROBE_FIELDS
-    if (document["platform"] != "linux/arm64" or document["hardware_verified"] is not False
+    if (document["platform"] != platform or document["hardware_verified"] is not False
             or type(document["command_attempted"]) is not bool or type(document["probe_reported"]) is not bool
             or not isinstance(document["reference"], str) or not isinstance(document["access"], str)
             or not all(isinstance(document[key], str) and document[key].strip() for key in ("scope", "reason"))):
@@ -137,6 +139,8 @@ def _gpu_probe_consistent(document):
 
     attempted, reported, outcome = document["command_attempted"], document["probe_reported"], document["outcome"]
     digest = document["digest"]
+    if control_stopped and (outcome != outcomes.FAIL or attempted or reported or digest is None):
+        return False
     if digest is None:
         # A refusal before digest selection; the supplied image or access arguments can be invalid.
         return outcome == outcomes.FAIL and not attempted and not reported and not optional
@@ -176,6 +180,9 @@ def _gpu_probe_consistent(document):
         return True
     if outcome != outcomes.FAIL:
         return False
+    if control_stopped:
+        return (not attempted and not reported and optional in (
+            set(), {"cleanup_succeeded", "container_name"}))
     # Once selected, failures can report a cleanup attempt (timeout/failed exit) or no cleanup (malformed output).
     if optional == {"command"}:
         return True
@@ -183,6 +190,93 @@ def _gpu_probe_consistent(document):
         return False
     return (type(document["cleanup_succeeded"]) is bool and isinstance(document["container_name"], str)
             and bool(document["container_name"].strip()))
+
+
+def _amd64_probe_consistent(document):
+    """Check the v2 diagnostic shape without promoting it to a Jetson record."""
+    new = {"default_runtime", "default_runtime_consent", "isolation_controls"}
+    if (not new.issubset(document) or document.get("platform") != "linux/amd64"
+            or document["default_runtime"] not in (None, "runc", "nvidia")
+            or type(document["default_runtime_consent"]) is not bool):
+        return False
+    controls = document["isolation_controls"]
+    if not isinstance(controls, dict) or set(controls) != {"runc", "nvidia-void", "default"}:
+        return False
+    stopped = False
+    previous_control_missing = False
+    for route in ("runc", "nvidia-void", "default"):
+        row = controls[route]
+        if not isinstance(row, dict) or row.get("observation") not in (
+                "UNKNOWN", "DRIVER_VISIBLE", "NO_DRIVER_RESPONSE"):
+            return False
+        obs = row["observation"]
+        if "command" not in row:
+            if (set(row) != {"observation", "reason"} or obs != "UNKNOWN"
+                    or not isinstance(row["reason"], str) or not row["reason"].strip()):
+                return False
+            if route != "default":
+                previous_control_missing = True
+            continue
+        if (stopped or previous_control_missing or document.get("digest") is None
+                or (route == "default" and (not document["default_runtime_consent"]
+                                            or document["default_runtime"] is None))):
+            return False
+        if (set(row) - {"observation", "command", "container_name", "cleanup_succeeded", "reason"}
+                or not isinstance(row.get("container_name"), str) or not row["container_name"].strip()
+                or ("cleanup_succeeded" in row and type(row["cleanup_succeeded"]) is not bool)
+                or ("reason" in row and not isinstance(row["reason"], str))):
+            return False
+        cmd = row["command"]
+        if (not isinstance(cmd, dict) or type(cmd.get("returncode")) is not int
+                or type(cmd.get("timed_out")) is not bool
+                or type(cmd.get("output_truncated", False)) is not bool
+                or not isinstance(cmd.get("stdout"), str) or not isinstance(cmd.get("stderr"), str)
+                or not isinstance(cmd.get("argv"), list) or not all(isinstance(a, str) for a in cmd["argv"])):
+            return False
+        argv = cmd["argv"]
+        # Check the recorded route is the one the row names. This is still
+        # only saved-command consistency, not authentication or execution.
+        def selected(flag):
+            if argv.count(flag) != 1 or argv.index(flag) + 1 == len(argv):
+                return None
+            return argv[argv.index(flag) + 1]
+        visible = "NVIDIA_VISIBLE_DEVICES=0" if route == "default" else "NVIDIA_VISIBLE_DEVICES=void"
+        if (argv[:2] != ["docker", "run"] or selected("--name") != row["container_name"]
+                or selected("--platform") != "linux/amd64" or selected("--pull") != "never"
+                or "--device" in argv or "--gpus" in argv
+                or len([a for a in argv if a.startswith("NVIDIA_VISIBLE_DEVICES=")]) != 1
+                or visible not in argv
+                or (route == "default" and "--runtime" in argv)
+                or (route != "default" and selected("--runtime") != ("runc" if route == "runc" else "nvidia"))):
+            return False
+        r = CmdResult(cmd["argv"], cmd["returncode"], cmd["stdout"], cmd["stderr"],
+                      cmd["timed_out"], truncated=cmd.get("output_truncated", False))
+        expected = "UNKNOWN"
+        if _success_evidence(r) is not None:
+            expected = "DRIVER_VISIBLE"
+        elif not r.timed_out and row.get("cleanup_succeeded") is True and _failure_reason(r) != _GENERIC_FAILURE:
+            expected = "NO_DRIVER_RESPONSE"
+        if obs != expected:
+            return False
+        if row.get("cleanup_succeeded") is False or (route != "default" and obs == "DRIVER_VISIBLE"):
+            stopped = True
+    # Reuse the base outcome/digest rules without changing the v1 platform contract.
+    common = {key: value for key, value in document.items() if key not in new}
+    if stopped:
+        cleanup_failed = [r for r in controls.values() if r.get("cleanup_succeeded") is False]
+        if cleanup_failed:
+            if (len(cleanup_failed) != 1 or common.get("cleanup_succeeded") is not False
+                    or common.get("container_name") != cleanup_failed[0]["container_name"]):
+                return False
+        elif "cleanup_succeeded" in common or "container_name" in common:
+            return False
+    elif common.get("command_attempted") is True:
+        required = ["runc", "nvidia-void"]
+        if document["default_runtime_consent"] and document["default_runtime"] is not None:
+            required.append("default")
+        if any("command" not in controls[route] for route in required):
+            return False
+    return _gpu_probe_consistent(common, platform="linux/amd64", control_stopped=stopped)
 
 
 
@@ -291,7 +385,7 @@ def validate_evidence(data, *, expected_reference_sha256=None):
     Only the installed evaluator's allowlisted reference may be read. A target pack
     is checked at the current clock time; its signature and record claims are not verified.
     Capture manifests are checked as JSON only; no bundle or listed file is read.
-    GPU probe records are checked structurally; command metadata is opaque and no device is checked.
+    GPU probe records are checked structurally; v2 also checks saved control-output consistency. No device is checked.
     """
     if not isinstance(data, (bytes, str)):
         return _outcome("invalid_input_type")
@@ -335,11 +429,13 @@ def validate_evidence(data, *, expected_reference_sha256=None):
 
     if is_gpu_probe:
         kind = "gpu-probe"
-        if schema_version != _GPU_PROBE_FORMAT:
+        if schema_version not in (_GPU_PROBE_FORMAT, "gpu-probe/2"):
             return _outcome("unsupported_version", kind)
+        version = schema_version.rsplit("/", 1)[1]
         if expected_reference_sha256 is not None:
-            return _outcome("unexpected_reference_pin", kind, "1")
-        return _outcome(None if _gpu_probe_consistent(document) else "invalid_evidence", kind, "1")
+            return _outcome("unexpected_reference_pin", kind, version)
+        checker = _gpu_probe_consistent if version == "1" else _amd64_probe_consistent
+        return _outcome(None if checker(document) else "invalid_evidence", kind, version)
 
     record_format = document.get("format")
     if isinstance(record_format, str) and record_format.startswith(_CAPTURE_PREFIX):

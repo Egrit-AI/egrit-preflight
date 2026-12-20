@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `gpu-probe --platform linux/amd64` (#211): explicit, pinned non-Jetson driver-access
+  diagnostic using `gpu-probe/2`, with separate runtime controls and default-runtime
+  diagnostic consent. The ARM64 default and its version 1 record remain unchanged.
+  Scripted runner tests only; no new hardware evidence.
+
 - `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
   minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
   `throttling` (thermal zones at or above a passive, hot or critical trip point, an observed threshold crossing
