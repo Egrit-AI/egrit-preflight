@@ -149,7 +149,13 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     if cli_ok:
         r = runner(["docker", "info", "--format", "{{json .}}"], 20)
         info = hostmod.parse_docker_info(r.stdout) if _complete_result(r) else None
-        if info is None:
+        if info is None and (type(r.returncode) is not int or r.returncode == 0
+                             or any(getattr(r, flag, False) for flag in ("not_found", "timed_out", "truncated"))):
+            # A missing, incomplete or malformed result is not evidence of daemon unreachability or denial.
+            checks.append(o.check("docker.daemon", o.UNKNOWN,
+                                  "Docker daemon reachability could not be established: incomplete or malformed "
+                                  "docker info result.", command=r.record(output=False)))
+        elif info is None:
             detail = hostmod.first_line(r.stderr) or "no output from 'docker info'"
             denied = "permission denied" in (r.stderr or "").lower()
             if denied:

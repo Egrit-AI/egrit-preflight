@@ -14,16 +14,18 @@ ENVIRONMENT = {"sudo_may_work": False, "jetson_linux": None,
                "gpu_device_nodes_openable": [], "docker_socket_present": False}
 
 
-def run_with(info, *, truncated=False):
+def run_with(info, *, socket_present=False, docker_host="", returncode=0, stderr="",
+             truncated=False, timed_out=False, not_found=False):
     def runner(argv, _timeout):
         if argv[:2] == ["docker", "--version"]:
             return CmdResult(argv, 0, "Docker version 27.0.1, build fictional")
         if argv[:2] == ["docker", "info"]:
-            return CmdResult(argv, 0, json.dumps(info), truncated=truncated)
+            return CmdResult(argv, returncode, json.dumps(info), stderr=stderr, truncated=truncated,
+                             timed_out=timed_out, not_found=not_found)
         raise AssertionError("unexpected command")
-    with patch.object(doctor, "environment", return_value=ENVIRONMENT), \
+    with patch.object(doctor, "environment", return_value=dict(ENVIRONMENT, docker_socket_present=socket_present)), \
             patch.object(doctor.hostmod, "binfmt_status", return_value="absent"), \
-            patch.dict(doctor.os.environ, {"DOCKER_HOST": ""}, clear=True):
+            patch.dict(doctor.os.environ, {"DOCKER_HOST": docker_host}, clear=True):
         return doctor.run_doctor(runner, "Linux", "aarch64", local_only=True)
 
 
@@ -66,3 +68,42 @@ class DoctorDaemonMetadata(unittest.TestCase):
                     self.assertEqual(checks[key]["outcome"], "UNKNOWN")
                 self.assertTrue(checks["docker.daemon"]["command"]["output_omitted"])
                 self.assertNotIn("smoke", result["usable_here"]["available"])
+
+    def test_configured_endpoints_keep_inconclusive_metadata_unknown(self):
+        endpoints = ({"socket_present": True}, {"docker_host": "unix:///synthetic/docker.sock"})
+        incomplete = ((dict(BASE, Architecture=None), {}),
+                      (BASE, {"truncated": True, "stderr": "permission denied"}),
+                      (BASE, {"timed_out": True, "returncode": 124}),
+                      (BASE, {"not_found": True, "returncode": 127}),
+                      (BASE, {"returncode": False}),
+                      (BASE, {"returncode": 0.0}))
+        for endpoint in endpoints:
+            for info, flags in incomplete:
+                with self.subTest(endpoint=endpoint, flags=flags, info=info):
+                    result = run_with(info, **endpoint, **flags)
+                    checks = {c["id"]: c for c in result["checks"]}
+                    daemon = checks["docker.daemon"]
+                    self.assertEqual(daemon["outcome"], "UNKNOWN")
+                    self.assertNotIn("remediation", daemon)
+                    self.assertTrue(daemon["command"]["output_omitted"])
+                    self.assertNotIn("not reachable", daemon["summary"])
+                    self.assertNotIn("no output", daemon.get("detail", ""))
+                    self.assertEqual(checks["arm64.execution"]["outcome"], "UNKNOWN")
+                    self.assertNotIn("smoke", result["usable_here"]["available"])
+                    self.assertIsNone(result["docker"]["daemon_version"])
+
+    def test_configured_endpoints_keep_complete_success_and_failure_distinct(self):
+        for endpoint in ({"socket_present": True}, {"docker_host": "unix:///synthetic/docker.sock"}):
+            for returncode, stderr, outcome, summary in (
+                    (0, "", "PASS", "reachable."),
+                    (1, "Cannot connect", "FAIL", "is not reachable"),
+                    (1, "permission denied", "FAIL", "permission denied")):
+                with self.subTest(endpoint=endpoint, returncode=returncode, stderr=stderr):
+                    result = run_with(BASE, **endpoint, returncode=returncode, stderr=stderr)
+                    checks = {c["id"]: c for c in result["checks"]}
+                    daemon = checks["docker.daemon"]
+                    self.assertEqual(daemon["outcome"], outcome)
+                    self.assertIn(summary, daemon["summary"])
+                    self.assertTrue(daemon["command"]["output_omitted"])
+                    self.assertEqual(checks["arm64.execution"]["outcome"],
+                                     "PASS" if outcome == "PASS" else "UNKNOWN")
