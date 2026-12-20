@@ -1,10 +1,20 @@
 """Inspect NVIDIA container prerequisites without running a container."""
 
 import json
+import re
 
 from . import outcomes as o
 from .gpu_probe import CDI_DEVICE
 from .runner import run
+
+
+# NVIDIA's CLI prints a named version and optionally a Git commit on the
+# next line. Keep the bare numeric form used by older saved observations.
+_TOOLKIT_VERSION = r"v?[0-9]{1,5}(?:\.[0-9]{1,5}){1,2}(?:[-+][0-9A-Za-z]+(?:[.+-][0-9A-Za-z]+)*)?"
+_TOOLKIT_RECEIPT = re.compile(
+    rf"(?:{_TOOLKIT_VERSION}|NVIDIA Container Toolkit CLI version (?:{_TOOLKIT_VERSION}|unknown)"
+    r"(?:\r?\ncommit: [0-9a-fA-F]{7,64}(?:-dirty)?)?)(?:\r?\n)?"
+)
 
 
 def _coherent_receipt(result):
@@ -41,10 +51,14 @@ def _runtime_document(text):
 def inspect_readiness(runner=run):
     checks = []
     toolkit = runner(["nvidia-ctk", "--version"], timeout=5)
-    usable = _complete(toolkit)
+    complete = _complete(toolkit)
+    usable = complete and _TOOLKIT_RECEIPT.fullmatch(toolkit.stdout) is not None
+    toolkit_summary = ("NVIDIA Container Toolkit CLI responded." if usable else
+                       "NVIDIA Container Toolkit CLI did not establish a version receipt." if complete else
+                       "NVIDIA Container Toolkit CLI unavailable.")
     checks.append(o.check(
         "nvidia.toolkit", o.PASS if usable else o.UNKNOWN,
-        "NVIDIA Container Toolkit CLI responded." if usable else "NVIDIA Container Toolkit CLI unavailable.",
+        toolkit_summary,
         evidence=o.OBSERVED if usable else o.NONE,
         available_when="the NVIDIA Container Toolkit CLI (nvidia-ctk) is on PATH in this environment"
         if toolkit.not_found is True and _coherent_receipt(toolkit) else None,
