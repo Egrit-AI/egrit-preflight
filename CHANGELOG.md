@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Report contract v1 adds two check ids without changing the schema: `board.module` and
+  `board.jetson_linux` retain the values doctor already read, compare only unambiguous model ids and numeric release
+  prefixes, and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not
+  downgrade `overall`; a release file visible inside a container is scoped to that environment, not claimed as the
+  underlying device. No new file, network, GPU or privilege operation is added. Planted fixtures only; physical Jetson
+  acceptance remains open (#213).
 - `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
   minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
   `throttling` (thermal zones at or above a passive, hot or critical trip point, an observed threshold crossing
