@@ -67,16 +67,23 @@ def _target_sha256(image, target_path):
 
 def _version(value):
     """A bounded numeric release tuple, or empty when the text is not one."""
-    text = str(value or "").strip().lstrip("rR")
+    text = value.strip() if isinstance(value, str) else ""
+    if text.startswith(("r", "R")):
+        text = text[1:]
     parts = text.split(".")
     return tuple(int(part) for part in parts) if 1 <= len(parts) <= 6 and all(
         part.isascii() and part.isdecimal() and len(part) <= 9 for part in parts
     ) else ()
 
 
+def _visible_environment(doctor):
+    visible = doctor.get("environment")
+    return visible if isinstance(visible, dict) else {}
+
+
 def _board_checks(doctor, image):
     """Keep the two board facts doctor already read; do not read anything else."""
-    visible = doctor.get("environment") if isinstance(doctor.get("environment"), dict) else {}
+    visible = _visible_environment(doctor)
     target = (image or {}).get("target")
     target = target if isinstance(target, dict) else {}
     checks = []
@@ -110,8 +117,10 @@ def _board_checks(doctor, image):
 
     release = visible.get("jetson_linux") if isinstance(visible.get("jetson_linux"), str) else None
     target_release = target.get("jetson_linux") if isinstance(target.get("jetson_linux"), str) else None
+    container = visible.get("container")
     container_note = (" Visible in this container; it may describe the container rather than the underlying device."
-                      if visible.get("container") else "")
+                      if container is True else "" if container is False else
+                      " The container status is unknown; no underlying device release is claimed.")
     if release:
         observed_version, declared_version = _version(release), _version(target_release)
         if declared_version and observed_version:
@@ -123,7 +132,12 @@ def _board_checks(doctor, image):
                 evidence=o.OBSERVED,
             ))
         else:
-            reason = "no target release was declared" if not target_release else "the target release was not numeric"
+            if not observed_version:
+                reason = "the observed release was not numeric"
+            elif not target_release:
+                reason = "no target release was declared"
+            else:
+                reason = "the target release was not numeric"
             checks.append(o.check(
                 "board.jetson_linux", o.PASS,
                 f"Jetson Linux {release} read from /etc/nv_tegra_release; not compared because {reason}." +
@@ -192,7 +206,8 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
             if c["id"] == "board.module":
                 c["scope"] = "device"
             elif c["id"] == "board.jetson_linux":
-                c["scope"] = "environment" if doctor.get("environment", {}).get("container") else "device"
+                container = _visible_environment(doctor).get("container")
+                c["scope"] = "environment" if container is True else "device" if container is False else "unknown"
             else:
                 c["scope"] = scope_check(c)
     # Keep this evidence snapshot separate from the caller's mutable input and the standing defaults.

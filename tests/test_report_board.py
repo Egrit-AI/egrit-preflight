@@ -62,6 +62,51 @@ class BoardReportTests(unittest.TestCase):
             self.assertEqual(check["availability"], o.NOT_AVAILABLE_HERE)
         self.assertEqual(result["overall"], o.PASS)
 
+    def test_release_comparison_accepts_one_prefix_only(self):
+        for declared in ("36.4", "r36.4", "R36.4"):
+            with self.subTest(declared=declared):
+                result = report.build_report(doctor(release="36.4.7"), image(release=declared))
+                self.assertIn("matches declared target", by_id(result, "board.jetson_linux")["summary"])
+        for declared in ("rr36.4", "RR36.4", "rR36.4", "r 36.4", "36..4", "３６.４"):
+            with self.subTest(declared=declared):
+                result = report.build_report(doctor(release="36.4.7"), image(release=declared))
+                check = by_id(result, "board.jetson_linux")
+                self.assertIn("not compared", check["summary"])
+                self.assertNotIn("matches declared target", check["summary"])
+                self.assertEqual(check["evidence"], o.OBSERVED)
+
+    def test_malformed_observed_release_is_not_compared(self):
+        for observed in ("rr36.4.7", "not-a-version"):
+            with self.subTest(observed=observed):
+                result = report.build_report(doctor(release=observed), image(release="36.4"))
+                check = by_id(result, "board.jetson_linux")
+                self.assertIn("not compared", check["summary"])
+                self.assertIn("observed release was not numeric", check["summary"])
+
+    def test_missing_or_malformed_doctor_environment_does_not_crash_scope(self):
+        environment = {"kind": "unknown", "id": None, "id_inputs": [], "note": "test"}
+        for visible in (None, [], "not a mapping", 7, {}):
+            with self.subTest(visible=visible):
+                data = doctor()
+                data["environment"] = visible
+                result = report.build_report(data, environment=environment)
+                release = by_id(result, "board.jetson_linux")
+                self.assertEqual(release["outcome"], o.REQUIRES_HARDWARE)
+                self.assertEqual(release["scope"], "unknown")
+                self.assertFalse(result["hardware_verified"])
+
+    def test_unknown_container_status_never_promotes_the_release_to_device(self):
+        for value in (None, "false", 0):
+            with self.subTest(value=value):
+                data = doctor(release="36.4.7", container=value)
+                result = report.build_report(data, image(release="36.4"), environment={"kind": "unknown"})
+                release = by_id(result, "board.jetson_linux")
+                self.assertEqual(release["scope"], "unknown")
+                self.assertIn("container status is unknown", release["summary"])
+        result = report.build_report(doctor(release="36.4.7"), image(release="36.4"),
+                                     environment={"kind": "host"})
+        self.assertEqual(by_id(result, "board.jetson_linux")["scope"], "device")
+
     def test_container_release_is_scoped_to_environment(self):
         environment = {"kind": "container", "id": None, "id_inputs": [], "note": "test"}
         result = report.build_report(

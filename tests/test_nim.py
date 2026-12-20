@@ -86,6 +86,23 @@ class NimCompatibility(unittest.TestCase):
         self.assertEqual((unknown["decision"], outcome(unknown, "access")), ("unresolved", "unknown"))
         self.assertEqual((refused["decision"], outcome(refused, "access")), ("reject", "mismatch"))
 
+    def test_explicit_denial_is_not_overridden_by_public_visibility(self):
+        for visibility in ("public", "credential-required", "unknown"):
+            with self.subTest(visibility=visibility):
+                result = assess(candidate(access=visibility, access_authorized=False), target())
+                self.assertEqual((result["decision"], outcome(result, "access")), ("reject", "mismatch"))
+                self.assertFalse(result["hardware_verified"])
+
+    def test_static_public_visibility_and_credential_authorisation_remain_distinct(self):
+        for visibility, flag, expected in (
+            ("public", None, "match"), ("public", True, "match"),
+            ("credential-required", None, "unknown"), ("credential-required", True, "match"),
+            ("unknown", None, "unknown"), ("unknown", True, "unknown"),
+        ):
+            with self.subTest(visibility=visibility, flag=flag):
+                self.assertEqual(outcome(assess(candidate(access=visibility, access_authorized=flag),
+                                                target()), "access"), expected)
+
     def test_runtime_and_memory_minima_fail_closed(self):
         for changes in ({"cuda": "12.6.10"}, {"driver": "579"}, {"memory_mib": 8191}):
             with self.subTest(changes=changes):

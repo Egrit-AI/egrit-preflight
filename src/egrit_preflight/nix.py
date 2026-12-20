@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import safe
 from .context import container_markers
+from .nix_cache import inspect_cache_configuration
 from .runner import run
 
 NIX_TIMEOUT = 5
@@ -564,6 +565,10 @@ def inspect_system_generations(root):
         matches = [(name, SYSTEM_GENERATION_RE.fullmatch(name)) for name in names]
         if any(match is None for _, match in matches):
             return dict(receipt, state="malformed")
+        if len(set(names)) != len(names):
+            # A changing listing can repeat a generation name. Reading the
+            # same link twice is not evidence of two retained generations.
+            return dict(receipt, state="ambiguous")
         for name, match in sorted(matches, key=lambda item: int(item[1].group(1))):
             generation = {"generation": int(match.group(1)), "state": "unknown",
                           "store_path_sha256": None}
@@ -680,6 +685,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "retained_system_generations": inspect_system_generations(root),
         "state": overall_state,
     }
+    value["cache_configuration"] = inspect_cache_configuration(root, _under(root, "/etc"))
+    sources.append("visible /etc/nix/nix.conf declarations")
     return {
         "value": value,
         "source": "; ".join(sources),

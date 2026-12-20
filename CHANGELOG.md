@@ -7,9 +7,9 @@ repository; entries after it refer to this repository.
 
 - Report contract v1 adds two check ids without changing the schema: `board.module` and
   `board.jetson_linux` retain the values doctor already read, compare only unambiguous model ids and numeric release
-  prefixes, and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not
+  prefixes (at most one optional r/R prefix), and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not
   downgrade `overall`; a release file visible inside a container is scoped to that environment, not claimed as the
-  underlying device. No new file, network, GPU or privilege operation is added. Planted fixtures only; physical Jetson
+  underlying device; unknown container status stays unknown. No new file, network, GPU or privilege operation is added. Planted fixtures only; physical Jetson
   acceptance remains open (#213).
 - `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
   minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
@@ -22,6 +22,9 @@ repository; entries after it refer to this repository.
 - Additive Nix inventory: bounded read-only observations of visible system generation
   links, retaining only generation numbers, link states and canonical store-path digests.
   No target traversal, rollback acceptance or physical result; CPU fixtures only (#222).
+- Additive Nix inventory: bounded system cache configuration declarations, retaining only explicit
+  substituter hosts and public key names. Symlinks, includes and conflicts remain unresolved.
+  No effective configuration, cache-trust or physical acceptance; CPU fixtures only (#222).
 
 ## 0.7.0 (2026-12-19)
 
