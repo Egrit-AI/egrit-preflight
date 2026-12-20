@@ -9,7 +9,7 @@ repository; entries after it refer to this repository.
   minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
   `throttling` (thermal zones at or above a passive, hot or critical trip point, an observed threshold crossing
   rather than proof of throttling; a zone with an unreadable or incomplete trip point is not comparable, never cool;
-  zone types and counts) and
+  zone types and counts; partial results are kept but marked unknown, so `--strict` exits 3) and
   `gpu_other_users` (other visible processes holding a GPU node open, and how many could not be inspected; never a
   claim of exclusive access). No frequency or temperature is kept. Report schema version 1 is unchanged. Tested with
   planted sysfs and procfs files; not yet verified on hardware.

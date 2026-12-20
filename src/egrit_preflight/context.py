@@ -333,127 +333,178 @@ def _min_equals_max(read, low, high):
     return int(a) == int(b)
 
 
-def _clocks_locked(root, read):
-    """Per domain: True (locked), False (not locked) or a reason it is not established."""
-    out = {}
-    try:
-        cpus = sorted(p for p in _under(root, CPU_SYSFS).iterdir() if re.fullmatch(r"cpu[0-9]{1,4}", p.name))
-    except OSError as exc:
-        cpus, out["cpu"] = [], _why(exc)
-    states = []
-    for cpu in cpus:
-        freq = cpu / "cpufreq"
-        if not freq.exists():
-            continue  # an offline core has no cpufreq directory
+def _pairs_state(pairs, read):
+    """Combine min/max pairs: (state, gaps). state is False when any pair is not locked (established whatever else is
+    unknown), True when every pair is locked, else None; gaps lists why any pair is not established."""
+    states, gaps = [], []
+    for label, low, high in pairs:
         try:
-            states.append(_min_equals_max(read, freq / "scaling_min_freq", freq / "scaling_max_freq"))
-        except (OSError, ValueError) as exc:
-            out["cpu"] = _why(exc) if isinstance(exc, OSError) else "invalid frequency pair"
-            break
-    if "cpu" not in out:
-        out["cpu"] = all(states) if states else "no cpufreq directories"
+            states.append(_min_equals_max(read, low, high))
+        except ValueError:
+            gaps.append(f"{label} invalid frequency pair")
+        except OSError as exc:
+            gaps.append(f"{label} {_why(exc)}")
+    if False in states:
+        return False, gaps
+    if states and not gaps:
+        return True, gaps
+    return None, gaps
+
+
+def _cpu_pairs(root, read):
+    """One pair per online core. A core is offline only when its `online` file says 0; a missing cpufreq directory on
+    an online core is a gap, not an offline core."""
+    pairs, gaps = [], []
+    cores = sorted((p for p in _under(root, CPU_SYSFS).iterdir() if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
+                   key=lambda p: int(p.name[3:]))
+    for core in cores:
+        try:
+            online = read(core / "online")
+        except (FileNotFoundError, NotADirectoryError):
+            online = "1"  # the boot core usually has no online file and cannot go offline
+        except OSError as exc:
+            gaps.append(f"{core.name} online state {_why(exc)}")
+            continue
+        if online == "0":
+            continue
+        if online != "1":
+            gaps.append(f"{core.name} online state unrecognised")
+            continue
+        pairs.append((core.name, core / "cpufreq/scaling_min_freq", core / "cpufreq/scaling_max_freq"))
+    if not cores:
+        gaps.append("no cores listed")
+    return pairs, gaps
+
+
+def _clocks_locked(root, read):
+    """Per domain: True (locked), False (not locked) or a reason it is not established; and every gap found."""
+    out, gaps = {}, []
+    try:
+        pairs, core_gaps = _cpu_pairs(root, read)
+    except OSError as exc:
+        pairs, core_gaps = [], [f"cores {_why(exc)}"]
+    state, pair_gaps = _pairs_state(pairs, read)
+    cpu_gaps = core_gaps + pair_gaps
+    out["cpu"] = False if state is False else (True if state and not cpu_gaps else
+                                               "; ".join(cpu_gaps) or "no online core")
+    gaps += [f"cpu {g}" for g in cpu_gaps]
     try:
         gpus = sorted(p for p in _under(root, DEVFREQ_SYSFS).iterdir() if GPU_DEVFREQ.fullmatch(p.name))
     except OSError as exc:
-        gpus, out["gpu"] = [], _why(exc)
-    if "gpu" not in out:
-        try:
-            out["gpu"] = all(_min_equals_max(read, g / "min_freq", g / "max_freq") for g in gpus) if gpus \
-                else "no GPU devfreq entry"
-        except OSError as exc:
-            out["gpu"] = _why(exc)
-        except ValueError:
-            out["gpu"] = "invalid frequency pair"
+        gpus, out["gpu"] = None, _why(exc)
+        gaps.append(f"gpu {out['gpu']}")
+    if gpus is not None:
+        state, gpu_gaps = _pairs_state([(g.name, g / "min_freq", g / "max_freq") for g in gpus], read)
+        out["gpu"] = False if state is False else (True if state else
+                                                   "; ".join(gpu_gaps) or "no GPU devfreq entry")
+        gaps += [f"gpu {g}" for g in gpu_gaps] or ([] if gpus else ["gpu no GPU devfreq entry"])
     try:
         flag = read(_under(root, EMC_LOCK))
         out["emc"] = {"1": True, "0": False}.get(flag, "unrecognised lock flag")
     except OSError as exc:
         out["emc"] = _why(exc)
-    return out
+    if not isinstance(out["emc"], bool):
+        gaps.append(f"emc {out['emc']}")
+    return out, gaps
 
 
-def _clocks_fact(root, read):
-    domains = _clocks_locked(root, read)
-    known = [v for v in domains.values() if isinstance(v, bool)]
-    fact = _fact(domains if known else None,
-                 "cpufreq and GPU devfreq minimum against maximum, and the EMC rate lock in debugfs "
-                 "(compared only; no frequency kept)",
-                 "; ".join(f"{k}: {v}" for k, v in domains.items()))
+def _partial_fact(value, gaps, source, reason_when_empty):
+    """A fact that keeps partial values but is only `observed` when nothing relevant was missing."""
+    if value is None:
+        return _fact(None, source, "; ".join(gaps) or reason_when_empty)
+    fact = _fact(value, source)
+    if gaps:
+        fact["status"], fact["reason"] = "unknown", "incomplete: " + "; ".join(gaps)
     return fact
 
 
-def _zone_trips(zone, read):
-    """The zone's passive, hot and critical trip temperatures, or None when any trip point is incomplete or unreadable.
+def _clocks_fact(root, read):
+    domains, gaps = _clocks_locked(root, read)
+    known = [v for v in domains.values() if isinstance(v, bool)]
+    return _partial_fact(domains if known else None, gaps,
+                         "cpufreq of every online core and GPU devfreq, minimum against maximum, and the EMC rate lock "
+                         "in debugfs (compared only; no frequency kept)", "not read")
 
-    Every trip point the directory lists must have both a readable type and a readable, positive temperature; a missing
-    or denied file makes the zone not comparable rather than cool.
-    """
-    indices = set()
-    for p in zone.iterdir():
-        match = re.fullmatch(r"trip_point_([0-9]{1,3})_(type|temp)", p.name)
-        if match:
-            indices.add(int(match.group(1)))
-    trips = []
-    for n in sorted(indices):
-        kind = read(zone / f"trip_point_{n}_type")
-        if kind in THROTTLE_TRIP_TYPES:
-            temp = int(read(zone / f"trip_point_{n}_temp"))
-            if temp <= 0:
-                raise ValueError("not a trip temperature")
-            trips.append(temp)
-    return trips
+
+KNOWN_TRIP_TYPES = ("active",) + THROTTLE_TRIP_TYPES
+
+
+def _zone(zone, read):
+    """One zone: (kind, state, complete). state is "crossed", "below", "no relevant trip" or None (not comparable);
+    complete is False when any listed trip point or the temperature could not be read or recognised."""
+    try:
+        kind = safe.as_str(read(zone / "type")) or zone.name
+    except OSError:
+        kind = zone.name
+    try:
+        names = [p.name for p in zone.iterdir()]
+    except OSError:
+        return kind, None, False
+    indices = sorted({int(m.group(1)) for m in (re.fullmatch(r"trip_point_([0-9]{1,3})_(?:type|temp)", n)
+                                                 for n in names) if m})
+    try:
+        temp = int(read(zone / "temp"))
+    except (OSError, ValueError):
+        return kind, None, False
+    complete, relevant = True, []
+    for n in indices:
+        try:
+            trip_kind = read(zone / f"trip_point_{n}_type")
+        except OSError:
+            complete = False
+            continue
+        if trip_kind not in KNOWN_TRIP_TYPES:
+            complete = False  # an unrecognised type might be a throttling trip
+            continue
+        if trip_kind not in THROTTLE_TRIP_TYPES:
+            continue
+        try:
+            trip = int(read(zone / f"trip_point_{n}_temp"))
+        except (OSError, ValueError):
+            complete = False
+            continue
+        if trip <= 0:
+            complete = False
+            continue
+        relevant.append(trip)
+    if any(temp >= t for t in relevant):
+        return kind, "crossed", complete  # positive evidence stands even if another trip point is missing
+    if not complete:
+        return kind, None, False
+    return kind, ("below" if relevant else "no relevant trip"), True
 
 
 def _throttling(root, read):
     """Thermal zones whose temperature is at or above a passive, hot or critical trip point: an observed threshold
-    exceedance, not proof of throttling. Zone types and counts only; no temperature is kept."""
+    crossing, not proof of throttling. Zone types and counts only; no temperature is kept. Returns (value, gaps)."""
     try:
         zones = sorted(p for p in _under(root, THERMAL_SYSFS).iterdir() if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
     except OSError as exc:
-        return None, _why(exc)
-    compared, at_trip, not_comparable, no_relevant_trip = 0, [], 0, 0
-    for zone in zones:
-        try:
-            kind = safe.as_str(read(zone / "type")) or zone.name
-        except OSError:
-            kind = zone.name
-        try:
-            temp = int(read(zone / "temp"))
-        except (OSError, ValueError):
-            not_comparable += 1
-            continue
-        # Positive evidence is kept even if another trip point of the zone cannot be read.
-        try:
-            trips = _zone_trips(zone, read)
-        except (OSError, ValueError):
-            trips = None
-        if trips is None:
-            partial = []
-            for p in zone.iterdir():
-                match = re.fullmatch(r"trip_point_([0-9]{1,3})_type", p.name)
-                try:
-                    if match and read(p) in THROTTLE_TRIP_TYPES:
-                        partial.append(int(read(zone / f"trip_point_{match.group(1)}_temp")))
-                except (OSError, ValueError):
-                    continue
-            if any(0 < t <= temp for t in partial):
-                at_trip.append(kind)
-            else:
-                not_comparable += 1
-            continue
-        if not trips:
-            no_relevant_trip += 1
-            continue
-        compared += 1
-        if any(temp >= t for t in trips):
-            at_trip.append(kind)
+        return None, [_why(exc)]
     if not zones:
-        return None, "no thermal zones"
-    if not compared and not at_trip:
-        return None, (f"no zone could be compared with a passive, hot or critical trip point "
-                      f"({not_comparable} not comparable, {no_relevant_trip} without such a trip point)")
-    return {"zones_compared": compared, "zones_not_comparable": not_comparable,
-            "zones_without_relevant_trip": no_relevant_trip, "zones_at_or_above_trip": at_trip}, None
+        return None, ["no thermal zones"]
+    value = {"zones_compared": 0, "zones_not_comparable": 0, "zones_without_relevant_trip": 0,
+             "zones_at_or_above_trip": []}
+    for zone in zones:
+        kind, state, complete = _zone(zone, read)
+        if state == "crossed":
+            value["zones_at_or_above_trip"].append(kind)
+            value["zones_compared"] += 1
+        elif state == "below":
+            value["zones_compared"] += 1
+        elif state == "no relevant trip":
+            value["zones_without_relevant_trip"] += 1
+        if not complete:
+            value["zones_not_comparable"] += 1
+    gaps = []
+    if value["zones_not_comparable"]:
+        gaps.append(f"{value['zones_not_comparable']} zone(s) with an unreadable, incomplete or unrecognised "
+                    "temperature or trip point")
+    if not value["zones_compared"]:
+        gaps.append("no zone could be compared with a passive, hot or critical trip point")
+        if not value["zones_at_or_above_trip"]:
+            return None, gaps
+    return value, gaps
 
 
 def _list_fds(pid_dir):
@@ -564,9 +615,9 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
                                       "/proc/self/mountinfo could not be read")
     facts["telemetry"] = _telemetry(runner, root, path_env)
     facts["clocks_locked"] = _clocks_fact(root, read_sys)
-    value, reason = _throttling(root, read_sys)
-    facts["throttling"] = _fact(value, "thermal zone temperature against passive, hot and critical trip points "
-                                       "(compared only; no temperature kept)", reason or "")
+    value, gaps = _throttling(root, read_sys)
+    facts["throttling"] = _partial_fact(value, gaps, "thermal zone temperature against passive, hot and critical trip "
+                                                     "points (compared only; no temperature kept)", "not read")
     value, reason = _gpu_other_users(root, os.getpid() if own_pid is None else own_pid, list_fds)
     facts["gpu_other_users"] = _fact(value, "open file descriptors under /proc visible to this user "
                                             "(GPU nodes only, not /dev/nvmap; counts only)", reason or "")

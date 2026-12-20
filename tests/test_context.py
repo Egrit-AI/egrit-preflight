@@ -485,17 +485,19 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual(facts["clocks_locked"]["value"], {"cpu": True, "gpu": True, "emc": "permission denied"})
         self.assertIn("[!] Clocks: CPU and GPU locked; not established for EMC permission denied",
                       "\n".join(summary(facts)))
+        self.assertEqual(facts["clocks_locked"]["status"], "unknown")
+        self.assertEqual(facts["clocks_locked"]["reason"], "incomplete: emc permission denied")
 
     def test_nothing_readable_is_unknown_with_reasons(self):
         facts = self.collect({})
         for name in ("clocks_locked", "throttling"):
             self.assertEqual(facts[name]["status"], "unknown", name)
             self.assertIsNone(facts[name]["value"], name)
-        self.assertEqual(facts["clocks_locked"]["reason"], "cpu: absent; gpu: absent; emc: absent")
+        self.assertEqual(facts["clocks_locked"]["reason"], "cpu cores absent; gpu absent; emc absent")
         self.assertEqual(facts["throttling"]["reason"], "absent")
         files = board_sysfs()
         files["sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"] = "fast\n"
-        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "invalid frequency pair")
+        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "cpu0 invalid frequency pair")
 
     def test_a_zone_at_its_passive_trip_is_throttling(self):
         facts = self.collect(board_sysfs(temp=TRIP))
@@ -571,8 +573,88 @@ class BoardStateTests(unittest.TestCase):
                 files["sys/class/devfreq/17000000.ga10b/min_freq"] = low + "\n"
                 files["sys/class/devfreq/17000000.ga10b/max_freq"] = high + "\n"
                 facts = self.collect(files)
-                self.assertEqual(facts["clocks_locked"]["value"]["gpu"], "invalid frequency pair")
-                self.assertIn("not established for GPU invalid frequency pair", "\n".join(summary(facts)))
+                self.assertEqual(facts["clocks_locked"]["value"]["gpu"], "17000000.ga10b invalid frequency pair")
+                self.assertEqual(facts["clocks_locked"]["status"], "unknown")
+                self.assertIn("not established for GPU 17000000.ga10b invalid frequency pair", "\n".join(summary(facts)))
+
+    def test_partial_evidence_is_unknown_but_keeps_its_counts(self):
+        """Re-review of #230: incomplete evidence keeps its values but is never `observed`."""
+        files = board_sysfs()
+        del files["sys/class/thermal/thermal_zone1/trip_point_1_temp"]
+        fact = self.collect(files)["throttling"]
+        self.assertEqual(fact["value"], {"zones_compared": 1, "zones_not_comparable": 1,
+                                         "zones_without_relevant_trip": 0, "zones_at_or_above_trip": []})
+        self.assertEqual(fact["status"], "unknown")
+        self.assertIn("incomplete: 1 zone(s)", fact["reason"])
+
+    def test_a_partial_zone_with_positive_evidence_is_still_counted_incomplete(self):
+        files = board_sysfs(temp=TRIP)
+        files["sys/class/thermal/thermal_zone1/trip_point_2_type"] = "critical\n"
+        facts = self.collect(files)
+        value = facts["throttling"]["value"]
+        self.assertEqual(value["zones_at_or_above_trip"], ["gpu-thermal"])
+        self.assertEqual(value["zones_not_comparable"], 1)
+        self.assertEqual(facts["throttling"]["status"], "unknown")
+        self.assertIn("[!] Thermal trip points: gpu-thermal at or above", "\n".join(summary(facts)))
+
+    def test_an_unrecognised_trip_type_is_not_a_fan_only_zone(self):
+        files = board_sysfs()
+        files["sys/class/thermal/thermal_zone0/trip_point_1_type"] = "throttle-soon\n"
+        facts = self.collect(files)
+        self.assertEqual(facts["throttling"]["value"]["zones_without_relevant_trip"], 0)
+        self.assertEqual(facts["throttling"]["value"]["zones_not_comparable"], 1)
+        self.assertEqual(facts["throttling"]["status"], "unknown")
+        self.assertTrue(any(l.startswith("  [!] Thermal trip points") for l in summary(facts)))
+
+    def test_an_online_core_without_cpufreq_is_a_gap_not_offline(self):
+        files = board_sysfs()
+        files["sys/devices/system/cpu/cpu6/online"] = "1\n"
+        facts = self.collect(files)
+        self.assertEqual(facts["clocks_locked"]["value"]["cpu"], "cpu6 absent")
+        self.assertEqual(facts["clocks_locked"]["status"], "unknown")
+        files["sys/devices/system/cpu/cpu6/online"] = "?\n"
+        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "cpu6 online state unrecognised")
+
+    def test_every_gpu_pair_is_checked(self):
+        files = board_sysfs(gpu_min="306000")
+        files["sys/class/devfreq/17100000.ga10b/max_freq"] = FREQ + "\n"  # a later entry with no min_freq
+        fact = self.collect(files)["clocks_locked"]
+        self.assertIs(fact["value"]["gpu"], False)  # one unlocked GPU is established whatever else is missing
+        self.assertEqual(fact["status"], "unknown")
+        self.assertIn("gpu 17100000.ga10b absent", fact["reason"])
+
+    def test_an_unlistable_zone_is_not_comparable(self):
+        files = board_sysfs()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plant(root, files)
+            real = Path.iterdir
+
+            def iterdir(path):
+                if path.name == "thermal_zone1":
+                    raise PermissionError(errno.EACCES, "Permission denied")
+                return real(path)
+
+            with patch.object(Path, "iterdir", iterdir):
+                value, gaps = context._throttling(root, context._read_sys)
+        self.assertEqual(value["zones_not_comparable"], 1)
+        self.assertTrue(gaps)
+
+    def test_strict_exits_3_on_partial_board_state(self):
+        files = board_sysfs()
+        del files["sys/class/thermal/thermal_zone1/trip_point_1_temp"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plant(root, files)
+            record = collect_inventory(RecordingRunner([]), root, disk_usage=lambda p: SimpleNamespace(free=1),
+                                       context_hooks=hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+        for name, fact in record["inventory"]["facts"].items():
+            if name != "throttling" and fact["status"] == "unknown":
+                fact.update(value=0, status="observed", reason=None)  # isolate the partial thermal fact
+        with patch.object(cli, "collect_inventory", return_value=record):
+            self.assertEqual(cli.main(["device", "--inventory", "--json", "--strict"], out=io.StringIO()), 3)
+            record["inventory"]["facts"]["throttling"].update(status="observed", reason=None)
+            self.assertEqual(cli.main(["device", "--inventory", "--json", "--strict"], out=io.StringIO()), 0)
 
     def test_other_gpu_users_counts_visible_holders_only(self):
         table = {"100": ["/dev/nvhost-ctrl-gpu", "/dev/null"], "101": ["/dev/nvmap", "/dev/video0"],

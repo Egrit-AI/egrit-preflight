@@ -433,7 +433,10 @@ EMC rate-lock flag in debugfs: per domain `true`, `false` or the reason it is no
 `permission denied` in a container); a frequency pair counts only when both are positive and the minimum is no higher
 than the maximum. `throttling` names the thermal zones whose temperature is at or above a passive, hot or critical trip
 point: an observed threshold crossing, not proof of throttling. A zone whose temperature or trip point is unreadable or
-incomplete is counted as not comparable, never as cool, and the summary marks it `[!]`. `gpu_other_users` counts other processes visible to this user that
+incomplete, or whose trip type is not recognised, is counted as not comparable, never as cool, and the summary marks
+it `[!]`. Both facts keep partial results but are `observed` only when nothing relevant was missing (every online
+core, every GPU entry, the EMC flag, every listed trip point); otherwise they are unknown with the gaps as the reason,
+so `--strict` exits 3. `gpu_other_users` counts other processes visible to this user that
 hold a GPU node open (`/dev/nvhost-*-gpu`, `/dev/nvgpu/`, `/dev/nvidia*`; not `/dev/nvmap`, which cameras and
 displays hold too), and how many could not be inspected; "none visible" never means exclusive access. Only comparisons
 and counts are kept: no frequency or temperature enters the inventory, a target record or a report. Nothing is run and
