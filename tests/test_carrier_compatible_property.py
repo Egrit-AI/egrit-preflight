@@ -38,6 +38,14 @@ class CompatibleEvidence(unittest.TestCase):
                                  {"value": None, "source": PRIMARY, "status": "unknown",
                                   "reason": "malformed compatible list"})
 
+    def test_empty_components_cannot_establish_a_carrier(self):
+        for invalid in (b"nvidia,+p3768-0000", b"nvidia,p3768-0000+",
+                        b"nvidia,p3768-0000++p3767-0005"):
+            with self.subTest(invalid=invalid):
+                result = collect(invalid + b"\x00")
+                self.assertEqual(result["status"], "unknown")
+                self.assertEqual(result["reason"], "malformed compatible list")
+
     def test_exact_rosters_and_valid_alias_are_still_accepted(self):
         for value, expected in ((NVIDIA, "p3768-0000"),
                                 (ANTMICRO, "antmicro,jetson-orin-baseboard")):

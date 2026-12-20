@@ -69,6 +69,18 @@ class PartialStatuses(unittest.TestCase):
                                   {"node": "usb@2", "status": "okay"}])
                 self.assertNotIn("synthetic-private-label", str(result))
 
+    def test_unreadable_status_payload_keeps_metadata_observation(self):
+        data = {
+            "pcie@9": (stat.S_IFDIR, stat.S_IFREG, None),
+            "usb@2": (stat.S_IFDIR, stat.S_IFREG, b"okay"),
+            "spi@1": (stat.S_IFDIR, stat.S_IFDIR, None),
+        }
+        result = collect(data)
+        self.assertEqual(result["enumeration"]["dt_node_statuses"]["value"], 3)
+        self.assertEqual(result["device_tree"]["node_statuses"],
+                         [{"node": "pcie@9", "status": None},
+                          {"node": "usb@2", "status": "okay"}])
+
     def test_missing_directory_and_observed_empty_remain_distinct(self):
         self.assertEqual(collect({})["enumeration"]["dt_node_statuses"]["value"], 0)
         missing = collect({}, FileNotFoundError())["enumeration"]["dt_node_statuses"]

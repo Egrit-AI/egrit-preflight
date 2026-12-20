@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from itertools import islice
 from pathlib import Path
 
@@ -51,6 +52,14 @@ def _read_text(root: Path, rel_path: str, limit: int = 4096):
     return (text if text else None), (None if text else "empty")
 
 
+def _valid_compatible_token(token: bytes) -> bool:
+    if not re.fullmatch(rb"[!-~]+", token):
+        return False
+    if token.startswith(b"nvidia,"):
+        return all(token[len(b"nvidia,"):].split(b"+"))
+    return True
+
+
 def _read_compatible(root: Path):
     failures = {}
     observations = []
@@ -63,7 +72,7 @@ def _read_compatible(root: Path):
                 # Never turn invalid bytes or padding into a recognised board ID.
                 # Some saved observations omit the final NUL; interior empties are invalid.
                 raw_items = raw.removesuffix(b"\x00").split(b"\x00")
-                if all(re.fullmatch(rb"[!-~]+", item) for item in raw_items):
+                if all(_valid_compatible_token(item) for item in raw_items):
                     observations.append(([item.decode("ascii") for item in raw_items], path))
                     continue
                 err = "malformed compatible list"
@@ -204,16 +213,17 @@ def _discover_dt_node_statuses(root, entries):
             # The directory enumeration remains evidence; this entry's kind is unknown.
             continue
         try:
-            (entry / "status").stat()
+            metadata = (entry / "status").stat()
         except FileNotFoundError:
             continue
         except OSError:
             # Do not confuse an inaccessible status attribute with an absent one.
             val = None
         else:
-            val, err = _read_text(root, f"proc/device-tree/{entry.name}/status")
-            if val is None and err != "permission denied":
+            if not stat.S_ISREG(metadata.st_mode):
                 continue
+            # Metadata established the attribute, even if its payload cannot be read.
+            val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
         name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
         # A failure suffix can contain a board-specific diagnostic.
         status = "fail" if val is not None and val.startswith("fail-") else val
