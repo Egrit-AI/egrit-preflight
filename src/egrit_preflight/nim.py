@@ -52,7 +52,8 @@ def assess(candidate, target):
         raise ValueError("unexpected NIM candidate fields")
     if not isinstance(target, dict) or set(target) != target_fields:
         raise ValueError("unexpected target fields")
-    if candidate["format"] != FORMAT or not DIGEST.fullmatch(candidate["image_digest"] or ""):
+    digest = candidate["image_digest"]
+    if candidate["format"] != FORMAT or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
         raise ValueError("unsupported candidate format or image digest")
     for field in ("nim_version", "model", "source_url", "retrieved"):
         _text(candidate[field], field)

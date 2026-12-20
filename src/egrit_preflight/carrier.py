@@ -104,17 +104,37 @@ def _compatible_carrier_ids(compatibles: list[str]):
     return candidates
 
 
-def _identify_carrier(model: str | None, compatibles: list[str]):
+def _read_model(root, path):
+    raw, _ = _read_bytes(root, path, limit=4096)
+    if raw is None:
+        return None
+    # Device-tree strings normally have one terminating NUL. Also accept
+    # a single line ending in saved observations, not concatenated fields.
+    for terminator in (b"\x00", b"\r\n", b"\n"):
+        if raw.endswith(terminator):
+            raw = raw.removesuffix(terminator)
+            break
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if text and text.isprintable() else None
+
+
+def _identify_carrier(models: list[str], compatibles: list[str]):
     """Return a configured carrier only when explicit compatible IDs agree."""
     candidates = _compatible_carrier_ids(compatibles)
     if not candidates:
         return None, "no recognised carrier ID in device-tree compatible"
 
-    # Model text can contradict a compatible but cannot establish a carrier alone.
-    model_tokens = set(re.findall(r"[a-z0-9-]+", (model or "").lower()))
-    model_ids = _NVIDIA_CARRIERS.keys() & model_tokens
-    if {"antmicro", "baseboard"} <= model_tokens:
-        model_ids.add("antmicro,jetson-orin-baseboard")
+    # Keep each alias separate: two partial texts cannot form one model.
+    # A complete model can contradict a compatible but never establish it.
+    model_ids = set()
+    for model in models:
+        model_tokens = set(re.findall(r"[a-z0-9-]+", model.lower()))
+        model_ids.update(_NVIDIA_CARRIERS.keys() & model_tokens)
+        if {"antmicro", "baseboard"} <= model_tokens:
+            model_ids.add("antmicro,jetson-orin-baseboard")
     if len(candidates | model_ids) != 1:
         return None, "conflicting configured carrier identities"
 
@@ -266,12 +286,11 @@ def _scan_directory(root, source, reader, scope):
 def collect_carrier_discovery(root: Path = Path("/")) -> dict:
     """Collect read-only, offline-safe carrier-board and peripheral evidence."""
     root = Path(root)
-    model, _ = _read_text(root, "/proc/device-tree/model")
-    if model is None:
-        model, _ = _read_text(root, "/sys/firmware/devicetree/base/model")
+    models = [model for path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model")
+              if (model := _read_model(root, path)) is not None]
     compatibles, compat_src, read_error = _read_compatible(root)
 
-    carrier_info, reason = _identify_carrier(model, compatibles)
+    carrier_info, reason = _identify_carrier(models, compatibles)
     carrier_fact = _fact(carrier_info, compat_src, read_error or reason)
     if carrier_info is not None:
         carrier_fact["status"] = "declared"

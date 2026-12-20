@@ -111,6 +111,13 @@ class NimCompatibility(unittest.TestCase):
         self.assertEqual(assess(candidate(min_cuda="12.9.0", min_driver="580.0"), target())["decision"],
                          "static-candidate")
 
+    def test_digest_must_be_a_canonical_string_not_a_json_value(self):
+        for bad in (None, True, False, 0, 1, 1.5, [], ["a"], {}, {"sha256": "a"},
+                    "", "sha256:" + "a" * 63, DIGEST + "\n", DIGEST.upper()):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "image digest"):
+                assess(candidate(image_digest=bad), target())
+        self.assertEqual(assess(candidate(image_digest=DIGEST), target())["decision"], "static-candidate")
+
     def test_candidate_contract_is_closed(self):
         value = candidate(); value["extra"] = True
         with self.assertRaisesRegex(ValueError, "unexpected NIM candidate fields"):
