@@ -147,17 +147,20 @@ def _public_id(value, pattern):
     return value if value is not None and re.fullmatch(pattern, value) else None
 
 
+def _read_pcie_id(root, name, field, digits):
+    raw, _ = _read_bytes(root, f"sys/bus/pci/devices/{name}/{field}", limit=32)
+    # A sysfs ID is a complete hexadecimal token, not text to trim.
+    match = (re.fullmatch(rb"(0x[0-9a-fA-F]{%d})(?:\r?\n)?" % digits, raw)
+             if raw is not None else None)
+    return match.group(1).decode("ascii") if match else None
+
+
 def _discover_pcie(root, entries):
-    devices = []
-    for dev in entries:
-        vendor, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/vendor")
-        device, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/device")
-        cls, _ = _read_text(root, f"sys/bus/pci/devices/{dev.name}/class")
-        devices.append({"slot": _public_id(dev.name, r"[0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\.[0-7]"),
-                        "vendor": _public_id(vendor, r"0x[0-9a-fA-F]{4}"),
-                        "device": _public_id(device, r"0x[0-9a-fA-F]{4}"),
-                        "class": _public_id(cls, r"0x[0-9a-fA-F]{6}")})
-    return devices
+    return [{"slot": _public_id(dev.name, r"[0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\.[0-7]"),
+             "vendor": _read_pcie_id(root, dev.name, "vendor", 4),
+             "device": _read_pcie_id(root, dev.name, "device", 4),
+             "class": _read_pcie_id(root, dev.name, "class", 6)}
+            for dev in entries]
 
 
 def _discover_usb(root, entries):
