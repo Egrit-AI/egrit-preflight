@@ -6,6 +6,7 @@ FORMAT = "egrit-preflight.nim-candidate/1"
 ASSESSMENT_FORMAT = "egrit-preflight.nim-assessment/1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+MAX_EXACT_JSON_INTEGER = (1 << 53) - 1
 
 
 def _version(value):
@@ -30,6 +31,15 @@ def _optional_boolean(value, name):
         raise ValueError(name + " must be true, false or unknown")
 
 
+def _memory(value, field):
+    if value is not None:
+        if type(value) is not int or value < 1:
+            raise ValueError(field + " must be a positive integer or unknown")
+        if value > MAX_EXACT_JSON_INTEGER:
+            raise ValueError(field + " exceeds the exact JSON integer range")
+    return value
+
+
 def assess(candidate, target):
     candidate_fields = {
         "format", "nim_version", "image_digest", "model", "profile_id",
@@ -42,7 +52,8 @@ def assess(candidate, target):
         raise ValueError("unexpected NIM candidate fields")
     if not isinstance(target, dict) or set(target) != target_fields:
         raise ValueError("unexpected target fields")
-    if candidate["format"] != FORMAT or not DIGEST.fullmatch(candidate["image_digest"] or ""):
+    digest = candidate["image_digest"]
+    if candidate["format"] != FORMAT or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
         raise ValueError("unsupported candidate format or image digest")
     for field in ("nim_version", "model", "source_url", "retrieved"):
         _text(candidate[field], field)
@@ -63,13 +74,10 @@ def assess(candidate, target):
     offline_fields = ("cache_complete", "manifest_present", "assets_present")
     if candidate["offline_mode"] != "cached-manifest" and any(candidate[field] is not None for field in offline_fields):
         raise ValueError("cache, manifest and asset flags only apply to cached-manifest mode")
-    minimum_memory = candidate["minimum_memory_mib"]
-    if minimum_memory is not None and (type(minimum_memory) is not int or minimum_memory < 1):
-        raise ValueError("minimum_memory_mib must be a positive integer or unknown")
+    minimum_memory = _memory(candidate["minimum_memory_mib"], "minimum_memory_mib")
     min_cuda, target_cuda = _version(candidate["min_cuda"]), _version(target["cuda"])
     min_driver, target_driver = _version(candidate["min_driver"]), _version(target["driver"])
-    if target["memory_mib"] is not None and (type(target["memory_mib"]) is not int or target["memory_mib"] < 1):
-        raise ValueError("memory_mib must be a positive integer or unknown")
+    target_memory = _memory(target["memory_mib"], "memory_mib")
     for field in ("architecture", "gpu_sku"):
         if target[field] is not None:
             _text(target[field], field)
@@ -106,10 +114,10 @@ def assess(candidate, target):
                 "Declared target version meets the candidate minimum" if match else
                 "Declared target version is below the candidate minimum")
 
-    if minimum_memory is None or target["memory_mib"] is None:
+    if minimum_memory is None or target_memory is None:
         add("memory", "unknown", "Candidate or target GPU memory is unestablished")
     else:
-        match = target["memory_mib"] >= minimum_memory
+        match = target_memory >= minimum_memory
         add("memory", "match" if match else "mismatch",
             "Declared target memory meets the profile minimum" if match else
             "Declared target memory is below the profile minimum")

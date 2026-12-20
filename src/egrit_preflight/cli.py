@@ -28,7 +28,7 @@ from .observe import Refused, observe_device
 from .context import summary as context_summary
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
-from .gpu_probe import probe
+from .gpu_probe import probe, PLATFORMS
 from .doctor import run_doctor
 from .image import DIGEST_RE, inspect_image, valid_reference
 from .runner import LocalDockerUnavailable, local_docker
@@ -158,8 +158,12 @@ def build_parser():
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
 
-    gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned ARM64 image")
+    gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned image")
     gpu.add_argument("--image", required=True)
+    gpu.add_argument("--platform", choices=PLATFORMS, default=PLATFORMS[0],
+                     help="linux/amd64 is a non-Jetson driver diagnostic; default linux/arm64")
+    gpu.add_argument("--check-default-runtime", action="store_true",
+                     help="amd64 only: also execute using the daemon default runtime with device 0 visible")
     gpu.add_argument("--access", choices=("nvidia", "cdi"), default="nvidia")
     gpu.add_argument("--timeout", type=_seconds, default=30.0)
     gpu.add_argument("--pull", action="store_true")
@@ -825,7 +829,11 @@ def _run(args, out, err, hooks):
         if not args.yes:
             print("gpu-probe executes a trusted image with GPU access. Re-run with --yes to consent.", file=err)
             return 2
-        result = probe(args.image, consent=True, access=args.access, timeout=args.timeout, pull=args.pull, **kw)
+        if args.check_default_runtime and args.platform != "linux/amd64":
+            print("--check-default-runtime requires --platform linux/amd64.", file=err)
+            return 2
+        result = probe(args.image, consent=True, access=args.access, timeout=args.timeout, pull=args.pull,
+                       platform=args.platform, check_default_runtime=args.check_default_runtime, **kw)
         if args.json:
             print(json.dumps(result, indent=2), file=out)
         else:
@@ -838,6 +846,11 @@ def _run(args, out, err, hooks):
             if result.get("cleanup_succeeded") is False:
                 print("Cleanup failed; inspect container " + result["container_name"], file=out)
             print(result["scope"], file=out)
+            if "isolation_controls" in result:
+                print("Daemon default runtime: " + (result["default_runtime"] or "UNKNOWN"), file=out)
+                for route, control in result["isolation_controls"].items():
+                    print(safe.clean(route + ": " + control["observation"] +
+                                     (" — " + control["reason"] if "reason" in control else "")), file=out)
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
