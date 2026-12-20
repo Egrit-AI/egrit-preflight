@@ -390,6 +390,18 @@ neither scope is evidence of target hardware capacity. The values are point-in-t
 not reservations or estimates of a closure's staging requirements. They do not change strict
 inventory acceptance, establish cache trust, prove rollback, or execute a workload.
 
+The additive `facts.nix.value.retained_system_generations` observation reports canonical
+`system-N-link` entries visible at `/nix/var/nix/profiles`, sorted by generation number.
+Only the link's generation number, state and SHA-256 of a canonical Nix store path are
+retained, not the raw target (which can contain a private hostname). The profile path's
+directory symlinks and the generation links' targets are never followed. A missing, denied,
+malformed or over-limit listing has null generations; ambiguous link targets have null
+digests. An observed empty listing means no matching links were visible at that path.
+Alternate-root observations are explicitly labelled. Visible links do not prove that the
+referenced store objects exist, that their closure is complete, that a generation can boot,
+or that rollback works. No command, network or physical validation is added; strict
+inventory acceptance is unchanged.
+
 **Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
 JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
 `observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's

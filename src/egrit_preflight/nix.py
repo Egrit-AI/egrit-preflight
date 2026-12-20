@@ -32,6 +32,9 @@ CLOSURE_MAX_BYTES = 1024 * 1024
 CLOSURE_MAX_PATHS = 1024  # Bound filesystem lookups and receipt size.
 EXPORT_MAX_BYTES = 4 * 1024 * 1024  # A path-info export carries hashes and signatures per path.
 EXPORT_MAX_REFERENCES = 65536
+GENERATION_SCAN_MAX_ENTRIES = 4096  # Bound directory enumeration, even for unrelated names.
+GENERATION_MAX_LINKS = 1024
+SYSTEM_GENERATION_RE = re.compile(r"system-([1-9][0-9]{0,9})-link")
 STORE_NAME_RE = re.compile(r"[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
@@ -516,6 +519,76 @@ def inspect_staging_space(root):
     return result
 
 
+def inspect_system_generations(root):
+    """Observe visible NixOS system profile links, not their targets or recoverability."""
+    root = Path(root)
+    receipt = {
+        "scope": "visible-profile-links" if root == Path("/") else "alternate-root-profile-links",
+        "state": "unknown",
+        "generations": None,
+    }
+    if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+            and os.open in os.supports_dir_fd and os.scandir in os.supports_fd
+            and os.readlink in os.supports_dir_fd):
+        return receipt
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    descriptors = []
+    try:
+        parent, error = _open_space_directory(_under(root, "/nix"), flags)
+        if error:
+            return dict(receipt, state=error)
+        descriptors.append(parent)
+        for component in ("var", "nix", "profiles"):
+            child, error = _open_space_directory(component, flags, dir_fd=parent)
+            if error:
+                return dict(receipt, state=error)
+            descriptors.append(child)
+            parent = child
+        names = []
+        generations = []
+        try:
+            with os.scandir(parent) as entries:
+                for count, entry in enumerate(entries, 1):
+                    if count > GENERATION_SCAN_MAX_ENTRIES:
+                        return dict(receipt, state="over-limit")
+                    name = entry.name
+                    if not (name.startswith("system-") and name.endswith("-link")):
+                        continue
+                    if len(names) >= GENERATION_MAX_LINKS:
+                        return dict(receipt, state="over-limit")
+                    names.append(name)
+        except PermissionError:
+            return dict(receipt, state="denied")
+        except OSError:
+            return dict(receipt, state="error")
+        matches = [(name, SYSTEM_GENERATION_RE.fullmatch(name)) for name in names]
+        if any(match is None for _, match in matches):
+            return dict(receipt, state="malformed")
+        for name, match in sorted(matches, key=lambda item: int(item[1].group(1))):
+            generation = {"generation": int(match.group(1)), "state": "unknown",
+                          "store_path_sha256": None}
+            # A directory entry may have changed since enumeration. Read only
+            # its link text relative to the opened directory, never its target.
+            try:
+                target = os.readlink(name, dir_fd=parent)
+                if STORE_PATH_RE.fullmatch(target):
+                    generation.update(state="observed",
+                                      store_path_sha256=hashlib.sha256(target.encode("ascii")).hexdigest())
+                else:
+                    generation["state"] = "ambiguous"
+            except PermissionError:
+                generation["state"] = "denied"
+            except OSError as exc:
+                generation["state"] = ("ambiguous" if exc.errno in (errno.EINVAL, errno.ENOENT)
+                                       else "error")
+            generations.append(generation)
+        state = "observed" if all(item["state"] == "observed" for item in generations) else "ambiguous"
+        return dict(receipt, state=state, generations=generations)
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
 def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock_path=None, closure_path=None):
     """Collect bounded, read-only Nix and NixOS capability evidence."""
     root = Path(root)
@@ -537,7 +610,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
     version_reason = None
     live_root = root == Path("/")
     nixos, release_path = _detect_nixos(root)
-    sources = [release_path, "/run/current-system", "fstatvfs of visible /nix and /nix/store"]
+    sources = [release_path, "/run/current-system", "fstatvfs of visible /nix and /nix/store",
+               "visible /nix/var/nix/profiles system generation links"]
     if nix_bin and bin_state == "observed":
         if live_root and nix_bin in NIX_SEARCH_PATHS:
             version, version_state, version_reason = _query_nix_version(runner, nix_bin)
@@ -603,6 +677,7 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
         "flake_lock": flake_lock,
         "closure": closure,
         "staging_space": inspect_staging_space(root),
+        "retained_system_generations": inspect_system_generations(root),
         "state": overall_state,
     }
     return {

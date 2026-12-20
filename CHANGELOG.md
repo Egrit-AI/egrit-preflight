@@ -13,6 +13,9 @@ repository; entries after it refer to this repository.
   `gpu_other_users` (other visible processes holding a GPU node open, and how many could not be inspected; never a
   claim of exclusive access). No frequency or temperature is kept. Report schema version 1 is unchanged. Tested with
   planted sysfs and procfs files; not yet verified on hardware.
+- Additive Nix inventory: bounded read-only observations of visible system generation
+  links, retaining only generation numbers, link states and canonical store-path digests.
+  No target traversal, rollback acceptance or physical result; CPU fixtures only (#222).
 
 ## 0.7.0 (2026-12-19)
 
