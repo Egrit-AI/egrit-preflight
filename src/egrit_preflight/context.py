@@ -296,6 +296,149 @@ def _limits(getrlimit):
     return out
 
 
+# Clock lock and thermal state (#229). Only comparisons and counts are kept; no frequency or temperature is.
+CPU_SYSFS = "/sys/devices/system/cpu"
+DEVFREQ_SYSFS = "/sys/class/devfreq"
+GPU_DEVFREQ = re.compile(r".*(gpu|ga10b|gv11b|gp10b|gb10b).*")
+EMC_LOCK = "/sys/kernel/debug/bpmp/debug/clk/emc/mrq_rate_locked"
+THERMAL_SYSFS = "/sys/class/thermal"
+THROTTLE_TRIP_TYPES = ("passive", "hot", "critical")
+# Device nodes that only GPU work holds open. /dev/nvmap is left out: cameras and displays hold it too.
+GPU_HOLDER_NODES = re.compile(r"/dev/(nvhost-ctrl-gpu|nvhost-gpu|nvhost-as-gpu|nvhost-prof-gpu|nvgpu/.+|nvidia[0-9]+"
+                              r"|nvidiactl|nvidia-uvm)")
+MAX_PROCESSES = 10000
+
+
+def _read_sys(path):
+    return safe.read_small_file(path, limit=4096).decode("ascii", "replace").strip()
+
+
+def _why(exc):
+    if isinstance(exc, PermissionError):
+        return "permission denied"
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return "absent"
+    return "unreadable: " + safe.as_str(getattr(exc, "strerror", None) or type(exc).__name__)
+
+
+def _min_equals_max(read, low, high):
+    """True when the minimum frequency equals the maximum, as jetson_clocks sets them. The values are discarded."""
+    a, b = read(low), read(high)
+    if not (a.isdigit() and b.isdigit()):
+        raise ValueError("not a frequency")
+    return a == b
+
+
+def _clocks_locked(root, read):
+    """Per domain: True (locked), False (not locked) or a reason it is not established."""
+    out = {}
+    try:
+        cpus = sorted(p for p in _under(root, CPU_SYSFS).iterdir() if re.fullmatch(r"cpu[0-9]{1,4}", p.name))
+    except OSError as exc:
+        cpus, out["cpu"] = [], _why(exc)
+    states = []
+    for cpu in cpus:
+        freq = cpu / "cpufreq"
+        if not freq.exists():
+            continue  # an offline core has no cpufreq directory
+        try:
+            states.append(_min_equals_max(read, freq / "scaling_min_freq", freq / "scaling_max_freq"))
+        except (OSError, ValueError) as exc:
+            out["cpu"] = _why(exc) if isinstance(exc, OSError) else "unrecognised frequency file"
+            break
+    if "cpu" not in out:
+        out["cpu"] = all(states) if states else "no cpufreq directories"
+    try:
+        gpus = sorted(p for p in _under(root, DEVFREQ_SYSFS).iterdir() if GPU_DEVFREQ.fullmatch(p.name))
+    except OSError as exc:
+        gpus, out["gpu"] = [], _why(exc)
+    if "gpu" not in out:
+        try:
+            out["gpu"] = all(_min_equals_max(read, g / "min_freq", g / "max_freq") for g in gpus) if gpus \
+                else "no GPU devfreq entry"
+        except OSError as exc:
+            out["gpu"] = _why(exc)
+        except ValueError:
+            out["gpu"] = "unrecognised frequency file"
+    try:
+        flag = read(_under(root, EMC_LOCK))
+        out["emc"] = {"1": True, "0": False}.get(flag, "unrecognised lock flag")
+    except OSError as exc:
+        out["emc"] = _why(exc)
+    return out
+
+
+def _clocks_fact(root, read):
+    domains = _clocks_locked(root, read)
+    known = [v for v in domains.values() if isinstance(v, bool)]
+    fact = _fact(domains if known else None,
+                 "cpufreq and GPU devfreq minimum against maximum, and the EMC rate lock in debugfs "
+                 "(compared only; no frequency kept)",
+                 "; ".join(f"{k}: {v}" for k, v in domains.items()))
+    return fact
+
+
+def _throttling(root, read):
+    """Thermal zones at or above a passive, hot or critical trip point. Zone types and counts only."""
+    try:
+        zones = sorted(p for p in _under(root, THERMAL_SYSFS).iterdir() if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
+    except OSError as exc:
+        return None, _why(exc)
+    checked, at_trip, unreadable = 0, [], []
+    for zone in zones:
+        try:
+            kind = safe.as_str(read(zone / "type")) or zone.name
+            temp = int(read(zone / "temp"))
+        except (OSError, ValueError):
+            unreadable.append(zone.name)
+            continue
+        trips = []
+        for n in range(32):
+            kind_file = zone / f"trip_point_{n}_type"
+            if not kind_file.exists():
+                break
+            try:
+                if read(kind_file) in THROTTLE_TRIP_TYPES:
+                    trips.append(int(read(zone / f"trip_point_{n}_temp")))
+            except (OSError, ValueError):
+                continue
+        checked += 1
+        if any(temp >= t for t in trips if t > 0):
+            at_trip.append(kind)
+    if not checked:
+        return None, ("no thermal zones" if not zones else "no thermal zone readable")
+    return {"zones_checked": checked, "zones_unreadable": len(unreadable), "zones_at_or_above_trip": at_trip}, None
+
+
+def _list_fds(pid_dir):
+    fd_dir = pid_dir / "fd"
+    return [os.readlink(fd_dir / name) for name in os.listdir(fd_dir)]
+
+
+def _gpu_other_users(root, own_pid, list_fds):
+    """Other processes visible to this user that hold a GPU device node open. Counts only; no pid or name kept."""
+    try:
+        pids = [p for p in _under(root, "/proc").iterdir() if p.name.isdigit()]
+    except OSError as exc:
+        return None, _why(exc)
+    if len(pids) > MAX_PROCESSES:
+        return None, f"more than {MAX_PROCESSES} processes"
+    holding = not_inspected = 0
+    for pid_dir in pids:
+        if pid_dir.name == str(own_pid):
+            continue
+        try:
+            targets = list_fds(pid_dir)
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # the process ended while being read
+        except OSError:
+            not_inspected += 1
+            continue
+        if any(GPU_HOLDER_NODES.fullmatch(t) for t in targets):
+            holding += 1
+    return {"holding_gpu_nodes": holding, "processes_not_inspected": not_inspected}, None
+
+
 def _default_getrlimit():
     try:
         import resource
@@ -322,7 +465,8 @@ def container_markers(root):
 
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
                     opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
-                    stat_path=os.stat, getrlimit=_default_getrlimit()):
+                    stat_path=os.stat, getrlimit=_default_getrlimit(), read_sys=_read_sys, list_fds=_list_fds,
+                    own_pid=None):
     """The execution-context facts, in the inventory's fact shape."""
     root = Path(root)
     path_env = os.environ.get("PATH", DEFAULT_PATH) if path_env is None else path_env
@@ -373,6 +517,13 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     facts["host_file_mounts"] = _fact(evidence, "/proc/self/mountinfo (counts only; no path but the release file)",
                                       "/proc/self/mountinfo could not be read")
     facts["telemetry"] = _telemetry(runner, root, path_env)
+    facts["clocks_locked"] = _clocks_fact(root, read_sys)
+    value, reason = _throttling(root, read_sys)
+    facts["throttling"] = _fact(value, "thermal zone temperature against passive, hot and critical trip points "
+                                       "(compared only; no temperature kept)", reason or "")
+    value, reason = _gpu_other_users(root, os.getpid() if own_pid is None else own_pid, list_fds)
+    facts["gpu_other_users"] = _fact(value, "open file descriptors under /proc visible to this user "
+                                            "(GPU nodes only, not /dev/nvmap; counts only)", reason or "")
     return facts
 
 
@@ -505,6 +656,47 @@ def summary(facts):
                  "changes only if this environment is given access to the board's sensors)")
     else:
         add("!", "Read board telemetry: " + (telemetry.get("reason") or "not established"))
+
+    clocks = facts.get("clocks_locked", {})
+    domains = clocks.get("value") or {}
+    unlocked = [k.upper() for k, v in domains.items() if v is False]
+    unsure = [f"{k.upper()} {v}" for k, v in domains.items() if not isinstance(v, bool)]
+    if clocks.get("value") is None:
+        add("!", "Clocks: lock state not established (" + (clocks.get("reason") or "not read") + ")")
+    elif unlocked:
+        add("!", f"Clocks: {' and '.join(unlocked)} not locked, so timings taken now vary with frequency scaling "
+                 "(changes if someone with admin rights runs jetson_clocks)")
+    elif unsure:
+        add("!", "Clocks: " + " and ".join(k.upper() for k, v in domains.items() if v is True)
+                 + " locked; not established for " + "; ".join(unsure))
+    else:
+        add("ok", "Clocks: " + " and ".join(k.upper() for k in domains) + " locked at their maximum")
+
+    thermal = facts.get("throttling", {})
+    zones = thermal.get("value")
+    if zones is None:
+        add("!", "Thermal throttling: not established (" + (thermal.get("reason") or "not read") + ")")
+    elif zones["zones_at_or_above_trip"]:
+        add("!", "Thermal throttling: at or above a trip point in " + ", ".join(zones["zones_at_or_above_trip"][:4])
+                 + "; timings taken now are not representative")
+    else:
+        extra = f"; {zones['zones_unreadable']} not readable" if zones["zones_unreadable"] else ""
+        add("ok", f"Thermal throttling: no thermal zone at a trip point ({zones['zones_checked']} checked{extra})")
+
+    users = facts.get("gpu_other_users", {})
+    seen = users.get("value")
+    if seen is None:
+        add("!", "Other GPU users: not established (" + (users.get("reason") or "not read") + ")")
+    else:
+        m = seen["processes_not_inspected"]
+        hidden = f"; {m} process{'es' if m > 1 else ''} could not be inspected" if m else ""
+        if seen["holding_gpu_nodes"]:
+            n = seen["holding_gpu_nodes"]
+            add("!", f"Other GPU users: {n} other visible process{'es' if n > 1 else ''} "
+                     f"hold{'' if n > 1 else 's'} the GPU open{hidden}")
+        else:
+            add("ok" if not hidden else "!", f"Other GPU users: none visible to this process{hidden}; "
+                                             "this does not establish exclusive access")
 
     if "network" in facts:
         for host, outcome in facts["network"]["value"].items():

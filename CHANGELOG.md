@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
+  minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
+  `throttling` (thermal zones at or above a passive, hot or critical trip point; zone types and counts) and
+  `gpu_other_users` (other visible processes holding a GPU node open, and how many could not be inspected; never a
+  claim of exclusive access). No frequency or temperature is kept. Report schema version 1 is unchanged. Tested with
+  planted sysfs and procfs files; not yet verified on hardware.
+
 ## 0.7.0 (2026-12-19)
 
 `pipeline` results say where each compared fact came from, in a new `pipeline-assessment/2` format, and

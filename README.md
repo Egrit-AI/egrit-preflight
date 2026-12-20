@@ -408,7 +408,8 @@ its installation. The command reads fixed local files and bounded package/power-
 
 `device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
 from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
-Python package installs, running containers, direct GPU access, clock, shared memory, cameras and board telemetry, marked `[ok]`, `[x]` or `[!]`,
+Python package installs, running containers, direct GPU access, clock, shared memory, cameras, board telemetry, clock
+lock, thermal throttling and other GPU users, marked `[ok]`, `[x]` or `[!]`,
 with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
 (opened read-only and closed; no GPU work), `clock`, `shm_total_bytes`, `cameras` (`/dev/video*` names, nothing
@@ -425,6 +426,17 @@ unless you pass `--check-sudo`, which runs `sudo -n true` once with a 5 second l
 security log); no other `sudo` command is ever run. Preflight installs, starts and changes nothing. In 0.4.0 and later.
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
+
+**Clock lock, thermal throttling and other GPU users (#229).** `clocks_locked` compares each online core's cpufreq
+minimum with its maximum, and the GPU devfreq minimum with its maximum, as `jetson_clocks` sets them, and reads the
+EMC rate-lock flag in debugfs: per domain `true`, `false` or the reason it is not established (debugfs is often
+`permission denied` in a container). `throttling` counts thermal zones whose temperature is at or above a passive, hot
+or critical trip point, naming only the zone types. `gpu_other_users` counts other processes visible to this user that
+hold a GPU node open (`/dev/nvhost-*-gpu`, `/dev/nvgpu/`, `/dev/nvidia*`; not `/dev/nvmap`, which cameras and
+displays hold too), and how many could not be inspected; "none visible" never means exclusive access. Only comparisons
+and counts are kept: no frequency or temperature enters the inventory, a target record or a report. Nothing is run and
+nothing is written. The summary marks each `[ok]` or `[!]`. Declared from the Jetson sysfs layout; not yet verified on
+hardware.
 
 **Optional connectivity check (#115).** `device --inventory --check-network` makes one direct, TLS-verified HTTPS HEAD request each to `pypi.org`, `github.com`, `nvcr.io` and `registry-1.docker.io`. The runner waits up to five seconds per child before terminating it; process startup and output draining are additional overhead, not an end-to-end deadline. The probe does not discover proxies, send credentials or follow redirects, and retains neither response bodies nor raw errors. DNS resolvers and remote endpoints can still observe ordinary request metadata, including source addresses; use only with operator authorisation. An HTTP response (including 401 or 403) establishes only that an endpoint responded, not that a pull or install is authorised. A failed request does not prove a network is air-gapped. Without the flag, no such requests are made. The additive inventory fact is environment-scoped; hardware validation remains outstanding.
 

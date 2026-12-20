@@ -404,6 +404,159 @@ class ContextTests(unittest.TestCase):
         self.assertIn("[!] GPU device node access: not established for all expected nodes", text)
         self.assertIn("[!] Shared memory: /dev/shm could not be read", text)
 
+FREQ, TEMP, TRIP = "1234567", "76543", "98765"  # distinctive figures that must never be reported
+
+
+def board_sysfs(cpu_min=FREQ, gpu_min=FREQ, temp="45000", emc="1"):
+    """An Orin-like sysfs: six online cores and one offline, the ga10b GPU, the EMC lock flag, two thermal zones."""
+    files = {}
+    for n in range(6):
+        files[f"sys/devices/system/cpu/cpu{n}/cpufreq/scaling_min_freq"] = (cpu_min if n == 0 else FREQ) + "\n"
+        files[f"sys/devices/system/cpu/cpu{n}/cpufreq/scaling_max_freq"] = FREQ + "\n"
+    files["sys/devices/system/cpu/cpu6/online"] = "0\n"
+    files["sys/class/devfreq/17000000.ga10b/min_freq"] = gpu_min + "\n"
+    files["sys/class/devfreq/17000000.ga10b/max_freq"] = FREQ + "\n"
+    files["sys/class/devfreq/other.emc/min_freq"] = "1\n"  # not a GPU: ignored
+    files["sys/class/devfreq/other.emc/max_freq"] = "2\n"
+    if emc is not None:
+        files["sys/kernel/debug/bpmp/debug/clk/emc/mrq_rate_locked"] = emc + "\n"
+    for n, (kind, t) in enumerate((("cpu-thermal", "40000"), ("gpu-thermal", temp))):
+        zone = f"sys/class/thermal/thermal_zone{n}/"
+        files[zone + "type"] = kind + "\n"
+        files[zone + "temp"] = t + "\n"
+        files[zone + "trip_point_0_type"] = "active\n"
+        files[zone + "trip_point_0_temp"] = "30000\n"  # a fan trip: not throttling
+        files[zone + "trip_point_1_type"] = "passive\n"
+        files[zone + "trip_point_1_temp"] = TRIP + "\n"
+    return files
+
+
+def fds(table):
+    """A list_fds hook: pid -> list of link targets, or an exception to raise."""
+    def list_fds(pid_dir):
+        answer = table.get(pid_dir.name, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return list_fds
+
+
+class BoardStateTests(unittest.TestCase):
+    """Clock lock, thermal throttling and other GPU users (#229), from planted sysfs and procfs."""
+
+    def collect(self, files, pids=(), **hooks):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plant(root, files)
+            for pid in pids:
+                (root / "proc" / pid).mkdir(parents=True, exist_ok=True)
+            hooks.setdefault("list_fds", fds({}))
+            hooks.setdefault("own_pid", 1)
+            return collect_context(RecordingRunner([]), root, **hooks_2026_12_04(**hooks))
+
+    def test_locked_and_cool_board(self):
+        facts = self.collect(board_sysfs())
+        self.assertEqual(facts["clocks_locked"]["value"], {"cpu": True, "gpu": True, "emc": True})
+        self.assertEqual(facts["throttling"]["value"],
+                         {"zones_checked": 2, "zones_unreadable": 0, "zones_at_or_above_trip": []})
+        text = "\n".join(summary(facts))
+        self.assertIn("[ok] Clocks: CPU and GPU and EMC locked at their maximum", text)
+        self.assertIn("[ok] Thermal throttling: no thermal zone at a trip point (2 checked)", text)
+
+    def test_unlocked_clocks_say_what_would_change_it(self):
+        for kwargs, domain in (({"cpu_min": "729600"}, "CPU"), ({"gpu_min": "306000000"}, "GPU"),
+                               ({"emc": "0"}, "EMC")):
+            with self.subTest(domain=domain):
+                facts = self.collect(board_sysfs(**kwargs))
+                self.assertIs(facts["clocks_locked"]["value"][domain.lower()], False)
+                self.assertEqual(facts["clocks_locked"]["status"], "observed")
+                self.assertIn(f"[!] Clocks: {domain} not locked, so timings taken now vary with frequency scaling "
+                              "(changes if someone with admin rights runs jetson_clocks)", "\n".join(summary(facts)))
+
+    def test_hosted_container_with_debugfs_denied(self):
+        def read(path):
+            if "bpmp" in str(path):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return context._read_sys(path)
+
+        facts = self.collect(board_sysfs(), read_sys=read)
+        self.assertEqual(facts["clocks_locked"]["value"], {"cpu": True, "gpu": True, "emc": "permission denied"})
+        self.assertIn("[!] Clocks: CPU and GPU locked; not established for EMC permission denied",
+                      "\n".join(summary(facts)))
+
+    def test_nothing_readable_is_unknown_with_reasons(self):
+        facts = self.collect({})
+        for name in ("clocks_locked", "throttling"):
+            self.assertEqual(facts[name]["status"], "unknown", name)
+            self.assertIsNone(facts[name]["value"], name)
+        self.assertEqual(facts["clocks_locked"]["reason"], "cpu: absent; gpu: absent; emc: absent")
+        self.assertEqual(facts["throttling"]["reason"], "absent")
+        files = board_sysfs()
+        files["sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"] = "fast\n"
+        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "unrecognised frequency file")
+
+    def test_a_zone_at_its_passive_trip_is_throttling(self):
+        facts = self.collect(board_sysfs(temp=TRIP))
+        self.assertEqual(facts["throttling"]["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
+        self.assertIn("[!] Thermal throttling: at or above a trip point in gpu-thermal; timings taken now are not "
+                      "representative", "\n".join(summary(facts)))
+
+    def test_an_unreadable_zone_is_counted_not_guessed(self):
+        def read(path):
+            if "thermal_zone1" in str(path):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return context._read_sys(path)
+
+        facts = self.collect(board_sysfs(temp=TRIP), read_sys=read)
+        self.assertEqual(facts["throttling"]["value"],
+                         {"zones_checked": 1, "zones_unreadable": 1, "zones_at_or_above_trip": []})
+        self.assertIn("(1 checked; 1 not readable)", "\n".join(summary(facts)))
+
+    def test_other_gpu_users_counts_visible_holders_only(self):
+        table = {"100": ["/dev/nvhost-ctrl-gpu", "/dev/null"], "101": ["/dev/nvmap", "/dev/video0"],
+                 "102": PermissionError(errno.EACCES, "Permission denied"), "103": ["/dev/nvgpu/igpu0/ctrl"],
+                 "104": FileNotFoundError(), "1": ["/dev/nvidia0"]}
+        facts = self.collect({}, pids=("1", "100", "101", "102", "103", "104", "self"), list_fds=fds(table))
+        self.assertEqual(facts["gpu_other_users"]["value"], {"holding_gpu_nodes": 2, "processes_not_inspected": 1})
+        self.assertIn("[!] Other GPU users: 2 other visible processes hold the GPU open; 1 process could not be "
+                      "inspected", "\n".join(summary(facts)))
+
+    def test_none_visible_never_claims_exclusive_access(self):
+        for table, mark in (({"100": ["/dev/nvmap"]}, "ok"), ({"100": PermissionError()}, "!")):
+            facts = self.collect({}, pids=("100",), list_fds=fds(table))
+            line = next(l for l in summary(facts) if "Other GPU users" in l)
+            self.assertTrue(line.startswith(f"  [{mark}] Other GPU users: none visible to this process"), line)
+            self.assertIn("this does not establish exclusive access", line)
+        for line in summary(self.collect({}, pids=("100",), list_fds=fds({"100": ["/dev/nvidia0"]}))):
+            if "exclusive" in line and "Not visible from here" not in line:
+                self.assertIn("not establish exclusive", line)
+
+    def test_default_fd_reader_follows_planted_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fd = root / "proc/200/fd"
+            fd.mkdir(parents=True)
+            os.symlink("/dev/nvidia0", fd / "3")
+            os.symlink("/dev/null", fd / "4")
+            (root / "proc/201").mkdir()  # no fd directory: the process has gone
+            value, reason = context._gpu_other_users(root, 1, context._list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
+
+    def test_no_frequency_or_temperature_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plant(root, dict(board_sysfs(temp=TRIP), **{"etc/nv_tegra_release": "# R36 (release), REVISION: 4.7,"}))
+            (root / "proc/100").mkdir(parents=True)
+            record = collect_inventory(RecordingRunner([]), root, disk_usage=lambda p: SimpleNamespace(free=1),
+                                       context_hooks=hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+        facts = record["inventory"]["facts"]
+        text = json.dumps(record) + "\n".join(summary(facts))
+        for figure in (FREQ, TEMP, TRIP, "45000", "40000", "30000"):
+            self.assertNotIn(figure, text)
+        self.assertEqual(facts["clocks_locked"]["scope"], "device")
+        self.assertEqual(facts["throttling"]["scope"], "device")
+        self.assertEqual(facts["gpu_other_users"]["scope"], "environment")
+
 
 if __name__ == "__main__":
     unittest.main()
