@@ -59,6 +59,16 @@ def _read_config(etc):
         try:
             after = os.fstat(fd)
             named = os.stat("nix.conf", dir_fd=descriptors[-2], follow_symlinks=False)
+            # An unchanged leaf in a renamed directory is no longer the
+            # visible system declaration. Rebind both directory entries,
+            # rejecting substituted symlinks without following them.
+            nix_named = os.stat("nix", dir_fd=descriptors[0], follow_symlinks=False)
+            etc_named = os.stat(etc, follow_symlinks=False)
+            for directory_fd, directory_named in zip(descriptors[:2], (etc_named, nix_named)):
+                opened = os.fstat(directory_fd)
+                if (not stat.S_ISDIR(directory_named.st_mode)
+                        or (opened.st_dev, opened.st_ino) != (directory_named.st_dev, directory_named.st_ino)):
+                    raise _Uncertain("ambiguous")
         except OSError:
             raise _Uncertain("ambiguous") from None
         if (len(data) != info.st_size or version(info) != version(after)

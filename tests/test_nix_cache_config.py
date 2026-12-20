@@ -121,6 +121,41 @@ class CacheConfiguration(unittest.TestCase):
                 self.assertFalse(r["effective_configuration_verified"])
                 self.assertFalse(r["cache_trust_verified"])
 
+    def test_replaced_parent_directory_is_not_a_visible_declaration(self):
+        for directory in ("nix", "etc"):
+            for symlink in (False, True):
+                with self.subTest(directory=directory, symlink=symlink), tempfile.TemporaryDirectory() as work:
+                    root = Path(work)
+                    path = root / "etc/nix/nix.conf"
+                    path.parent.mkdir(parents=True)
+                    path.write_text("substituters = https://first.example\n")
+                    original = path.stat()
+                    target = root / "etc" if directory == "etc" else path.parent
+                    moved = root / "moved"
+                    read = os.read
+                    changed = False
+
+                    def move_on_read(fd, size):
+                        nonlocal changed
+                        data = read(fd, size)
+                        if not changed and os.fstat(fd).st_ino == original.st_ino:
+                            changed = True
+                            target.rename(moved)
+                            if symlink:
+                                target.symlink_to(moved, target_is_directory=True)
+                            else:
+                                path.parent.mkdir(parents=True)
+                                path.write_text("substituters = https://other.example\n")
+                        return data
+
+                    with patch("egrit_preflight.nix_cache.os.read", side_effect=move_on_read):
+                        receipt = inspect_cache_configuration(root, root / "etc")
+                    self.assertTrue(changed)
+                    self.assertEqual(receipt["state"], "ambiguous")
+                    self.assertIsNone(receipt["substituter_hosts"])
+                    self.assertIsNone(receipt["trusted_key_names"])
+                    self.assertFalse(receipt["cache_trust_verified"])
+
     def test_capture_paste_restore_preserves_redacted_declarations(self):
         with Session() as session:
             path = session.root / "etc/nix/nix.conf"
