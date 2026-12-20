@@ -458,13 +458,15 @@ class BoardStateTests(unittest.TestCase):
         facts = self.collect(board_sysfs())
         self.assertEqual(facts["clocks_locked"]["value"], {"cpu": True, "gpu": True, "emc": True})
         self.assertEqual(facts["throttling"]["value"],
-                         {"zones_checked": 2, "zones_unreadable": 0, "zones_at_or_above_trip": []})
+                         {"zones_compared": 2, "zones_not_comparable": 0, "zones_without_relevant_trip": 0,
+                          "zones_at_or_above_trip": []})
         text = "\n".join(summary(facts))
         self.assertIn("[ok] Clocks: CPU and GPU and EMC locked at their maximum", text)
-        self.assertIn("[ok] Thermal throttling: no thermal zone at a trip point (2 checked)", text)
+        self.assertIn("[ok] Thermal trip points: none crossed (2 zones compared); other throttling causes not checked",
+                      text)
 
     def test_unlocked_clocks_say_what_would_change_it(self):
-        for kwargs, domain in (({"cpu_min": "729600"}, "CPU"), ({"gpu_min": "306000000"}, "GPU"),
+        for kwargs, domain in (({"cpu_min": "729600"}, "CPU"), ({"gpu_min": "306000"}, "GPU"),
                                ({"emc": "0"}, "EMC")):
             with self.subTest(domain=domain):
                 facts = self.collect(board_sysfs(**kwargs))
@@ -493,13 +495,13 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual(facts["throttling"]["reason"], "absent")
         files = board_sysfs()
         files["sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"] = "fast\n"
-        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "unrecognised frequency file")
+        self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "invalid frequency pair")
 
     def test_a_zone_at_its_passive_trip_is_throttling(self):
         facts = self.collect(board_sysfs(temp=TRIP))
         self.assertEqual(facts["throttling"]["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
-        self.assertIn("[!] Thermal throttling: at or above a trip point in gpu-thermal; timings taken now are not "
-                      "representative", "\n".join(summary(facts)))
+        self.assertIn("[!] Thermal trip points: gpu-thermal at or above a passive, hot or critical trip point; the "
+                      "board may be throttling, so timings taken now are not representative", "\n".join(summary(facts)))
 
     def test_an_unreadable_zone_is_counted_not_guessed(self):
         def read(path):
@@ -509,8 +511,68 @@ class BoardStateTests(unittest.TestCase):
 
         facts = self.collect(board_sysfs(temp=TRIP), read_sys=read)
         self.assertEqual(facts["throttling"]["value"],
-                         {"zones_checked": 1, "zones_unreadable": 1, "zones_at_or_above_trip": []})
-        self.assertIn("(1 checked; 1 not readable)", "\n".join(summary(facts)))
+                         {"zones_compared": 1, "zones_not_comparable": 1, "zones_without_relevant_trip": 0,
+                          "zones_at_or_above_trip": []})
+        self.assertIn("[!] Thermal trip points: none crossed in 1 zone compared, but 1 could not be compared",
+                      "\n".join(summary(facts)))
+
+    def test_a_hot_zone_with_an_unreadable_trip_is_not_reported_cool(self):
+        """Review of #230: a denied or missing threshold must not establish a cool zone."""
+        def deny(fragment):
+            def read(path):
+                if fragment in str(path):
+                    raise PermissionError(errno.EACCES, "Permission denied")
+                return context._read_sys(path)
+            return read
+
+        only_hot_zone = {k: v for k, v in board_sysfs(temp="90000").items() if "thermal_zone0" not in k}
+        cases = []
+        cases.append(("trip temperature denied", only_hot_zone, deny("thermal_zone1/trip_point_1_temp")))
+        no_type = dict(only_hot_zone)
+        del no_type["sys/class/thermal/thermal_zone1/trip_point_1_type"]
+        cases.append(("trip type file removed", no_type, context._read_sys))
+        zero = dict(only_hot_zone, **{"sys/class/thermal/thermal_zone1/trip_point_1_temp": "0\n"})
+        cases.append(("zero trip temperature", zero, context._read_sys))
+        for name, files, read in cases:
+            with self.subTest(name):
+                facts = self.collect(files, read_sys=read)
+                self.assertIsNone(facts["throttling"]["value"])
+                self.assertEqual(facts["throttling"]["status"], "unknown")
+                line = next(l for l in summary(facts) if "Thermal trip points" in l)
+                self.assertTrue(line.startswith("  [!] Thermal trip points: not established"), line)
+
+    def test_positive_trip_evidence_survives_another_unreadable_trip(self):
+        files = board_sysfs(temp=TRIP)
+        files["sys/class/thermal/thermal_zone1/trip_point_2_type"] = "critical\n"
+        files["sys/class/thermal/thermal_zone1/trip_point_2_temp"] = "105000\n"
+
+        def read(path):
+            if str(path).endswith("thermal_zone1/trip_point_2_temp"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return context._read_sys(path)
+
+        facts = self.collect(files, read_sys=read)
+        self.assertEqual(facts["throttling"]["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
+
+    def test_a_zone_with_only_fan_trips_is_not_a_warning(self):
+        files = board_sysfs()
+        for f in ("type", "temp"):
+            del files[f"sys/class/thermal/thermal_zone0/trip_point_1_{f}"]
+        facts = self.collect(files)
+        self.assertEqual(facts["throttling"]["value"],
+                         {"zones_compared": 1, "zones_not_comparable": 0, "zones_without_relevant_trip": 1,
+                          "zones_at_or_above_trip": []})
+        self.assertIn("[ok] Thermal trip points: none crossed (1 zone compared)", "\n".join(summary(facts)))
+
+    def test_invalid_frequency_pairs_are_not_observed_locks(self):
+        for low, high in (("0", "0"), ("0", "1"), ("2000", "1000"), ("-1", "-1"), ("", "1"), ("1.5", "1.5")):
+            with self.subTest(pair=(low, high)):
+                files = board_sysfs()
+                files["sys/class/devfreq/17000000.ga10b/min_freq"] = low + "\n"
+                files["sys/class/devfreq/17000000.ga10b/max_freq"] = high + "\n"
+                facts = self.collect(files)
+                self.assertEqual(facts["clocks_locked"]["value"]["gpu"], "invalid frequency pair")
+                self.assertIn("not established for GPU invalid frequency pair", "\n".join(summary(facts)))
 
     def test_other_gpu_users_counts_visible_holders_only(self):
         table = {"100": ["/dev/nvhost-ctrl-gpu", "/dev/null"], "101": ["/dev/nvmap", "/dev/video0"],

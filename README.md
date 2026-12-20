@@ -430,8 +430,10 @@ agreed with a hand check in the same shell. Not yet run on a Jetson host shell o
 **Clock lock, thermal throttling and other GPU users (#229).** `clocks_locked` compares each online core's cpufreq
 minimum with its maximum, and the GPU devfreq minimum with its maximum, as `jetson_clocks` sets them, and reads the
 EMC rate-lock flag in debugfs: per domain `true`, `false` or the reason it is not established (debugfs is often
-`permission denied` in a container). `throttling` counts thermal zones whose temperature is at or above a passive, hot
-or critical trip point, naming only the zone types. `gpu_other_users` counts other processes visible to this user that
+`permission denied` in a container); a frequency pair counts only when both are positive and the minimum is no higher
+than the maximum. `throttling` names the thermal zones whose temperature is at or above a passive, hot or critical trip
+point: an observed threshold crossing, not proof of throttling. A zone whose temperature or trip point is unreadable or
+incomplete is counted as not comparable, never as cool, and the summary marks it `[!]`. `gpu_other_users` counts other processes visible to this user that
 hold a GPU node open (`/dev/nvhost-*-gpu`, `/dev/nvgpu/`, `/dev/nvidia*`; not `/dev/nvmap`, which cameras and
 displays hold too), and how many could not be inspected; "none visible" never means exclusive access. Only comparisons
 and counts are kept: no frequency or temperature enters the inventory, a target record or a report. Nothing is run and

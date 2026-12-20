@@ -322,11 +322,15 @@ def _why(exc):
 
 
 def _min_equals_max(read, low, high):
-    """True when the minimum frequency equals the maximum, as jetson_clocks sets them. The values are discarded."""
+    """True when the minimum frequency equals the maximum, as jetson_clocks sets them. The values are discarded.
+
+    Both must be positive whole numbers with the minimum no higher than the maximum; anything else is not an observed
+    frequency pair and raises ValueError.
+    """
     a, b = read(low), read(high)
-    if not (a.isdigit() and b.isdigit()):
-        raise ValueError("not a frequency")
-    return a == b
+    if not (a.isdigit() and b.isdigit()) or int(a) <= 0 or int(b) <= 0 or int(a) > int(b):
+        raise ValueError("not a valid frequency pair")
+    return int(a) == int(b)
 
 
 def _clocks_locked(root, read):
@@ -344,7 +348,7 @@ def _clocks_locked(root, read):
         try:
             states.append(_min_equals_max(read, freq / "scaling_min_freq", freq / "scaling_max_freq"))
         except (OSError, ValueError) as exc:
-            out["cpu"] = _why(exc) if isinstance(exc, OSError) else "unrecognised frequency file"
+            out["cpu"] = _why(exc) if isinstance(exc, OSError) else "invalid frequency pair"
             break
     if "cpu" not in out:
         out["cpu"] = all(states) if states else "no cpufreq directories"
@@ -359,7 +363,7 @@ def _clocks_locked(root, read):
         except OSError as exc:
             out["gpu"] = _why(exc)
         except ValueError:
-            out["gpu"] = "unrecognised frequency file"
+            out["gpu"] = "invalid frequency pair"
     try:
         flag = read(_under(root, EMC_LOCK))
         out["emc"] = {"1": True, "0": False}.get(flag, "unrecognised lock flag")
@@ -378,36 +382,78 @@ def _clocks_fact(root, read):
     return fact
 
 
+def _zone_trips(zone, read):
+    """The zone's passive, hot and critical trip temperatures, or None when any trip point is incomplete or unreadable.
+
+    Every trip point the directory lists must have both a readable type and a readable, positive temperature; a missing
+    or denied file makes the zone not comparable rather than cool.
+    """
+    indices = set()
+    for p in zone.iterdir():
+        match = re.fullmatch(r"trip_point_([0-9]{1,3})_(type|temp)", p.name)
+        if match:
+            indices.add(int(match.group(1)))
+    trips = []
+    for n in sorted(indices):
+        kind = read(zone / f"trip_point_{n}_type")
+        if kind in THROTTLE_TRIP_TYPES:
+            temp = int(read(zone / f"trip_point_{n}_temp"))
+            if temp <= 0:
+                raise ValueError("not a trip temperature")
+            trips.append(temp)
+    return trips
+
+
 def _throttling(root, read):
-    """Thermal zones at or above a passive, hot or critical trip point. Zone types and counts only."""
+    """Thermal zones whose temperature is at or above a passive, hot or critical trip point: an observed threshold
+    exceedance, not proof of throttling. Zone types and counts only; no temperature is kept."""
     try:
         zones = sorted(p for p in _under(root, THERMAL_SYSFS).iterdir() if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
     except OSError as exc:
         return None, _why(exc)
-    checked, at_trip, unreadable = 0, [], []
+    compared, at_trip, not_comparable, no_relevant_trip = 0, [], 0, 0
     for zone in zones:
         try:
             kind = safe.as_str(read(zone / "type")) or zone.name
+        except OSError:
+            kind = zone.name
+        try:
             temp = int(read(zone / "temp"))
         except (OSError, ValueError):
-            unreadable.append(zone.name)
+            not_comparable += 1
             continue
-        trips = []
-        for n in range(32):
-            kind_file = zone / f"trip_point_{n}_type"
-            if not kind_file.exists():
-                break
-            try:
-                if read(kind_file) in THROTTLE_TRIP_TYPES:
-                    trips.append(int(read(zone / f"trip_point_{n}_temp")))
-            except (OSError, ValueError):
-                continue
-        checked += 1
-        if any(temp >= t for t in trips if t > 0):
+        # Positive evidence is kept even if another trip point of the zone cannot be read.
+        try:
+            trips = _zone_trips(zone, read)
+        except (OSError, ValueError):
+            trips = None
+        if trips is None:
+            partial = []
+            for p in zone.iterdir():
+                match = re.fullmatch(r"trip_point_([0-9]{1,3})_type", p.name)
+                try:
+                    if match and read(p) in THROTTLE_TRIP_TYPES:
+                        partial.append(int(read(zone / f"trip_point_{match.group(1)}_temp")))
+                except (OSError, ValueError):
+                    continue
+            if any(0 < t <= temp for t in partial):
+                at_trip.append(kind)
+            else:
+                not_comparable += 1
+            continue
+        if not trips:
+            no_relevant_trip += 1
+            continue
+        compared += 1
+        if any(temp >= t for t in trips):
             at_trip.append(kind)
-    if not checked:
-        return None, ("no thermal zones" if not zones else "no thermal zone readable")
-    return {"zones_checked": checked, "zones_unreadable": len(unreadable), "zones_at_or_above_trip": at_trip}, None
+    if not zones:
+        return None, "no thermal zones"
+    if not compared and not at_trip:
+        return None, (f"no zone could be compared with a passive, hot or critical trip point "
+                      f"({not_comparable} not comparable, {no_relevant_trip} without such a trip point)")
+    return {"zones_compared": compared, "zones_not_comparable": not_comparable,
+            "zones_without_relevant_trip": no_relevant_trip, "zones_at_or_above_trip": at_trip}, None
 
 
 def _list_fds(pid_dir):
@@ -675,13 +721,18 @@ def summary(facts):
     thermal = facts.get("throttling", {})
     zones = thermal.get("value")
     if zones is None:
-        add("!", "Thermal throttling: not established (" + (thermal.get("reason") or "not read") + ")")
+        add("!", "Thermal trip points: not established (" + (thermal.get("reason") or "not read") + ")")
     elif zones["zones_at_or_above_trip"]:
-        add("!", "Thermal throttling: at or above a trip point in " + ", ".join(zones["zones_at_or_above_trip"][:4])
-                 + "; timings taken now are not representative")
+        add("!", "Thermal trip points: " + ", ".join(zones["zones_at_or_above_trip"][:4])
+                 + " at or above a passive, hot or critical trip point; the board may be throttling, so timings "
+                   "taken now are not representative")
+    elif zones["zones_not_comparable"]:
+        add("!", f"Thermal trip points: none crossed in {zones['zones_compared']} zone"
+                 f"{'s' if zones['zones_compared'] != 1 else ''} compared, but {zones['zones_not_comparable']} could "
+                 "not be compared (a temperature or trip point unreadable or incomplete)")
     else:
-        extra = f"; {zones['zones_unreadable']} not readable" if zones["zones_unreadable"] else ""
-        add("ok", f"Thermal throttling: no thermal zone at a trip point ({zones['zones_checked']} checked{extra})")
+        add("ok", f"Thermal trip points: none crossed ({zones['zones_compared']} zone"
+                  f"{'s' if zones['zones_compared'] != 1 else ''} compared); other throttling causes not checked")
 
     users = facts.get("gpu_other_users", {})
     seen = users.get("value")
