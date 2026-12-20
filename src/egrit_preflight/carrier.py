@@ -190,11 +190,14 @@ def _discover_network(root, entries):
     for dev in entries:
         if dev.name == "lo":
             continue
-        operstate, _ = _read_text(root, f"sys/class/net/{dev.name}/operstate")
+        raw, _ = _read_bytes(root, f"sys/class/net/{dev.name}/operstate", limit=32)
+        # Accept one complete state, not a known token recovered by stripping
+        # padding or binary separators from an ambiguous capture.
+        status = (re.fullmatch(rb"(unknown|notpresent|down|lowerlayerdown|testing|dormant|up)(?:\r?\n)?", raw)
+                  if raw is not None else None)
+        operstate = status.group(1).decode("ascii") if status else None
         # Names can encode a MAC address or a site label. Keep the device row.
         name = dev.name if re.fullmatch(r"(?:eth|wlan|can|usb)[0-9]{1,3}", dev.name) else None
-        if operstate not in {"unknown", "notpresent", "down", "lowerlayerdown", "testing", "dormant", "up"}:
-            operstate = None
         ifaces.append({"name": name, "operstate": operstate})
     return ifaces
 
