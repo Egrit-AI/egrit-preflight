@@ -84,11 +84,16 @@ def daemon_problem(runner):
                    command=result.record(), available_when=when)
 
 
-def declared_volumes(ref, runner):
+def declared_volumes(ref, runner, *, platform=PLATFORM):
     """The VOLUME paths the image declares, as (paths, None); or (None, check-ready reason) if they cannot be read."""
     out = None
-    for extra in (["--platform", PLATFORM], []):
-        r = runner(["docker", "image", "inspect", *extra, "--format", "{{json .Config.Volumes}}", ref], 30)
+    # For the optional amd64 probe, even an older daemon's unqualified
+    # inspect must establish which platform's volume declaration it read.
+    # The digest may name a multi-platform index.
+    fmt = ("{{json .Os}} {{json .Architecture}} {{json .Config.Volumes}}"
+           if platform == "linux/amd64" else "{{json .Config.Volumes}}")
+    for extra in (["--platform", platform], []):
+        r = runner(["docker", "image", "inspect", *extra, "--format", fmt, ref], 30)
         if r.returncode == 0:
             out = r
             break
@@ -97,6 +102,13 @@ def declared_volumes(ref, runner):
         missing = re.search(r"No such image|not found", last.stderr, re.I)
         return None, ("missing" if missing else "unreadable")
     text = out.stdout.strip()
+    if platform == "linux/amd64":
+        prefix = '"linux" "amd64" '
+        if out.timed_out or out.truncated or out.not_found or not text.startswith(prefix):
+            return None, "unreadable"
+        text = text[len(prefix):]
+        if not text:
+            return None, "unreadable"
     if text in ("", "null"):  # Docker prints null when the image declares no volumes
         return [], None
     data = safe.loads(text)  # anything else that does not parse is unknown, never "no volumes"

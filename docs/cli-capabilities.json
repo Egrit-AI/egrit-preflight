@@ -332,6 +332,20 @@
         {
           "arity": 1,
           "flags": [
+            "--platform"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--check-default-runtime"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
             "--access"
           ],
           "required_by_parser": false

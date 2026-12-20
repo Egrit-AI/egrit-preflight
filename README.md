@@ -523,11 +523,29 @@ read-only filesystem, dropped capabilities, isolated network, non-root user and 
 access. Device permissions can prevent a run. `--json` emits a separate `gpu-probe/1` diagnostic, outside report v1.
 The command exits 2 without `--yes`, even if `--pull` or `--json` is present. A missing or unreadable local
 image is `UNKNOWN` (exit 1); the probe does not then fetch or execute it. With consent, `--pull` explicitly
-fetches the pinned ARM64 image first; a failed or timed-out pull stops before the probe. A run that fails or
+fetches the pinned image for the selected platform first; a failed or timed-out pull stops before the probe. A run that fails or
 times out exits 1; use the bounded command output in the diagnostic to distinguish an unavailable runtime,
 device permission failure or incompatible image. If cleanup fails, keep the reported container name so the
 operator can check it on the selected endpoint. The probe exits 0 only for a valid driver response; even that
 result does not set `hardware_verified` or establish model, TensorRT or target identity acceptance.
+
+For an explicitly selected x86-64 driver diagnostic, add `--platform linux/amd64` (#211).
+Use a trusted digest-pinned amd64 image; the default remains `linux/arm64`. This route records
+`gpu-probe/2` with `hardware_verified: false`, not a Jetson record. It checks the selected image's
+OS, architecture and volume declarations, and reports the daemon's default runtime when it can
+establish `runc` or `nvidia`. Two no-device controls use explicit `runc` and explicit `nvidia`
+with `NVIDIA_VISIBLE_DEVICES=void`, respectively. They run with the same bounded, isolated
+container settings as the positive probe. `NO_DRIVER_RESPONSE` means a recognised negative
+CUDA response; a runner error or unrun control remains `UNKNOWN`, not proof of isolation.
+
+The additional `--check-default-runtime` flag explicitly consents to a run without an explicit
+runtime override, but with `NVIDIA_VISIBLE_DEVICES=0` (never inherited all-device visibility).
+It runs only if the default is reported as `runc` or `nvidia`; absence of `--gpus` alone does not
+prove isolation. Report actual driver visibility for that control, not a pass/fail isolation claim.
+Every execution has its own `--timeout` and owned-container cleanup. Unexpected driver visibility
+in either no-device control or failed cleanup stops further runs. Otherwise the command's outcome
+and exit code still describe the selected positive probe, not overall isolation. The amd64 route
+has scripted tests only; no new GPU or Jetson run is claimed.
 
 Physical Jetson evidence remains pending under #49. On the one hardware session so far (2026-12-04) the shell was
 itself a container with no Docker daemon, so `--container-readiness` reported that and the probe did not run.
