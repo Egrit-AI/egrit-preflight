@@ -116,22 +116,23 @@ def _parse(raw):
     # A continuation/include could change which assignment applies. Do not guess.
     declarations = {}
     for raw_line in text.split("\n"):
-        line = raw_line.partition("#")[0].strip()
+        # Nix tokenizes configuration with ASCII space, tab, LF and CR.
+        # Do not turn Unicode whitespace into evidence of a declaration.
+        line = raw_line.partition("#")[0].strip(" \t\r")
         if not line:
             continue
-        if chr(92) in line or re.match(r"!?include(?:\s|$)", line):
+        fields = re.split(r"[ \t\r]+", line)
+        if chr(92) in line or fields[0] in {"include", "!include"}:
             raise _Uncertain("ambiguous")
-        match = re.fullmatch(r"([a-zA-Z0-9_-]+)\s*=\s*(.*)", line)
-        if not match:
+        if len(fields) < 2 or fields[1] != "=" or not re.fullmatch(r"[a-zA-Z0-9_-]+", fields[0]):
             raise _Uncertain("malformed")
-        name, values = match.groups()
+        name, _, *tokens = fields
         if name in OLD_SETTINGS:
             raise _Uncertain("ambiguous")
         if name not in SETTINGS:
             continue
         if name in declarations:
             raise _Uncertain("ambiguous")
-        tokens = values.split()
         if len(tokens) > MAX_VALUES:
             raise _Uncertain("over-limit")
         declarations[name] = tokens
@@ -139,7 +140,12 @@ def _parse(raw):
     def values_for(name):
         if name not in declarations and "extra-" + name not in declarations:
             return None
-        return declarations.get(name, []) + declarations.get("extra-" + name, [])
+        base, extra = declarations.get(name, []), declarations.get("extra-" + name, [])
+        # Apply the bound to the combined roster before projecting or
+        # coalescing names. Repeated values still count as input evidence.
+        if len(base) + len(extra) > MAX_VALUES:
+            raise _Uncertain("over-limit")
+        return base + extra
 
     urls = values_for("substituters")
     keys = values_for("trusted-public-keys")

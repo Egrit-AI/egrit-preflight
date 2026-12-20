@@ -18,16 +18,37 @@ def package_version(runner, pattern):
     if result.returncode or result.timed_out or result.truncated:
         return {"value": None, "source": source, "status": "unknown",
                 "reason": "package query failed, timed out or was truncated"}
+    # Only ASCII dpkg output with LF/CRLF row boundaries is evidence. Do
+    # not let Python's broader splitlines grammar invent a package row.
+    stdout = result.stdout
+    if not isinstance(stdout, str) or not stdout.isascii() or re.search(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)", stdout
+    ):
+        return {"value": None, "source": source, "status": "unknown",
+                "reason": "package query returned malformed row boundaries or non-ASCII text"}
     versions = set()
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         status, _, version = line.partition("\t")
-        if not re.fullmatch(r"\S+ ok installed", status):
+        installed = " ok installed"
+        if not status.endswith(installed):
             continue
-        match = re.fullmatch(r"(?:\d+:)?(\d+(?:\.\d+)+)(?:[-+][\w.+~:-]+)?", version)
+        if status.removesuffix(installed) not in {"unknown", "install", "hold", "deinstall", "purge"}:
+            return {"value": None, "source": source, "status": "unknown",
+                    "reason": "an installed package has an unrecognised status"}
+        match = re.fullmatch(r"(?:(?P<epoch>[0-9]+):)?(?P<numeric>[0-9]+(?:\.[0-9]+)+)"
+                             r"(?P<suffix>[-+][0-9A-Za-z.+~:-]+)?", version)
+        if match:
+            suffix = match["suffix"] or ""
+            upstream_suffix, separator, revision = suffix.rpartition("-")
+            # dpkg splits at the last hyphen. A revision must have its own
+            # alphabet; upstream colons need an explicitly supplied epoch.
+            if ((separator and not re.fullmatch(r"[0-9A-Za-z.+~]+", revision))
+                    or (":" in (upstream_suffix if separator else suffix) and match["epoch"] is None)):
+                match = None
         if not match:
             return {"value": None, "source": source, "status": "unknown",
                     "reason": "an installed package has an unrecognised version"}
-        versions.add(match.group(1))
+        versions.add(match["numeric"])
     value = next(iter(versions)) if len(versions) == 1 else None
     return {"value": value, "source": source, "status": "observed" if value is not None else "unknown",
             "reason": None if value is not None else "no installed version or multiple installed versions"}
