@@ -183,7 +183,9 @@ output. A test runs every command where nothing can run and fails if a command s
 
 Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe
 ran and passed, so a script that gates on it never proceeds on a probe that did not run. Its exit status is
-unchanged by this vocabulary.
+unchanged by this vocabulary. The optional amd64 route writes a separate `gpu-probe/2`
+record, not a report v1 or ARM64 GPU result. Its control observations are independent of the
+positive driver response; unexpected no-device visibility or failed cleanup stops further execution.
 
 ## Rules every report obeys
 
