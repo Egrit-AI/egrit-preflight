@@ -101,6 +101,24 @@ def usable_here(env, docker_cli, daemon):
     return {"available": available, "unavailable": [{"command": c, "why": w} for c, w in unavailable]}
 
 
+_VERSION = r"(?P<version>[0-9]+(?:\.[0-9]+){2}(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?)"
+_DOCKER_VERSION = re.compile(r"Docker version " + _VERSION + r"(?:, build [^\r\n]+)?")
+_BUILDX_VERSION = re.compile(r"(?P<label>github\.com/docker/buildx )?v?" + _VERSION
+                             + r"(?(label)(?:[ \t][^\r\n]+)?)")
+
+
+def _captured_version(result, pattern):
+    if not _complete_result(result) or not isinstance(result.stdout, str):
+        return None
+    match = pattern.fullmatch(result.stdout.strip())
+    return match["version"] if match else None
+
+
+def _complete_result(result):
+    return (type(result.returncode) is int and result.returncode == 0
+            and not any(getattr(result, flag, False) for flag in ("not_found", "timed_out", "truncated")))
+
+
 def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64, *, local_only=False,
                root=Path("/"), env_hooks=None):
     host = hostmod.detect_host(system, machine)
@@ -110,17 +128,19 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
               "daemon_architecture": None, "daemon_os": None, "docker_desktop": None}
 
     r = runner(["docker", "--version"], 10)
-    if r.not_found or r.returncode != 0:
+    cli_version = _captured_version(r, _DOCKER_VERSION)
+    if cli_version is None:
         # An environment without Docker is a limit of the environment, not a fault (#120).
-        checks.append(o.check("docker.cli", o.UNKNOWN,
-                              "Docker CLI not found: container checks cannot run in this environment.",
+        detail = ("Docker CLI not found: container checks cannot run in this environment."
+                  if r.not_found or r.returncode != 0 else
+                  "Docker CLI version could not be read: container checks cannot run in this environment.")
+        checks.append(o.check("docker.cli", o.UNKNOWN, detail,
                               remediation=DOCKER_INSTALL if env["sudo_may_work"] else
                               "Use a machine where Docker is installed, or ask whoever runs this environment for one.",
                               command=r.record(), available_when=o.WHEN_DOCKER_CLI))
         cli_ok = False
     else:
-        m = re.search(r"version ([^\s,]+)", r.stdout)
-        docker["cli_version"] = m.group(1) if m else hostmod.first_line(r.stdout)
+        docker["cli_version"] = cli_version
         checks.append(o.check("docker.cli", o.PASS, f"Docker CLI {docker['cli_version']}.", evidence=o.OBSERVED,
                               command=r.record()))
         cli_ok = True
@@ -128,7 +148,7 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     info = None
     if cli_ok:
         r = runner(["docker", "info", "--format", "{{json .}}"], 20)
-        info = hostmod.parse_docker_info(r.stdout) if r.returncode == 0 else None
+        info = hostmod.parse_docker_info(r.stdout) if _complete_result(r) else None
         if info is None:
             detail = hostmod.first_line(r.stderr) or "no output from 'docker info'"
             denied = "permission denied" in (r.stderr or "").lower()
@@ -162,17 +182,21 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
         checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked in local-only mode."))
     elif cli_ok:
         r = runner(["docker", "buildx", "version"], 10)
-        if r.returncode == 0:
-            m = re.search(r"v?(\d+\.\d+\.\d+[^\s]*)", r.stdout)
-            docker["buildx_version"] = m.group(1) if m else hostmod.first_line(r.stdout)
+        buildx_version = _captured_version(r, _BUILDX_VERSION)
+        if buildx_version is not None:
+            docker["buildx_version"] = buildx_version
             checks.append(o.check("docker.buildx", o.PASS, f"Docker Buildx {docker['buildx_version']}.",
                                   evidence=o.OBSERVED, command=r.record()))
         else:
-            checks.append(o.check(
-                "docker.buildx", o.UNKNOWN,
-                "Docker Buildx not found. It is needed to inspect registry manifests; local smoke tests do not need it.",
-                remediation="Install the docker-buildx plugin: https://docs.docker.com/build/install-buildx/",
-                command=r.record()))
+            if r.returncode == 0 and not r.not_found:
+                checks.append(o.check("docker.buildx", o.UNKNOWN, "Docker Buildx version could not be read.",
+                                      command=r.record()))
+            else:
+                checks.append(o.check(
+                    "docker.buildx", o.UNKNOWN,
+                    "Docker Buildx not found. It is needed to inspect registry manifests; local smoke tests do not need it.",
+                    remediation="Install the docker-buildx plugin: https://docs.docker.com/build/install-buildx/",
+                    command=r.record()))
     else:
         checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked: no Docker CLI.",
                               available_when=o.WHEN_DOCKER_CLI))
@@ -228,6 +252,9 @@ def _arm64_check(mode, host, docker, binfmt, daemon_ok):
                        "Intel Mac: Docker Desktop emulates linux/arm64 (QEMU), slowly, if enabled. Only a smoke test shows it works.",
                        detail=f"mode: {mode}", remediation="Run: egrit-preflight smoke --image <ref> --yes")
     if mode == "linux-x86_64-qemu":
+        if binfmt is None:
+            return o.check(cid, o.UNKNOWN, "QEMU aarch64 handler status could not be established.",
+                           detail=f"mode: {mode}")
         if binfmt == "enabled":
             return o.check(cid, o.PASS,
                            "x86_64 Linux with a QEMU aarch64 handler registered. A smoke test confirms it runs.",

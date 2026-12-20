@@ -57,12 +57,15 @@ def detect_host(system=None, machine=None):
 
 
 def binfmt_status(path=BINFMT_AARCH64):
-    """'enabled', 'disabled' or 'absent' for the qemu-aarch64 handler on Linux."""
+    """The handler's state, or None when it could not be established."""
     try:
         text = path.read_text()
-    except (FileNotFoundError, PermissionError, OSError):
+    except (FileNotFoundError, NotADirectoryError):
         return "absent"
-    return "enabled" if text.splitlines()[:1] == ["enabled"] else "disabled"
+    except (OSError, UnicodeError):
+        return None
+    first = text.splitlines()[:1]
+    return first[0] if first in (["enabled"], ["disabled"]) else None
 
 
 def execution_mode(host, daemon_arch, binfmt):
@@ -84,7 +87,17 @@ def execution_mode(host, daemon_arch, binfmt):
 
 def parse_docker_info(text):
     info = safe.loads(text)
-    return info if isinstance(info, dict) else None
+    if not isinstance(info, dict):
+        return None
+    for key in ("ServerVersion", "Architecture"):
+        value = info.get(key)
+        if not isinstance(value, str) or not value.strip() or not value.isprintable():
+            return None
+    # Older responses may omit OS fields. A present field is still a typed observation.
+    for key in ("OSType", "OperatingSystem"):
+        if key in info and (not isinstance(info[key], str) or not info[key].strip() or not info[key].isprintable()):
+            return None
+    return info
 
 
 def first_line(text):
