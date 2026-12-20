@@ -5,10 +5,15 @@ from .gpu_probe import CDI_DEVICE
 from .runner import run
 
 
+def _complete(result):
+    return (type(result.returncode) is int and result.returncode == 0
+            and result.not_found is False and result.timed_out is False and result.truncated is False)
+
+
 def inspect_readiness(runner=run):
     checks = []
     toolkit = runner(["nvidia-ctk", "--version"], timeout=5)
-    usable = toolkit.returncode == 0 and not toolkit.timed_out and not toolkit.truncated
+    usable = _complete(toolkit)
     checks.append(o.check(
         "nvidia.toolkit", o.PASS if usable else o.UNKNOWN,
         "NVIDIA Container Toolkit CLI responded." if usable else "NVIDIA Container Toolkit CLI unavailable.",
@@ -17,7 +22,7 @@ def inspect_readiness(runner=run):
         if toolkit.not_found else None,
     ))
     result = runner(["docker", "info", "--format", "{{json .Runtimes}}"], timeout=5)
-    runtimes = safe.loads(result.stdout) if result.returncode == 0 and not result.timed_out and not result.truncated else None
+    runtimes = safe.loads(result.stdout) if _complete(result) else None
     configured = isinstance(runtimes, dict) and isinstance(runtimes.get("nvidia"), dict)
     outcome = o.PASS if configured else o.UNKNOWN
     if configured:
@@ -36,8 +41,8 @@ def inspect_readiness(runner=run):
                           available_when=o.WHEN_DOCKER_CLI if result.not_found and not configured else None))
     if usable and not configured:
         listing = runner(["nvidia-ctk", "cdi", "list"], timeout=5)
-        complete = listing.returncode == 0 and not listing.timed_out and not listing.truncated
-        declared = complete and CDI_DEVICE in listing.stdout.splitlines()
+        declared = (_complete(listing) and isinstance(listing.stdout, str)
+                    and CDI_DEVICE in listing.stdout.splitlines())
         checks.append(o.check(
             "nvidia.cdi", o.PASS if declared else o.UNKNOWN,
             f"Local CDI configuration lists {CDI_DEVICE}." if declared else
