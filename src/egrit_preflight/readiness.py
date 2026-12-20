@@ -1,13 +1,41 @@
 """Inspect NVIDIA container prerequisites without running a container."""
 
-from . import outcomes as o, safe
+import json
+
+from . import outcomes as o
 from .gpu_probe import CDI_DEVICE
 from .runner import run
 
 
+def _coherent_receipt(result):
+    return (type(result.returncode) is int
+            and all(type(flag) is bool for flag in (result.not_found, result.timed_out, result.truncated))
+            and isinstance(result.stdout, str) and isinstance(result.stderr, str)
+            and not (result.not_found and result.timed_out)
+            and not (result.returncode == 0 and (result.not_found or result.timed_out)))
+
+
 def _complete(result):
-    return (type(result.returncode) is int and result.returncode == 0
-            and result.not_found is False and result.timed_out is False and result.truncated is False)
+    return (_coherent_receipt(result) and result.returncode == 0
+            and not result.not_found and not result.timed_out and not result.truncated)
+
+
+def _runtime_document(text):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate runtime field")
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError("invalid runtime constant")
+
+    try:
+        return json.loads(text, object_pairs_hook=unique, parse_constant=invalid_constant)
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def inspect_readiness(runner=run):
@@ -19,14 +47,16 @@ def inspect_readiness(runner=run):
         "NVIDIA Container Toolkit CLI responded." if usable else "NVIDIA Container Toolkit CLI unavailable.",
         evidence=o.OBSERVED if usable else o.NONE,
         available_when="the NVIDIA Container Toolkit CLI (nvidia-ctk) is on PATH in this environment"
-        if toolkit.not_found else None,
+        if toolkit.not_found is True and _coherent_receipt(toolkit) else None,
     ))
     result = runner(["docker", "info", "--format", "{{json .Runtimes}}"], timeout=5)
-    runtimes = safe.loads(result.stdout) if _complete(result) else None
+    runtimes = _runtime_document(result.stdout) if _complete(result) else None
     configured = isinstance(runtimes, dict) and isinstance(runtimes.get("nvidia"), dict)
     outcome = o.PASS if configured else o.UNKNOWN
     if configured:
         summary = "Selected Docker daemon lists the NVIDIA runtime."
+    elif not _coherent_receipt(result):
+        summary = "Docker returned a malformed command receipt; NVIDIA runtime registration was not read."
     elif result.not_found:
         summary = "No Docker CLI here, so no daemon's NVIDIA runtime registration can be read."
     elif result.returncode or result.timed_out:
@@ -38,11 +68,10 @@ def inspect_readiness(runner=run):
     else:
         summary = "Selected Docker daemon did not establish NVIDIA runtime registration."
     checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE,
-                          available_when=o.WHEN_DOCKER_CLI if result.not_found and not configured else None))
+                          available_when=o.WHEN_DOCKER_CLI if result.not_found is True and _coherent_receipt(result) and not configured else None))
     if usable and not configured:
         listing = runner(["nvidia-ctk", "cdi", "list"], timeout=5)
-        declared = (_complete(listing) and isinstance(listing.stdout, str)
-                    and CDI_DEVICE in listing.stdout.splitlines())
+        declared = _complete(listing) and CDI_DEVICE in listing.stdout.splitlines()
         checks.append(o.check(
             "nvidia.cdi", o.PASS if declared else o.UNKNOWN,
             f"Local CDI configuration lists {CDI_DEVICE}." if declared else

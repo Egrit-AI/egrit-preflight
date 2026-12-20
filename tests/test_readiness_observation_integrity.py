@@ -59,3 +59,29 @@ class ReadinessObservationIntegrity(unittest.TestCase):
                 self.assertEqual(checks["nvidia.cdi"]["evidence"], "none")
                 self.assertEqual(checks["nvidia.gpu"]["outcome"], "REQUIRES_HARDWARE")
                 self.assertFalse(hardware)
+
+    def test_malformed_receipts_do_not_invent_a_daemon_diagnosis_or_raise(self):
+        for row in (result(code="1"), result(not_found="false"), result(timed_out=1),
+                    result(code=1, stderr=5), result(code=0, stdout=5),
+                    result(not_found=True), result(timed_out=True),
+                    result(code=127, not_found=True, timed_out=True)):
+            with self.subTest(row=row):
+                checks, _, hardware = inspect(runtime=row)
+                runtime = checks["nvidia.runtime"]
+                self.assertEqual(runtime["outcome"], "UNKNOWN")
+                self.assertIn("malformed", runtime["summary"])
+                self.assertFalse(hardware)
+
+    def test_runtime_listing_must_be_unambiguous_strict_json(self):
+        for text in ('{"nvidia": null, "nvidia": {}}',
+                     '{"nvidia": {"path": "a", "path": "b"}}',
+                     '{"nvidia": {"path": NaN}}', '{"nvidia": {"path": Infinity}}'):
+            with self.subTest(text=text):
+                checks, _, hardware = inspect(runtime=result(text))
+                self.assertEqual(checks["nvidia.runtime"]["outcome"], "UNKNOWN")
+                self.assertEqual(checks["nvidia.cdi"]["evidence"], "declared")
+                self.assertFalse(hardware)
+        checks, calls, hardware = inspect(runtime=result('{"runc": {}, "nvidia": {"path": "fixture"}}'))
+        self.assertEqual(checks["nvidia.runtime"]["evidence"], "declared")
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(hardware)
