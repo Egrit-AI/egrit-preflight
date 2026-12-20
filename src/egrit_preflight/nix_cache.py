@@ -23,7 +23,7 @@ class _Uncertain(Exception):
     """A fixed state only; never interpolate source text into a receipt."""
 
 
-def _read_config(etc):
+def _read_config(root, etc):
     """No symlink traversal, includes, blocking special files or arbitrary paths."""
     if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
             and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
@@ -32,7 +32,13 @@ def _read_config(etc):
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     descriptors = []
     try:
-        descriptors.append(os.open(etc, flags | os.O_DIRECTORY))
+        # Open the chosen root itself without following a symlink, then resolve
+        # only directory-relative names under that descriptor. A symlink root
+        # must not turn an alternate-root receipt into a read from elsewhere.
+        if Path(etc) != Path(root) / "etc":
+            raise _Uncertain("ambiguous")
+        descriptors.append(os.open(root, flags | os.O_DIRECTORY))
+        descriptors.append(os.open("etc", flags | os.O_DIRECTORY, dir_fd=descriptors[-1]))
         descriptors.append(os.open("nix", flags | os.O_DIRECTORY, dir_fd=descriptors[-1]))
         descriptors.append(os.open("nix.conf", flags | getattr(os, "O_NONBLOCK", 0),
                                    dir_fd=descriptors[-1]))
@@ -62,9 +68,10 @@ def _read_config(etc):
             # An unchanged leaf in a renamed directory is no longer the
             # visible system declaration. Rebind both directory entries,
             # rejecting substituted symlinks without following them.
-            nix_named = os.stat("nix", dir_fd=descriptors[0], follow_symlinks=False)
-            etc_named = os.stat(etc, follow_symlinks=False)
-            for directory_fd, directory_named in zip(descriptors[:2], (etc_named, nix_named)):
+            nix_named = os.stat("nix", dir_fd=descriptors[1], follow_symlinks=False)
+            etc_named = os.stat("etc", dir_fd=descriptors[0], follow_symlinks=False)
+            root_named = os.stat(root, follow_symlinks=False)
+            for directory_fd, directory_named in zip(descriptors[:3], (root_named, etc_named, nix_named)):
                 opened = os.fstat(directory_fd)
                 if (not stat.S_ISDIR(directory_named.st_mode)
                         or (opened.st_dev, opened.st_ino) != (directory_named.st_dev, directory_named.st_ino)):
@@ -165,7 +172,7 @@ def inspect_cache_configuration(root, etc):
         "effective_configuration_verified": False, "cache_trust_verified": False,
     }
     try:
-        hosts, names = _parse(_read_config(etc))
+        hosts, names = _parse(_read_config(root, etc))
     except _Uncertain as exc:
         return dict(receipt, state=str(exc))
     except FileNotFoundError:

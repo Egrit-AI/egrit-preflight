@@ -383,7 +383,7 @@ privileged command or deployment is requested. This is static inspection, not a 
 
 For cache preparation (#222), the additive `facts.nix.value.cache_configuration` reports only the
 explicit HTTP(S) substituter host names and trusted public key names from a bounded, visible regular
-`/etc/nix/nix.conf`. It combines the named base and extra declarations, not effective values or defaults. If the opened file changes or its directory entry is replaced during the bounded read, the declaration remains ambiguous; this is not a guarantee about later configuration changes.
+`/etc/nix/nix.conf`. It combines the named base and extra declarations, not effective values or defaults. The chosen root itself and the directories beneath it are opened without following symlinks. If the opened file or a named root/directory entry changes during the bounded read, the declaration remains ambiguous; this is not a guarantee about later configuration changes.
 An omitted setting stays null; an explicit empty setting is an empty list. URL paths, ports, credentials,
 queries, raw keys, unrelated settings and file contents are never included. The reader does not follow
 configuration symlinks (including a generated NixOS configuration link), includes or continuations.

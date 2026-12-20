@@ -156,6 +156,41 @@ class CacheConfiguration(unittest.TestCase):
                     self.assertIsNone(receipt["trusted_key_names"])
                     self.assertFalse(receipt["cache_trust_verified"])
 
+    def test_alternate_root_symlink_or_substitution_is_ambiguous(self):
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            real = work / "real"
+            path = real / "etc/nix/nix.conf"
+            path.parent.mkdir(parents=True)
+            path.write_text("substituters = https://outside.example\n")
+            alias = work / "alias"
+            alias.symlink_to(real, target_is_directory=True)
+            receipt = inspect_cache_configuration(alias, alias / "etc")
+            self.assertEqual(receipt["state"], "ambiguous")
+            self.assertIsNone(receipt["substituter_hosts"])
+
+            original = path.stat()
+            moved = work / "moved"
+            read = os.read
+            changed = False
+
+            def swap_root_on_read(fd, size):
+                nonlocal changed
+                data = read(fd, size)
+                if not changed and os.fstat(fd).st_ino == original.st_ino:
+                    changed = True
+                    real.rename(moved)
+                    real.symlink_to(moved, target_is_directory=True)
+                return data
+
+            with patch("egrit_preflight.nix_cache.os.read", side_effect=swap_root_on_read):
+                receipt = inspect_cache_configuration(real, real / "etc")
+            self.assertTrue(changed)
+            self.assertEqual(receipt["state"], "ambiguous")
+            self.assertIsNone(receipt["substituter_hosts"])
+            self.assertIsNone(receipt["trusted_key_names"])
+            self.assertFalse(receipt["cache_trust_verified"])
+
     def test_capture_paste_restore_preserves_redacted_declarations(self):
         with Session() as session:
             path = session.root / "etc/nix/nix.conf"
