@@ -171,11 +171,16 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
                            "not Jetson evidence. No model, TensorRT or hardware qualification.")
         result["schema_version"] = "gpu-probe/2"
         result["default_runtime"] = None
-        result["default_runtime_consent"] = bool(check_default_runtime)
+        result["default_runtime_consent"] = check_default_runtime is True
         result["isolation_controls"] = {
             control: {"observation": "UNKNOWN", "reason": "Not run."}
             for control in ("runc", "nvidia-void", "default")}
-    if not consent:
+    # Direct callers must provide actual booleans, just like the CLI flags.
+    # A truthy string or integer must never authorize a command or be
+    # serialized as a positive consent receipt.
+    if type(check_default_runtime) is not bool:
+        return {**result, "outcome": o.FAIL, "reason": "Default-runtime consent must be a boolean."}
+    if consent is not True:
         return {**result, "outcome": o.FAIL, "reason": "Explicit --yes consent is required."}
     digest = DIGEST_RE.search(ref) if isinstance(ref, str) else None
     if not isinstance(ref, str) or not valid_reference(ref) or not digest:
