@@ -110,6 +110,39 @@ class StackEvidenceTests(unittest.TestCase):
                 if text is None:
                     self.assertIn("not inferred from a loaded module", driver["reason"])
 
+    def test_driver_capture_rejects_non_ascii_and_non_line_control_bytes(self):
+        valid = LEGACY_RM.rstrip("\n").encode("ascii")
+        malformed = (
+            b"other\v" + valid + b"\n",
+            b"other\x1c" + valid + b"\n",
+            valid + b"\v",
+            valid + b" build host \xff\n",
+            valid + b" build host \x00\n",
+            valid + b"\r",
+        )
+        for data in malformed:
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "proc/driver/nvidia/version"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+                driver = read_driver_version(root, live=False)
+                self.assertIsNone(driver["value"])
+                self.assertEqual(driver["evidence"], "none")
+                self.assertTrue(driver["reason"])
+
+    def test_driver_capture_recognizes_lf_crlf_and_single_line(self):
+        valid = LEGACY_RM.rstrip("\n").encode("ascii")
+        for data in (valid, valid + b"\n", valid + b"\r\nGCC version:  13.2\r\n"):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "proc/driver/nvidia/version"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+                driver = read_driver_version(root, live=False)
+                self.assertEqual((driver["value"], driver["evidence"], driver["basis"]),
+                                 ("535.104.05", "declared", "driver-interface-file"))
+
     def test_module_alone_never_yields_a_driver_version(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
