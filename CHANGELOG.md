@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `gpu-probe --platform linux/amd64` (#211): explicit, pinned non-Jetson driver-access
+  diagnostic using `gpu-probe/2`, with separate runtime controls and default-runtime
+  diagnostic consent. The ARM64 default and its version 1 record remain unchanged.
+  Scripted runner tests only; no new hardware evidence.
+
 - Report contract v1 adds two check ids without changing the schema: `board.module` and
   `board.jetson_linux` retain the values doctor already read, compare only unambiguous model ids and numeric release
   prefixes (at most one optional r/R prefix), and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not

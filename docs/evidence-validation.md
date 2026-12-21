@@ -60,7 +60,7 @@ versions are returned as null, and no supplied field values are echoed.
 | `target-assessment` | `1` | Replays the existing Serval evaluator. |
 | `target-assessment` | `2` | Requires an independently trusted `expected_reference_sha256` argument (`sha256:<64 lowercase hex>`) and replays with the installed evaluator's allowlisted reference. It does not follow any locator from the record. Do not copy the pin from the object being checked. |
 | `target-pack` | `1` | Uses the existing JSON pack validator's outer checks: structure, unique IDs, canonical content digest and validity window at the current UTC clock. Does not read any file named inside the pack. |
-| `gpu-probe` | `1` | Checks a saved Docker GPU probe record's platform, outcome and evidence shape, with `hardware_verified` exactly false. Does not run a probe or inspect command metadata. |
+| `gpu-probe` | `1`, `2` | Checks the saved Docker GPU probe record, with `hardware_verified` exactly false. Version 1 remains ARM64; version 2 is the scoped AMD64 diagnostic and also checks control-record consistency. No command is run. |
 | `capture-manifest` | `1` | Checks the capture writer's `manifest.json` metadata: UTC creation time to the second, run and skipped rows, their file map, and the form of digest tokens. Environment details are opaque. It does not open any listed file. |
 | `capture-paste` | `1` | Checks one native paste frame, its checksum table and every included member in memory. |
 | `target-record` | `1` | Checks the standalone declared-target record's required fields and source rows. It does not observe a device. |
@@ -86,6 +86,13 @@ If the writer
 sets an image digest, it must match the pinned reference in the record; that
 consistency does not authenticate the image or its execution. It does not
 verify a Jetson's identity, model or TensorRT compatibility, or device readiness.
+
+For `gpu-probe/2`, the saved diagnostic is restricted to `linux/amd64`; the ARM64
+writer still emits version 1. Version 2 includes separate default-runtime consent, known
+default runtime or null, and the three control observations. The validator checks the
+saved control output against its recorded status and refuses a reported positive
+probe after a stopped control, or claimed unconsented default-runtime execution.
+It never authenticates these records or verifies a device or isolation.
 
 Newer versions are not assumed compatible. Workload declarations by
 themselves, `runc-gpu/1` records, archive member semantics and signature
