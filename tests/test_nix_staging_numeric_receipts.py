@@ -13,13 +13,13 @@ MAX_JSON_INTEGER = (1 << 53) - 1
 
 def measure(nix_values, store_values):
     root = Path("/synthetic")
-    with patch.object(nix, "_open_space_directory", side_effect=[(10, None), (11, None)]), \
+    with patch.object(nix, "_open_space_directory", side_effect=[(9, None), (10, None), (11, None)]), \
             patch.object(nix.os, "fstatvfs", side_effect=[
                 SimpleNamespace(f_bavail=a, f_frsize=f, f_blocks=b)
                 for a, f, b in (nix_values, store_values)]), \
             patch.object(nix.os, "close") as close:
         receipt = nix.inspect_staging_space(root)
-    if [c.args for c in close.call_args_list] != [(11,), (10,)]:
+    if [c.args for c in close.call_args_list] != [(9,), (11,), (10,)]:
         raise AssertionError("Synthetic staging handles must each close once")
     return receipt
 
