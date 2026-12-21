@@ -191,11 +191,16 @@ class NothingCanRun(unittest.TestCase):
                     self.assertNotRegex(out + err, RESULT_SHAPED)
                     for line in out.splitlines():
                         if "[PASS]" in line:
-                            # The only things established with no program at all: the reference's own shape.
-                            self.assertRegex(line, r"\[PASS\] reference\.(valid|pinned):", line)
+                            # No external program ran. A reference can establish its own shape, and report can retain
+                            # the two board files doctor already read (#213).
+                            self.assertRegex(line,
+                                             r"\[PASS\] (reference\.(valid|pinned)|board\.(module|jetson_linux)):",
+                                             line)
                     for check in checks_in(out):
                         if check.get("outcome") == o.PASS:
-                            self.assertIn(check.get("id"), ("reference.valid", "reference.pinned"), check)
+                            self.assertIn(check.get("id"),
+                                          ("reference.valid", "reference.pinned", "board.module",
+                                           "board.jetson_linux"), check)
                         elif "evidence" in check:
                             self.assertEqual(check["evidence"], o.NONE, check)
 
