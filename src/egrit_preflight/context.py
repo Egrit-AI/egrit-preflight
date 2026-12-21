@@ -387,7 +387,7 @@ def _clocks_locked(root, read):
     cpu_gaps = core_gaps + pair_gaps
     out["cpu"] = False if state is False else (True if state and not cpu_gaps else
                                                "; ".join(cpu_gaps) or "no online core")
-    gaps += [f"cpu {g}" for g in cpu_gaps]
+    gaps += [g if g.startswith("cpu") else f"cpu {g}" for g in cpu_gaps]  # core gaps already name their core
     try:
         gpus = sorted(p for p in _under(root, DEVFREQ_SYSFS).iterdir() if GPU_DEVFREQ.fullmatch(p.name))
     except OSError as exc:
