@@ -148,9 +148,10 @@ def _discover_eeproms(root, entries):
     eeproms = []
     for dev in entries:
         eeprom_path = dev / "eeprom"
-        # A directory or other non-file at this path is not an EEPROM attribute.
+        # Device directories may be sysfs aliases, but an attribute must
+        # itself be a regular file, not a symlink to unrelated metadata.
         try:
-            if not eeprom_path.is_file():
+            if not stat.S_ISREG(eeprom_path.lstat().st_mode):
                 continue
         except OSError:
             # Unreadable metadata cannot establish this attribute's presence.
