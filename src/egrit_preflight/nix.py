@@ -488,10 +488,23 @@ def _open_space_directory(path, flags, **kwargs):
         return None, "ambiguous" if exc.errno in (errno.ELOOP, errno.ENOTDIR) else "error"
 
 
+def _open_nix_directory(root, flags):
+    # O_NOFOLLOW protects only the final component of an open. Open the
+    # selected root itself before the relative "nix" child, otherwise a
+    # symlink alternate root can silently redirect either evidence receipt.
+    root_fd, error = _open_space_directory(Path(root), flags)
+    if error is not None:
+        return None, error
+    try:
+        return _open_space_directory("nix", flags, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+
+
 def inspect_staging_space(root):
     """Read-only available space on /nix and optionally its separate store mount.
 
-    Never follow symlinks at either Nix path component. An alternate-root
+    Never follow symlinks at the selected root or either Nix path component. An alternate-root
     measurement is about the filesystem visible to this process, not the
     declared target or a physical device.
     """
@@ -504,7 +517,7 @@ def inspect_staging_space(root):
             and hasattr(os, "fstatvfs") and os.open in os.supports_dir_fd):
         return result
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-    nix_fd, error = _open_space_directory(_under(root, "/nix"), flags)
+    nix_fd, error = _open_nix_directory(root, flags)
     if error is not None:
         result["nix"]["state"] = error
         # No independent store observation when its parent is inaccessible.
@@ -540,7 +553,7 @@ def inspect_system_generations(root):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     descriptors = []
     try:
-        parent, error = _open_space_directory(_under(root, "/nix"), flags)
+        parent, error = _open_nix_directory(root, flags)
         if error:
             return dict(receipt, state=error)
         descriptors.append(parent)

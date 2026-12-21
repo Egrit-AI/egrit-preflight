@@ -98,3 +98,15 @@ class SystemGenerationTests(unittest.TestCase):
                 receipt = inspect_system_generations(self.root)
                 self.assertEqual(receipt["state"], "over-limit")
                 self.assertIsNone(receipt["generations"])
+
+    def test_symlink_alternate_root_is_not_followed(self):
+        self.profiles.mkdir(parents=True)
+        (self.profiles / "system-1-link").symlink_to("/nix/store/" + "0" * 32 + "-synthetic")
+        alternate = self.root / "redirected-root"
+        alternate.symlink_to(self.root, target_is_directory=True)
+        with patch("egrit_preflight.nix.os.scandir", wraps=os.scandir) as scanner:
+            with patch("egrit_preflight.nix.os.supports_fd", os.supports_fd | {scanner}):
+                receipt = inspect_system_generations(alternate)
+        self.assertEqual(receipt, {"scope": "alternate-root-profile-links", "state": "ambiguous",
+                                  "generations": None})
+        scanner.assert_not_called()
