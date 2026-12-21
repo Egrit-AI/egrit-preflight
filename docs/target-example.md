@@ -80,5 +80,11 @@ container had no Docker daemon (`docker.daemon` FAIL, so `arm64.execution` UNKNO
 ## Repeating it
 
 Any machine with Docker Buildx and a route to Docker Hub can run the two commands above; no daemon is needed for
-`image`. A record of your own device, copied from the example and edited to what `cat /etc/nv_tegra_release` reports,
-makes the comparison about your device rather than about a release page.
+`image`. Keep the release-page example declared. Do not follow its note about editing the record using
+`cat /etc/nv_tegra_release`: that file reports Jetson Linux, not the other device facts.
+
+For a separate observation, follow the [host observation procedure](../README.md#what-version-is-my-jetson-running)
+and run `egrit-preflight device --observe --json > observed.json` on the Jetson host. Treat the result as a full
+observation only when the command exits 0, `status` is `observed`, and `observation.partial` is not `true`.
+A full record reads Jetson Linux, installed JetPack and the board name separately; it does not establish CUDA,
+TensorRT or GPU execution.
