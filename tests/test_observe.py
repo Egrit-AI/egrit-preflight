@@ -10,6 +10,8 @@ from unittest.mock import patch
 from egrit_preflight import cli
 from egrit_preflight.image import load_target_detail
 from egrit_preflight.observe import Refused, observe_device
+from egrit_preflight.device import inspect_device
+from egrit_preflight.runner import CmdResult
 from tests.fakes import DIGEST, INFO_ARM, FakeRunner, bad, docker_ok, image_inspect, inspect_rule, ok
 
 JETPACK = (("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"), ok("install ok installed\t6.2.3-b1"))
@@ -86,6 +88,50 @@ class ObserveTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(Refused, "no installed nvidia-jetpack"):
                         self.observe(root, rules)
+
+    def test_malformed_jetpack_package_receipts_never_supply_a_version(self):
+        valid = "install ok installed\t6.2.3-b1"
+        invalid = [CmdResult([], 0, value) for value in (
+            "bogus ok installed\t6.2.3-b1", "install ok installed\t６.２.３-b1",
+            "install ok installed\t6.2.3-bé", " " + valid, valid + " ",
+            valid + "\n\n", valid + "\r", "\n" + valid, valid + "\v",
+            "install ok installed\t6.2.3-b:1", "install ok installed\t6.2.3-+abc-",
+            None, valid.encode("ascii"))]
+        invalid.extend([
+            CmdResult([], False, valid), CmdResult([], 0.0, valid),
+            CmdResult([], 0, valid, not_found=True), CmdResult([], 0, valid, truncated=True),
+            CmdResult([], 0, valid, timed_out=True), CmdResult([], 0, valid, timed_out=None),
+            CmdResult([], 0, valid, not_found=0), CmdResult([], 1, valid)])
+        with tempfile.TemporaryDirectory() as d:
+            root = planted(d)
+            for receipt in invalid:
+                def runner(argv, timeout):
+                    self.assertEqual(tuple(argv), JETPACK[0])
+                    self.assertEqual(timeout, 5)
+                    return receipt
+                with self.subTest(receipt=receipt, consumer="inventory"):
+                    self.assertIsNone(inspect_device(runner, root / "etc/nv_tegra_release",
+                                                     runtime_facts={})["software"]["jetpack"])
+                with self.subTest(receipt=receipt, consumer="observe"):
+                    with self.assertRaises(Refused):
+                        observe_device(runner, root, lambda: "aarch64", NOW)
+
+    def test_complete_exact_jetpack_package_receipts_keep_their_projection(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = planted(d)
+            for status in ("install", "hold", "unknown", "deinstall", "purge"):
+                for ending in ("", "\n", "\r\n"):
+                    value = status + " ok installed\t1:6.2.3-b1" + ending
+                    def runner(argv, timeout):
+                        self.assertEqual(tuple(argv), JETPACK[0])
+                        return CmdResult([], 0, value)
+                    with self.subTest(status=status, ending=ending):
+                        inv = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={})
+                        self.assertEqual(inv["software"]["jetpack"], "6.2.3")
+                        record = observe_device(runner, root, lambda: "aarch64", NOW)
+                        self.assertEqual(record["software"]["jetpack"], "6.2.3")
+                        self.assertEqual(record["observation"]["sources"][1]["sha256"],
+                                         "sha256:" + hashlib.sha256(value.encode()).hexdigest())
 
     def test_malformed_board_names_are_not_reported_as_observed(self):
         for raw in (b"Jetson\xff\0", b"NVIDIA\0Jetson\0", b"\0NVIDIA Jetson\0",
