@@ -81,6 +81,32 @@ class PartialStatuses(unittest.TestCase):
                          [{"node": "pcie@9", "status": None},
                           {"node": "usb@2", "status": "okay"}])
 
+    def test_complete_device_tree_statuses_and_redacted_failure_reason(self):
+        for value, expected in ((b"ok", "ok"), (b"okay", "okay"), (b"disabled", "disabled"),
+                                (b"reserved", "reserved"), (b"fail", "fail"),
+                                (b"fail-invented board diagnostic", "fail")):
+            for ending in (b"", b"\x00", b"\n", b"\r\n"):
+                with self.subTest(value=value, ending=ending):
+                    result = collect({"usb@2": (stat.S_IFDIR, stat.S_IFREG, value + ending)})
+                    self.assertEqual(result["device_tree"]["node_statuses"],
+                                     [{"node": "usb@2", "status": expected}])
+                    self.assertNotIn("invented board diagnostic", str(result))
+
+    def test_incomplete_device_tree_statuses_keep_the_row_and_siblings(self):
+        invalid = (b" disabled", b"disabled ", b"\x00okay", b"okay\x00\x00", b"okay\n\n",
+                   b"okay\r", b"okay\x00\n", b"okay\x00disabled", b"OKAY", b"unknown",
+                   b"fail-\x00", b" fail-diagnostic\x00", b"fail-diagnostic \x00",
+                   b"fail-\xff", b"fail-diagnostic\x00extra", b"fail-diagnostic\nextra")
+        for value in invalid:
+            with self.subTest(value=value):
+                data = {"spi@1": (stat.S_IFDIR, stat.S_IFREG, b"okay\x00"),
+                        "usb@2": (stat.S_IFDIR, stat.S_IFREG, value)}
+                result = collect(data)
+                self.assertEqual(result["enumeration"]["dt_node_statuses"]["value"], 2)
+                self.assertEqual(result["device_tree"]["node_statuses"],
+                                 [{"node": "spi@1", "status": "okay"},
+                                  {"node": "usb@2", "status": None}])
+
     def test_missing_directory_and_observed_empty_remain_distinct(self):
         self.assertEqual(collect({})["enumeration"]["dt_node_statuses"]["value"], 0)
         missing = collect({}, FileNotFoundError())["enumeration"]["dt_node_statuses"]
