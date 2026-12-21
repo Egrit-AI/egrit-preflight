@@ -615,6 +615,14 @@ class BoardStateTests(unittest.TestCase):
         files["sys/devices/system/cpu/cpu6/online"] = "?\n"
         self.assertEqual(self.collect(files)["clocks_locked"]["value"]["cpu"], "cpu6 online state unrecognised")
 
+    def test_a_core_gap_names_the_core_once(self):
+        files = {k: v for k, v in board_sysfs().items() if "cpu1/cpufreq" not in k}
+        files["sys/devices/system/cpu/cpu1/online"] = "1\n"
+        fact = self.collect(files)["clocks_locked"]
+        self.assertIn("cpu1 absent", fact["reason"])
+        self.assertNotIn("cpu cpu1", fact["reason"])
+        self.assertNotIn("cpu cpu", "\n".join(summary(self.collect({}))))
+
     def test_every_gpu_pair_is_checked(self):
         files = board_sysfs(gpu_min="306000")
         files["sys/class/devfreq/17100000.ga10b/max_freq"] = FREQ + "\n"  # a later entry with no min_freq

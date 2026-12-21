@@ -8,6 +8,11 @@ declaration and one target declaration. It rejects an explicit mismatch, keeps a
 unknown and returns static-candidate only when every declared check matches. Every result remains
 declared evidence with hardware_verified false.
 
+For new candidate declarations, prefer an ISO calendar date (`YYYY-MM-DD`) in `retrieved`.
+This is a producer convention, not a validation rule. The assessor checks `retrieved` only
+as bounded non-blank text; it does not parse the date, check freshness or authenticate the
+declared source metadata.
+
 ## Current target evidence
 
 | Target | NIM LLM/VLM 2.1.7 evidence | Static result |

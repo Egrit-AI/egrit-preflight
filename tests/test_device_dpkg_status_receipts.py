@@ -5,10 +5,11 @@ from types import SimpleNamespace
 import unittest
 
 from egrit_preflight.device import inspect_device
+from egrit_preflight.runner import CmdResult
 
 
 def result(stdout):
-    return SimpleNamespace(returncode=0, timed_out=False, truncated=False, stdout=stdout)
+    return CmdResult([], 0, stdout)
 
 
 def device(cuda, tensorrt="install ok installed\t10.3.0.30-1+cuda12.5\n"):

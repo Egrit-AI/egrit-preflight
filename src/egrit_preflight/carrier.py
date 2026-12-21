@@ -148,9 +148,10 @@ def _discover_eeproms(root, entries):
     eeproms = []
     for dev in entries:
         eeprom_path = dev / "eeprom"
-        # A directory or other non-file at this path is not an EEPROM attribute.
+        # Device directories may be sysfs aliases, but an attribute must
+        # itself be a regular file, not a symlink to unrelated metadata.
         try:
-            if not eeprom_path.is_file():
+            if not stat.S_ISREG(eeprom_path.lstat().st_mode):
                 continue
         except OSError:
             # Unreadable metadata cannot establish this attribute's presence.
@@ -183,16 +184,25 @@ def _discover_pcie(root, entries):
             for dev in entries]
 
 
+def _usb_id_value(raw):
+    # A captured sysfs ID must be one complete hexadecimal token. No
+    # stripped padding, multiple line endings, or replacement characters.
+    match = re.fullmatch(rb"([0-9a-fA-F]{4})(?:\r?\n)?", raw) if raw is not None else None
+    return match.group(1).decode("ascii") if match else None
+
+
 def _discover_usb(root, entries):
     devices = []
     for dev in entries:
-        vid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
-        pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
-        if vid is None and pid is None:
+        vid, _ = _read_bytes(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
+        pid, _ = _read_bytes(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
+        # Keep the existing distinction between USB device entries and
+        # entries with neither ID available; never use stripped bytes as an ID.
+        if not any(raw and raw.strip(b"\x00\n\r ") for raw in (vid, pid)):
             continue
         devices.append({"bus_id": _public_id(dev.name, r"(?:usb[0-9]{1,3}|[0-9]{1,3}-[0-9]{1,3}(?:\.[0-9]{1,3}){0,6})"),
-                        "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
-                        "idProduct": _public_id(pid, r"[0-9a-fA-F]{4}")})
+                        "idVendor": _usb_id_value(vid),
+                        "idProduct": _usb_id_value(pid)})
     return devices
 
 
@@ -229,6 +239,29 @@ def _discover_video(root, entries):
     return [{"device": _public_id(dev.name, r"video[0-9]{1,3}")} for dev in entries]
 
 
+def _dt_status_value(raw):
+    if raw is None:
+        return None
+    # Accept the device-tree string delimiter, or a single line ending in
+    # a saved observation. Do not recover a status by stripping padding.
+    for terminator in (b"\x00", b"\r\n", b"\n"):
+        if raw.endswith(terminator):
+            raw = raw.removesuffix(terminator)
+            break
+    try:
+        value = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if value in {"ok", "okay", "disabled", "reserved", "fail"}:
+        return value
+    # The reason is board-specific; never emit it as part of the receipt.
+    if value.startswith("fail-"):
+        suffix = value[len("fail-"):]
+        if suffix and suffix.isprintable() and suffix == suffix.strip():
+            return "fail"
+    return None
+
+
 def _discover_dt_node_statuses(root, entries):
     nodes = []
     for entry in entries:
@@ -244,18 +277,14 @@ def _discover_dt_node_statuses(root, entries):
             continue
         except OSError:
             # Do not confuse an inaccessible status attribute with an absent one.
-            val = None
+            raw = None
         else:
             if not stat.S_ISREG(metadata.st_mode):
                 continue
             # Metadata established the attribute, even if its payload cannot be read.
-            val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
+            raw, _ = _read_bytes(root, f"proc/device-tree/{entry.name}/status")
         name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
-        # A failure suffix can contain a board-specific diagnostic.
-        status = "fail" if val is not None and val.startswith("fail-") else val
-        if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
-            status = None
-        nodes.append({"node": name, "status": status})
+        nodes.append({"node": name, "status": _dt_status_value(raw)})
     return nodes
 
 

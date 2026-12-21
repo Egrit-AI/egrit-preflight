@@ -110,6 +110,43 @@ class Amd64ProbeTests(unittest.TestCase):
         self.assertEqual(len(run_calls(fake)), 3)
         self.valid(r)
 
+    def test_incomplete_or_malformed_default_runtime_never_enables_optional_route(self):
+        invalid = [CmdResult([], 0, text) for text in
+                   (" nvidia", "nvidia ", "nvidia\n\n", "nvidia\r", "\nrunc", "runc\t", "nvidia\v",
+                    None, b"nvidia")]
+        invalid.extend([CmdResult([], False, "nvidia"), CmdResult([], 0.0, "runc"),
+                        CmdResult([], 0, "nvidia", timed_out=True), CmdResult([], 0, "runc", truncated=True),
+                        CmdResult([], 0, "runc", not_found=True), CmdResult([], 0, "nvidia", not_found=0),
+                        CmdResult([], 0, "nvidia", timed_out=None), CmdResult([], 1, "nvidia")])
+        for receipt in invalid:
+            with self.subTest(receipt=receipt):
+                fake = scripted()
+                def runner(argv, timeout=30.0):
+                    observed = fake(argv, timeout)
+                    if tuple(argv) == fake.rules[0][0]:
+                        observed = copy.copy(receipt)
+                        observed.argv = list(argv)
+                    return observed
+
+                record = probe(REF, consent=True, platform=PLATFORM, check_default_runtime=True, runner=runner)
+                self.assertIsNone(record["default_runtime"])
+                self.assertEqual(record["isolation_controls"]["default"]["observation"], "UNKNOWN")
+                self.assertEqual(len(run_calls(fake)), 3)
+                self.assertEqual(record["outcome"], "PASS")
+                self.valid(record)
+
+    def test_known_complete_default_runtime_and_separate_consent_preserved(self):
+        for runtime in ("runc", "nvidia"):
+            for tail in ("", "\n", "\r\n"):
+                with self.subTest(runtime=runtime, tail=tail):
+                    fake = scripted(runtime=runtime + tail)
+                    record = probe(REF, consent=True, platform=PLATFORM,
+                                   check_default_runtime=True, runner=fake)
+                    self.assertEqual(record["default_runtime"], runtime)
+                    self.assertEqual(len(run_calls(fake)), 4)
+                    self.assertEqual(record["isolation_controls"]["default"]["observation"], "DRIVER_VISIBLE")
+                    self.valid(record)
+
     def test_unknown_platform_and_missing_consent_refuse_before_any_call(self):
         fake = FakeRunner([])
         for kwargs in ({"platform": "linux/386", "consent": True},
