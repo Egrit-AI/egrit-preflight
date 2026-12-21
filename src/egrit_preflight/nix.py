@@ -290,10 +290,10 @@ def inspect_flake_lock(flake_lock_path):
     }
 
 
-def _store_path_state(root, path):
-    """One static metadata observation, never follow a final symlink or read its bytes."""
+def _store_path_state(store_fd, path):
+    """One descriptor-relative metadata observation; never follow the final symlink."""
     try:
-        mode = _under(root, path).lstat().st_mode
+        mode = os.stat(path.rsplit("/", 1)[-1], dir_fd=store_fd, follow_symlinks=False).st_mode
     except (FileNotFoundError, NotADirectoryError):
         return "missing"
     except PermissionError:
@@ -423,26 +423,35 @@ def inspect_closure_paths(closure_path, root=Path("/")):
                 or len(set(lines)) != len(lines) or not all(STORE_PATH_RE.fullmatch(line) for line in lines)):
             return dict(receipt, state="error", reason="invalid or over-limit closure path list")
 
-    # Do not follow a redirected store root, particularly when inspecting a fixture.
-    # A missing directory is conclusive for the listed names; inaccessible or
-    # non-directory/symlink roots are not.
-    root = Path(root)
-    for base in ("/nix", "/nix/store"):
-        try:
-            mode = _under(root, base).lstat().st_mode
-            store_state = "directory" if stat.S_ISDIR(mode) else "ambiguous"
-        except FileNotFoundError:
-            store_state = "missing"
-        except PermissionError:
-            store_state = "denied"
-        except OSError:
-            store_state = "error"
-        if store_state != "directory":
-            break
+    # Resolve the selected root, Nix and store without following symlinks.
+    # Lookup each canonical basename relative to the open store directory,
+    # never reconstructing a pathname through a potentially redirected parent.
+    def entries_for(store_fd=None, state=None):
+        return [{"path_sha256": hashlib.sha256(path.encode("ascii")).hexdigest(),
+                 "state": _store_path_state(store_fd, path) if state is None else state}
+                for path in sorted(lines)]
 
-    entries = [{"path_sha256": hashlib.sha256(path.encode("ascii")).hexdigest(),
-                "state": _store_path_state(root, path) if store_state == "directory" else store_state}
-               for path in sorted(lines)]
+    if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+            and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks):
+        entries = entries_for(state="error")
+    else:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        nix_fd, error = _open_nix_directory(root, flags)
+        if error is not None:
+            entries = entries_for(state=error)
+        else:
+            try:
+                store_fd, error = _open_space_directory("store", flags, dir_fd=nix_fd)
+                if error is not None:
+                    entries = entries_for(state=error)
+                else:
+                    try:
+                        entries = entries_for(store_fd=store_fd)
+                    finally:
+                        os.close(store_fd)
+            finally:
+                os.close(nix_fd)
     states = {entry["state"] for entry in entries}
     state = "observed" if states == {"present"} else "incomplete" if "missing" in states else "unknown"
     reason = None if state == "observed" else "not every listed path was observed present"
@@ -488,10 +497,23 @@ def _open_space_directory(path, flags, **kwargs):
         return None, "ambiguous" if exc.errno in (errno.ELOOP, errno.ENOTDIR) else "error"
 
 
+def _open_nix_directory(root, flags):
+    # O_NOFOLLOW protects only the final component of an open. Open the
+    # selected root itself before the relative "nix" child, otherwise a
+    # symlink alternate root can silently redirect either evidence receipt.
+    root_fd, error = _open_space_directory(Path(root), flags)
+    if error is not None:
+        return None, error
+    try:
+        return _open_space_directory("nix", flags, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+
+
 def inspect_staging_space(root):
     """Read-only available space on /nix and optionally its separate store mount.
 
-    Never follow symlinks at either Nix path component. An alternate-root
+    Never follow symlinks at the selected root or either Nix path component. An alternate-root
     measurement is about the filesystem visible to this process, not the
     declared target or a physical device.
     """
@@ -504,7 +526,7 @@ def inspect_staging_space(root):
             and hasattr(os, "fstatvfs") and os.open in os.supports_dir_fd):
         return result
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-    nix_fd, error = _open_space_directory(_under(root, "/nix"), flags)
+    nix_fd, error = _open_nix_directory(root, flags)
     if error is not None:
         result["nix"]["state"] = error
         # No independent store observation when its parent is inaccessible.
@@ -540,7 +562,7 @@ def inspect_system_generations(root):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     descriptors = []
     try:
-        parent, error = _open_space_directory(_under(root, "/nix"), flags)
+        parent, error = _open_nix_directory(root, flags)
         if error:
             return dict(receipt, state=error)
         descriptors.append(parent)
