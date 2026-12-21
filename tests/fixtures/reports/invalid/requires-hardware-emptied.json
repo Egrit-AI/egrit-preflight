@@ -70,6 +70,24 @@
       "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
     },
     {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /proc/device-tree/model is visible to this process",
+      "evidence": "none",
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /etc/nv_tegra_release is visible to this process",
+      "evidence": "none",
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
+    },
+    {
       "evidence": "observed",
       "id": "reference.valid",
       "outcome": "PASS",
@@ -441,6 +459,18 @@
       "outcome": "REQUIRES_HARDWARE",
       "section": "doctor",
       "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
+    },
+    {
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
     },
     {
       "id": "target.jetpack",

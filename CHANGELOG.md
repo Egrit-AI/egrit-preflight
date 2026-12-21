@@ -5,11 +5,20 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: a CPU gap in `clocks_locked` reads `cpu0 absent`, not `cpu cpu0 absent`. The README's device
+  section says how to check by hand whether a newly created file survives a reconnect (#115).
+
 - `gpu-probe --platform linux/amd64` (#211): explicit, pinned non-Jetson driver-access
   diagnostic using `gpu-probe/2`, with separate runtime controls and default-runtime
   diagnostic consent. The ARM64 default and its version 1 record remain unchanged.
   Scripted runner tests only; no new hardware evidence.
 
+- Report contract v1 adds two check ids without changing the schema: `board.module` and
+  `board.jetson_linux` retain the values doctor already read, compare only unambiguous model ids and numeric release
+  prefixes (at most one optional r/R prefix), and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not
+  downgrade `overall`; a release file visible inside a container is scoped to that environment, not claimed as the
+  underlying device; unknown container status stays unknown. No new file, network, GPU or privilege operation is added. Planted fixtures only; physical Jetson
+  acceptance remains open (#213).
 - `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
   minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
   `throttling` (thermal zones at or above a passive, hot or critical trip point, an observed threshold crossing

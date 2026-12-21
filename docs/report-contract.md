@@ -109,6 +109,17 @@ are unchanged.
 The same check id can appear in more than one section: `jetson.gpu` appears once in each section that ran, by design.
 Use `section` and `id` together when you need to tell them apart.
 
+`board.module` and `board.jetson_linux` retain the values that `doctor` already read from
+`/proc/device-tree/model` and `/etc/nv_tegra_release`; report performs no extra read. An observed model is compared
+with `target.record.module_id` only when the complete model text has an unambiguous mapping to a size-specific module
+id. Otherwise the check passes as a successful read and says it was not compared. Numeric Jetson Linux releases are
+compared as release prefixes, so a declared `36.4` matches an observed `36.4.7`; a different prefix fails.
+Only one optional leading `r` or `R` is accepted. Malformed observed or declared release text is not compared. When a
+value is not readable the check is `REQUIRES_HARDWARE` with `NOT_AVAILABLE_HERE`, which remains visible without
+downgrading `overall`. A release file visible in a container is scoped to `environment` and explicitly does not claim
+to describe the underlying device; unknown container status yields scope `unknown`. The device-tree model is a
+kernel interface and is scoped to `device`.
+
 ## The outcome vocabulary
 
 Commands that report checks use one small set of outcome words (#135). Offline readers can return a separate
