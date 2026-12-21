@@ -480,6 +480,18 @@ environment share the id; a reconnect that lands in another container gives anot
 inputs and does not authenticate a host. Report checks carry `scope` too, and text output shows the environment once.
 Not yet verified on hardware.
 
+**Does the session persist across a reconnect?** One run cannot tell, so Preflight does not report it. To check by hand,
+write a marker, disconnect, reconnect and look for it:
+
+```sh
+date -u > ~/.preflight-persist-check     # before disconnecting
+cat ~/.preflight-persist-check           # after reconnecting: the same line means the home folder survived
+```
+
+Compare the `environment` `id` of two inventories, one from before and one from after the reconnect, to see whether
+the reconnect landed in the same container. Remove the marker afterwards. A surviving home folder says nothing about
+other paths or about how long the provider keeps it (#115).
+
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
 module, JetPack, Jetson Linux and TensorRT fields before a device run. Write the build record on the machine that
