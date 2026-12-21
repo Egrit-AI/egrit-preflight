@@ -258,7 +258,7 @@ class WhatTheToolCanProduce(unittest.TestCase):
         code, text = self.run_report(["report", "--json"], FakeRunner(docker_ok(INFO_ARM)))
         doc = json.loads(text)
         self.assertEqual(doc["overall"], "PASS")
-        self.assertEqual(doc["requires_hardware"], ["jetson.gpu"])
+        self.assertEqual(doc["requires_hardware"], ["board.jetson_linux", "board.module", "jetson.gpu"])
         self.assertIs(doc["hardware_verified"], False)
         self.assertEqual(code, 0)
 
