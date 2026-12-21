@@ -500,13 +500,16 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(result["state"], "unknown")
         self.assertEqual(result["entries"][0]["state"], "ambiguous")
         local.unlink()
-        original = Path.lstat
+        original = os.stat
         for error, expected in ((PermissionError, "denied"), (OSError, "error")):
             def lookup(path, *args, **kwargs):
-                if path == local:
+                if path == local.name and kwargs.get("dir_fd") is not None:
+                    self.assertIs(kwargs.get("follow_symlinks"), False)
                     raise error("private diagnostic")
                 return original(path, *args, **kwargs)
-            with self.subTest(expected=expected), patch.object(Path, "lstat", lookup):
+            with self.subTest(expected=expected), patch.object(os, "stat", lookup), \
+                    patch.object(os, "supports_dir_fd", os.supports_dir_fd | {lookup}), \
+                    patch.object(os, "supports_follow_symlinks", os.supports_follow_symlinks | {lookup}):
                 result = inspect_closure_paths(manifest, self.root)
                 self.assertEqual(result["state"], "unknown")
                 self.assertEqual(result["entries"][0]["state"], expected)
@@ -516,6 +519,37 @@ class NixCapabilityTests(unittest.TestCase):
         result = inspect_closure_paths(manifest, self.root)
         self.assertEqual(result["entries"][0]["state"], "ambiguous")
         self.assertEqual(result["state"], "unknown")
+
+    def test_closure_selected_root_symlink_does_not_establish_presence(self):
+        store_path = "/nix/store/" + "0" * 32 + "-private"
+        real = self.root / "real"
+        (real / store_path.lstrip("/")).mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        manifest = self.root / "closure.txt"
+        for payload in (store_path + "\n",
+                        json.dumps([{"path": store_path, "references": []}])):
+            manifest.write_text(payload)
+            self.assertEqual(inspect_closure_paths(manifest, real)["state"], "observed")
+            with self.subTest(payload=payload):
+                result = inspect_closure_paths(manifest, alias)
+                self.assertEqual(result["state"], "unknown")
+                self.assertEqual(result["entries"][0]["state"], "ambiguous")
+                self.assertFalse(result["execution_verified"])
+                self.assertFalse(result["byte_identity_verified"])
+                self.assertNotIn("private", json.dumps(result))
+
+    def test_closure_without_nofollow_lookup_support_cannot_claim_presence(self):
+        store_path = "/nix/store/" + "0" * 32 + "-workload"
+        (self.root / store_path.lstrip("/")).mkdir(parents=True)
+        manifest = self.root / "closure.txt"
+        manifest.write_text(store_path + "\n")
+        with patch.object(os, "supports_follow_symlinks", set()), \
+                patch("egrit_preflight.nix._store_path_state", side_effect=AssertionError("unsafe lookup")):
+            result = inspect_closure_paths(manifest, self.root)
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["entries"][0]["state"], "error")
+        self.assertFalse(result["execution_verified"])
 
     def test_operator_inputs_through_device_inventory_cli(self):
         lock = self.root / "private.lock"
