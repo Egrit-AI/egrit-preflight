@@ -91,3 +91,15 @@ class StagingSpaceTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["value"]["staging_space"], json.loads(json.dumps(first))["value"]["staging_space"])
         self.assertEqual(first["value"]["staging_space"]["nix"]["available_bytes"], 12288)
+
+    def test_symlink_alternate_root_is_not_followed(self):
+        outside = self.root / "outside"
+        (outside / "nix/store").mkdir(parents=True)
+        alternate = self.root / "redirected-root"
+        alternate.symlink_to(outside, target_is_directory=True)
+        for root in (alternate, str(alternate) + "/"):
+            with self.subTest(root=root), patch("egrit_preflight.nix.os.fstatvfs", return_value=filesystem()) as probe:
+                result = inspect_staging_space(root)
+                self.assertEqual(result["nix"], {"state": "ambiguous", "available_bytes": None})
+                self.assertEqual(result["store"], {"state": "ambiguous", "available_bytes": None})
+                probe.assert_not_called()
