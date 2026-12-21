@@ -238,6 +238,29 @@ def _discover_video(root, entries):
     return [{"device": _public_id(dev.name, r"video[0-9]{1,3}")} for dev in entries]
 
 
+def _dt_status_value(raw):
+    if raw is None:
+        return None
+    # Accept the device-tree string delimiter, or a single line ending in
+    # a saved observation. Do not recover a status by stripping padding.
+    for terminator in (b"\x00", b"\r\n", b"\n"):
+        if raw.endswith(terminator):
+            raw = raw.removesuffix(terminator)
+            break
+    try:
+        value = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if value in {"ok", "okay", "disabled", "reserved", "fail"}:
+        return value
+    # The reason is board-specific; never emit it as part of the receipt.
+    if value.startswith("fail-"):
+        suffix = value[len("fail-"):]
+        if suffix and suffix.isprintable() and suffix == suffix.strip():
+            return "fail"
+    return None
+
+
 def _discover_dt_node_statuses(root, entries):
     nodes = []
     for entry in entries:
@@ -253,18 +276,14 @@ def _discover_dt_node_statuses(root, entries):
             continue
         except OSError:
             # Do not confuse an inaccessible status attribute with an absent one.
-            val = None
+            raw = None
         else:
             if not stat.S_ISREG(metadata.st_mode):
                 continue
             # Metadata established the attribute, even if its payload cannot be read.
-            val, _ = _read_text(root, f"proc/device-tree/{entry.name}/status")
+            raw, _ = _read_bytes(root, f"proc/device-tree/{entry.name}/status")
         name = _public_id(entry.name, r"(?:pcie|usb|i2c|spi|ethernet|camera|serial|gpio|mmc)(?:@[0-9a-f]{1,16})?")
-        # A failure suffix can contain a board-specific diagnostic.
-        status = "fail" if val is not None and val.startswith("fail-") else val
-        if status not in {"ok", "okay", "disabled", "reserved", "fail"}:
-            status = None
-        nodes.append({"node": name, "status": status})
+        nodes.append({"node": name, "status": _dt_status_value(raw)})
     return nodes
 
 
