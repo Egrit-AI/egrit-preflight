@@ -98,13 +98,18 @@ def bundle_hash(directory):
     directory = Path(directory)
     sums = (directory / SUMS).read_bytes()
     names = set()
-    for line in sums.decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
-        if not match or not NAME_RE.match(match.group(2)):
+    # Use the same raw checksum-row framing as in-memory paste verification.
+    # Text splitlines would silently treat other control bytes as separators.
+    for line in sums.splitlines():
+        row = _SUM_ROW.fullmatch(line)
+        if row is None:
             raise ValueError(f"{SUMS}: unreadable line {line[:80]!r}")
-        if _sha256((directory / match.group(2)).read_bytes()) != match.group(1):
-            raise ValueError(f"{match.group(2)} does not agree with {SUMS}")
-        names.add(match.group(2))
+        name = row.group(2).decode("ascii")
+        if name == SUMS or name in names:
+            raise ValueError(f"{SUMS}: repeated or reserved name {name!r}")
+        if _sha256((directory / name).read_bytes()).encode("ascii") != row.group(1):
+            raise ValueError(f"{name} does not agree with {SUMS}")
+        names.add(name)
     extra = sorted(p.name for p in directory.iterdir() if p.name not in names | {SUMS})
     if extra:
         raise ValueError(f"files not in {SUMS}: {', '.join(extra)}")
