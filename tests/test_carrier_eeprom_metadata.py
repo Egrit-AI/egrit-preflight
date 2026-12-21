@@ -2,6 +2,7 @@
 
 import errno
 import stat
+import tempfile
 import unittest
 from pathlib import Path
 from contextlib import nullcontext
@@ -26,7 +27,7 @@ def read(modes):
         return SimpleNamespace(st_mode=mode)
 
     entries = [SimpleNamespace(name=device_id) for device_id in IDS]
-    with patch.object(Path, "stat", autospec=True, side_effect=metadata), \
+    with patch.object(Path, "lstat", autospec=True, side_effect=metadata), \
             patch.object(carrier.safe, "read_small_file", side_effect=AssertionError("payload read")), \
             patch.object(carrier.os, "scandir") as scan:
         scan.return_value.__enter__.return_value = iter(entries)
@@ -36,12 +37,36 @@ def read(modes):
 class EepromPresence(unittest.TestCase):
     def test_special_entries_are_not_eeprom_presence_evidence(self):
         path = lambda name: ROOT / SOURCE.lstrip("/") / name / "eeprom"
-        for mode in (stat.S_IFDIR, stat.S_IFIFO, stat.S_IFCHR, stat.S_IFSOCK, stat.S_IFBLK):
+        for mode in (stat.S_IFDIR, stat.S_IFIFO, stat.S_IFCHR, stat.S_IFSOCK, stat.S_IFBLK, stat.S_IFLNK):
             with self.subTest(mode=mode):
                 evidence, coverage = read({path(IDS[0]): stat.S_IFREG, path(IDS[1]): mode})
                 self.assertEqual(evidence, [{"path": SOURCE + "/" + IDS[0] + "/eeprom",
                                              "status": "observed", "presence_only": True}])
                 self.assertEqual((coverage["value"], coverage["status"]), (len(IDS), "observed"))
+
+    def test_eeprom_leaf_symlink_is_not_attribute_but_device_directory_alias_is_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            devices = root / SOURCE.lstrip("/")
+            devices.mkdir(parents=True)
+            unrelated = root / "private-file"
+            unrelated.write_bytes(b"not an EEPROM")
+            redirected = devices / IDS[0]
+            redirected.mkdir()
+            (redirected / "eeprom").symlink_to(unrelated)
+            real_device = root / "synthetic-device"
+            real_device.mkdir()
+            (real_device / "eeprom").write_bytes(b"synthetic attribute")
+            (devices / IDS[1]).symlink_to(real_device, target_is_directory=True)
+            missing = devices / IDS[2]
+            missing.mkdir()
+            (missing / "eeprom").symlink_to(root / "absent")
+            with patch.object(carrier.safe, "read_small_file", side_effect=AssertionError("payload read")):
+                evidence, coverage = carrier._scan_directory(root, SOURCE, carrier._discover_eeproms,
+                                                               "host-or-unestablished")
+            self.assertEqual(evidence, [{"path": SOURCE + "/" + IDS[1] + "/eeprom",
+                                         "status": "observed", "presence_only": True}])
+            self.assertEqual((coverage["value"], coverage["status"]), (3, "observed"))
 
     def test_unreadable_metadata_does_not_discard_sibling_evidence(self):
         path = lambda dev: ROOT / SOURCE.lstrip("/") / dev / "eeprom"
@@ -92,6 +117,7 @@ class EepromPresence(unittest.TestCase):
             raise FileNotFoundError(errno.ENOENT, "not found")
 
         with patch.object(Path, "stat", autospec=True, side_effect=metadata), \
+                patch.object(Path, "lstat", autospec=True, side_effect=metadata), \
                 patch.object(carrier, "_read_bytes", side_effect=read_only_property), \
                 patch.object(carrier.safe, "read_small_file", side_effect=AssertionError("payload read")), \
                 patch.object(carrier.os, "scandir", side_effect=entries):
