@@ -480,17 +480,21 @@ environment share the id; a reconnect that lands in another container gives anot
 inputs and does not authenticate a host. Report checks carry `scope` too, and text output shows the environment once.
 Not yet verified on hardware.
 
-**Does the session persist across a reconnect?** One run cannot tell, so Preflight does not report it. To check by hand,
-write a marker, disconnect, reconnect and look for it:
+**Does a file survive a reconnect?** One run cannot tell, so Preflight does not report it. To check by hand, create a
+new file with a unique name and note its exact path and text before you disconnect:
 
 ```sh
-date -u > ~/.preflight-persist-check     # before disconnecting
-cat ~/.preflight-persist-check           # after reconnecting: the same line means the home folder survived
+M=$(mktemp ~/.preflight-persist-XXXXXX) && date -u > "$M" && echo "$M" && cat "$M"   # note both lines
 ```
 
-Compare the `environment` `id` of two inventories, one from before and one from after the reconnect, to see whether
-the reconnect landed in the same container. Remove the marker afterwards. A surviving home folder says nothing about
-other paths or about how long the provider keeps it (#115).
+After reconnecting, run `cat PATH` with the path you noted. The same text means that path was still accessible; it is
+not a test of the whole home folder, of other paths, or of how long the provider keeps anything. Then remove only that
+file with `rm -- PATH`.
+
+To compare environments, keep `device --inventory --json` from before and after the reconnect and compare each
+non-null `environment` `id` together with its `id_inputs`; the inputs available can differ between captures. A
+different id means the recorded inputs differed. A matching id corroborates those inputs; it does not show that the
+reconnect reached the same container, and it does not authenticate a host (#115).
 
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded

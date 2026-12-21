@@ -6,7 +6,7 @@ repository; entries after it refer to this repository.
 ## Unreleased
 
 - `device --inventory`: a CPU gap in `clocks_locked` reads `cpu0 absent`, not `cpu cpu0 absent`. The README's device
-  section says how to check by hand whether a session's home folder survives a reconnect (#115).
+  section says how to check by hand whether a newly created file survives a reconnect (#115).
 
 - `gpu-probe --platform linux/amd64` (#211): explicit, pinned non-Jetson driver-access
   diagnostic using `gpu-probe/2`, with separate runtime controls and default-runtime
