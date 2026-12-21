@@ -1,7 +1,7 @@
 """Runtime package rows are synthetic, never dpkg or Jetson observations."""
 
-import io
-from types import SimpleNamespace
+import tempfile
+from pathlib import Path
 import unittest
 
 from egrit_preflight.device import inspect_device
@@ -19,15 +19,33 @@ def device(cuda, tensorrt="install ok installed\t10.3.0.30-1+cuda12.5\n"):
     def run(args, timeout):
         if args[0] != "dpkg-query" or timeout != 5:
             raise AssertionError("unexpected command")
-        return result(outputs[args[-1]])
+        captured = outputs[args[-1]]
+        return captured if isinstance(captured, CmdResult) else result(captured)
 
-    def release(**kwargs):
-        return io.StringIO("# R36 (release), REVISION: 5.2, BOARD: generic\n")
-
-    return inspect_device(run, release_file=SimpleNamespace(open=release))
+    with tempfile.TemporaryDirectory() as directory:
+        release = Path(directory) / "nv_tegra_release"
+        release.write_text("# R36 (release), REVISION: 5.2, BOARD: generic\n")
+        return inspect_device(run, release_file=release)
 
 
 class DeviceDpkgStatusReceipts(unittest.TestCase):
+    def test_runtime_versions_require_a_complete_typed_command_receipt(self):
+        valid = "install ok installed\t12.6.68-1\n"
+        invalid = [CmdResult([], code, valid) for code in (False, 0.0, None, 1)]
+        for field in ("not_found", "timed_out", "truncated"):
+            invalid.extend(CmdResult([], 0, valid, **{field: value}) for value in (True, 0, None))
+        for captured in invalid:
+            with self.subTest(captured=captured):
+                record = device(captured)
+                self.assertIsNone(record["runtimes"]["cuda"])
+                self.assertEqual(record["runtime_sources"]["cuda"]["status"], "unknown")
+                self.assertEqual(record["runtimes"]["tensorrt"], "10.3.0.30")
+                self.assertEqual(record["software"]["jetpack"], "6.2.3")
+        record = device(CmdResult([], 0, valid))
+        self.assertEqual(record["runtimes"]["cuda"], "12.6.68")
+        self.assertEqual(record["runtime_sources"]["cuda"]["status"], "observed")
+        self.assertEqual(record["status"], "declared")
+
     def test_unrecognised_selection_is_not_a_single_confirmed_version(self):
         for status in ("fictional", "INSTALL", "install?", "inst\u0430ll"):
             for mixed in (False, True):

@@ -4,6 +4,7 @@ import platform
 import re
 from pathlib import Path
 
+from . import safe
 from .runner import run
 
 
@@ -14,7 +15,7 @@ RUNTIME_PACKAGES = {"cuda": "cuda-cudart-*", "tensorrt": "libnvinfer[0-9]*"}
 
 
 def jetpack_package_complete(package):
-    """Only a complete successful command receipt can supply a JetPack version."""
+    """Only a complete successful dpkg command receipt can supply a package version."""
     return (type(package.returncode) is int and package.returncode == 0
             and getattr(package, "not_found", None) is False
             and getattr(package, "timed_out", None) is False
@@ -40,9 +41,9 @@ def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
     result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
-    if result.returncode or result.timed_out or result.truncated:
+    if not jetpack_package_complete(result):
         return {"value": None, "source": source, "status": "unknown",
-                "reason": "package query failed, timed out or was truncated"}
+                "reason": "package query did not return a complete successful receipt"}
     # Only ASCII dpkg output with LF/CRLF row boundaries is evidence. Do
     # not let Python's broader splitlines grammar invent a package row.
     stdout = result.stdout
@@ -81,8 +82,11 @@ def package_version(runner, pattern):
 
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
     try:
-        with release_file.open(encoding="ascii", errors="replace") as stream:
-            release = stream.readline(1024)
+        # Match the bounded observation read and reject non-regular files
+        # without a blocking open. Never parse a truncated first line.
+        raw = safe.read_small_file(release_file, limit=65536)
+        first_line = raw.partition(b"\n")[0]
+        release = first_line.decode("ascii", errors="replace") if len(first_line) <= 1024 else ""
     except OSError:
         release = ""
     match = re.match(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)", release)
