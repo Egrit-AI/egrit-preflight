@@ -342,6 +342,10 @@ def _parse_path_info(raw):
         # A null entry is a path the exporting store did not hold: the export cannot describe it.
         if path is None or path in infos or not isinstance(info, dict) or not isinstance(info.get("references"), list):
             return None
+        # In keyed exports an optional explicit path must agree with its key.
+        # Do not attribute the references or local presence to a conflicting path.
+        if "path" in info and _canonical_store_path(info["path"]) != path:
+            return None
         references = [_canonical_store_path(ref) for ref in info["references"]]
         edges += len(references)
         if None in references or len(set(references)) != len(references) or edges > EXPORT_MAX_REFERENCES:
