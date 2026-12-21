@@ -272,7 +272,9 @@ def _discover_dt_node_statuses(root, entries):
             # The directory enumeration remains evidence; this entry's kind is unknown.
             continue
         try:
-            metadata = (entry / "status").stat()
+            # The node directory may be an alias; its status leaf must be
+            # a real attribute, not a symlink to unrelated bytes.
+            metadata = (entry / "status").lstat()
         except FileNotFoundError:
             continue
         except OSError:
