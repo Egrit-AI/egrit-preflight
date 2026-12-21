@@ -1,10 +1,9 @@
 """Host and Docker environment detection. Read-only: nothing here changes the machine."""
 
+import json
 import os
 import platform
 from pathlib import Path
-
-from . import safe
 
 BINFMT_AARCH64 = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")
 
@@ -86,7 +85,20 @@ def execution_mode(host, daemon_arch, binfmt):
 
 
 def parse_docker_info(text):
-    info = safe.loads(text)
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate Docker metadata field")
+            result[key] = value
+        return result
+
+    try:
+        # Docker's JSON metadata has unique object keys. Do not turn contradictory
+        # observations into a valid identity by accepting the last duplicate.
+        info = json.loads(text, object_pairs_hook=unique_fields)
+    except (ValueError, TypeError, RecursionError):
+        return None
     if not isinstance(info, dict):
         return None
     for key in ("ServerVersion", "Architecture"):

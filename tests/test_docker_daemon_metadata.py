@@ -15,12 +15,13 @@ ENVIRONMENT = {"sudo_may_work": False, "jetson_linux": None,
 
 
 def run_with(info, *, socket_present=False, docker_host="", returncode=0, stderr="",
-             truncated=False, timed_out=False, not_found=False):
+             truncated=False, timed_out=False, not_found=False, raw=None):
     def runner(argv, _timeout):
         if argv[:2] == ["docker", "--version"]:
             return CmdResult(argv, 0, "Docker version 27.0.1, build fictional")
         if argv[:2] == ["docker", "info"]:
-            return CmdResult(argv, returncode, json.dumps(info), stderr=stderr, truncated=truncated,
+            return CmdResult(argv, returncode, json.dumps(info) if raw is None else raw,
+                             stderr=stderr, truncated=truncated,
                              timed_out=timed_out, not_found=not_found)
         raise AssertionError("unexpected command")
     with patch.object(doctor, "environment", return_value=dict(ENVIRONMENT, docker_socket_present=socket_present)), \
@@ -107,3 +108,30 @@ class DoctorDaemonMetadata(unittest.TestCase):
                     self.assertTrue(daemon["command"]["output_omitted"])
                     self.assertEqual(checks["arm64.execution"]["outcome"],
                                      "PASS" if outcome == "PASS" else "UNKNOWN")
+
+    def test_duplicate_identity_keys_are_not_daemon_evidence(self):
+        contradictory = (
+            '{"ServerVersion":"27.0.1","Architecture":"x86_64","Architecture":"aarch64","OSType":"linux"}',
+            '{"ServerVersion":"27.0.1","Architecture":"aarch64","OSType":"windows","OSType":"linux"}',
+        )
+        for raw in contradictory:
+            for endpoint in ({}, {"socket_present": True}, {"docker_host": "unix:///synthetic/docker.sock"}):
+                with self.subTest(raw=raw, endpoint=endpoint):
+                    result = run_with(None, raw=raw, **endpoint)
+                    checks = {c["id"]: c for c in result["checks"]}
+                    self.assertEqual((checks["docker.daemon"]["outcome"], checks["arm64.execution"]["outcome"]),
+                                     ("UNKNOWN", "UNKNOWN"))
+                    self.assertIsNone(host.parse_docker_info(raw))
+                    self.assertTrue(checks["docker.daemon"]["command"]["output_omitted"])
+                    self.assertNotIn("remediation", checks["docker.daemon"])
+                    self.assertNotIn("smoke", result["usable_here"]["available"])
+                    self.assertIsNone(result["docker"]["daemon_version"])
+
+    def test_unique_nested_metadata_still_parses_and_establishes_success(self):
+        info = dict(BASE, Plugins={"Volume": ["local"], "Network": ["bridge"]})
+        self.assertEqual(host.parse_docker_info(json.dumps(info)), info)
+        result = run_with(info, socket_present=True)
+        checks = {c["id"]: c for c in result["checks"]}
+        self.assertEqual(checks["docker.daemon"]["outcome"], "PASS")
+        self.assertEqual(checks["arm64.execution"]["outcome"], "PASS")
+        self.assertIn("smoke", result["usable_here"]["available"])
