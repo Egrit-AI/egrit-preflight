@@ -175,6 +175,19 @@ class Amd64ProbeTests(unittest.TestCase):
                             self.assertIs(record["default_runtime_consent"], False)
                             self.valid(record)
 
+    def test_non_boolean_pull_refused_before_any_runner_call(self):
+        for platform in ("linux/arm64", PLATFORM):
+            for invalid in ("false", "true", "", 0, 1, None, [], {}, [True]):
+                with self.subTest(platform=platform, invalid=invalid):
+                    fake = scripted()
+                    record = probe(REF, platform=platform, consent=True, pull=invalid, runner=fake)
+                    self.assertEqual(fake.calls, [])
+                    self.assertEqual(record["outcome"], "FAIL")
+                    self.assertIn("boolean", record["reason"])
+                    self.assertFalse(record["command_attempted"])
+                    self.assertFalse(record["hardware_verified"])
+                    self.assertTrue(validate_evidence(json.dumps(record))["valid"])
+
     def test_arm64_default_argv_and_record_remain_unchanged(self):
         old = build_probe_argv(REF, "test", "nvidia", [])
         explicit = build_probe_argv(REF, "test", "nvidia", [], platform="linux/arm64")
