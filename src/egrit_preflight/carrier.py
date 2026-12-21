@@ -183,16 +183,25 @@ def _discover_pcie(root, entries):
             for dev in entries]
 
 
+def _usb_id_value(raw):
+    # A captured sysfs ID must be one complete hexadecimal token. No
+    # stripped padding, multiple line endings, or replacement characters.
+    match = re.fullmatch(rb"([0-9a-fA-F]{4})(?:\r?\n)?", raw) if raw is not None else None
+    return match.group(1).decode("ascii") if match else None
+
+
 def _discover_usb(root, entries):
     devices = []
     for dev in entries:
-        vid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
-        pid, _ = _read_text(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
-        if vid is None and pid is None:
+        vid, _ = _read_bytes(root, f"sys/bus/usb/devices/{dev.name}/idVendor")
+        pid, _ = _read_bytes(root, f"sys/bus/usb/devices/{dev.name}/idProduct")
+        # Keep the existing distinction between USB device entries and
+        # entries with neither ID available; never use stripped bytes as an ID.
+        if not any(raw and raw.strip(b"\x00\n\r ") for raw in (vid, pid)):
             continue
         devices.append({"bus_id": _public_id(dev.name, r"(?:usb[0-9]{1,3}|[0-9]{1,3}-[0-9]{1,3}(?:\.[0-9]{1,3}){0,6})"),
-                        "idVendor": _public_id(vid, r"[0-9a-fA-F]{4}"),
-                        "idProduct": _public_id(pid, r"[0-9a-fA-F]{4}")})
+                        "idVendor": _usb_id_value(vid),
+                        "idProduct": _usb_id_value(pid)})
     return devices
 
 
