@@ -475,8 +475,8 @@ class NixCapabilityTests(unittest.TestCase):
                         (path + "\r").encode(), b"\xff", b"x" * (1024 * 1024 + 1),
                         ("\n".join("/nix/store/" + "0" * 32 + "-path" + str(i)
                                     for i in range(1025))).encode()):
-            with self.subTest(payload=payload[:70]), patch("egrit_preflight.nix._under",
-                                                           side_effect=AssertionError("looked up store path")):
+            with self.subTest(payload=payload[:70]), patch("egrit_preflight.nix._open_nix_directory",
+                                                           side_effect=AssertionError("opened Nix directory")):
                 manifest.write_bytes(payload)
                 result = inspect_closure_paths(manifest, self.root)
                 self.assertEqual(result["state"], "error")
