@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from egrit_preflight import cli
 from egrit_preflight.context import collect_context
+from egrit_preflight.envid import scope_facts
 from egrit_preflight.image import load_target_detail
 from egrit_preflight.observe import Refused, mount_evidence, observe_device, parse_mountinfo
 from tests.fakes import FakeRunner
@@ -60,6 +61,38 @@ class MountEvidenceTests(unittest.TestCase):
                     with self.assertRaises(Refused) as caught:
                         observe(root)
                     self.assertTrue(any("container marker" in r for r in caught.exception.reasons))
+
+    def test_ambiguous_or_malformed_mount_receipts_cannot_promote_release_to_device(self):
+        controls = (
+            RELEASE_BIND_RO.replace(" ro,relatime", " ro,rw,relatime"),
+            RELEASE_BIND_RO.replace(" ro,relatime", " ro,ro,relatime"),
+            RELEASE_BIND_RO.replace(" ro,relatime", " ro,,relatime"),
+            RELEASE_BIND_RO.replace("179:1 /etc/nv_tegra_release", "179:1 relative"),
+            RELEASE_BIND_RO.replace("/dev/mmcblk0p1", "/dev/"),
+        )
+        for malformed in controls:
+            with tempfile.TemporaryDirectory() as d:
+                root = container_root(d, OVERLAY_ROOT + CSV_MOUNTS + malformed)
+                with self.subTest(malformed=malformed, consumer="metadata"):
+                    evidence = mount_evidence(root)
+                    self.assertIsNone(evidence["release_file"])
+                    self.assertEqual(evidence["nvidia_or_tegra_read_only_bind_mounts"], 3)
+                with self.subTest(malformed=malformed, consumer="observer"):
+                    with self.assertRaises(Refused):
+                        observe(root)
+                with self.subTest(malformed=malformed, consumer="scope"):
+                    facts = {"container": {"value": True, "status": "observed"},
+                             "jetson_linux": {"value": "36.5.2", "status": "observed"}}
+                    self.assertEqual(scope_facts(facts, root)["jetson_linux"]["scope"], "environment")
+
+    def test_later_contradictory_release_mount_does_not_fall_back_to_earlier_valid_row(self):
+        # The upper mount is visible; a lower qualifying row cannot establish its source.
+        upper = RELEASE_BIND_RO.replace("1201 ", "1202 ").replace(" ro,relatime", " ro,rw,relatime")
+        with tempfile.TemporaryDirectory() as d:
+            root = container_root(d, OVERLAY_ROOT + RELEASE_BIND_RO + upper)
+            self.assertIsNone(mount_evidence(root)["release_file"])
+            with self.assertRaises(Refused):
+                observe(root)
 
     def test_no_release_file_refuses(self):
         with tempfile.TemporaryDirectory() as d:

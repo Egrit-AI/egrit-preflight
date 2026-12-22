@@ -99,14 +99,24 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     os_name = _os_display_name(os_release)
     facts["os"] = _fact(safe.as_str(os_name), release_path)
     memory = _read(root, "/proc/meminfo")
-    for key, field in (("ram_total_bytes", "MemTotal"), ("ram_available_bytes", "MemAvailable"),
-                       ("swap_total_bytes", "SwapTotal")):
-        facts[key] = _fact(_memory_bytes(memory, field), "/proc/meminfo " + field)
+    total = _memory_bytes(memory, "MemTotal")
+    available = _memory_bytes(memory, "MemAvailable")
+    facts["ram_total_bytes"] = _fact(total, "/proc/meminfo MemTotal")
+    if total is not None and available is not None and available > total:
+        facts["ram_available_bytes"] = _fact(None, "/proc/meminfo MemAvailable",
+                                             "available RAM exceeds observed total RAM")
+    else:
+        facts["ram_available_bytes"] = _fact(available, "/proc/meminfo MemAvailable")
+    facts["swap_total_bytes"] = _fact(_memory_bytes(memory, "SwapTotal"), "/proc/meminfo SwapTotal")
     try:
-        free = disk_usage(workspace).free
+        free = getattr(disk_usage(workspace), "free", None)
     except OSError:
         free = None
-    facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
+    if free is not None and (type(free) is not int or free < 0):
+        facts["workspace_free_bytes"] = _fact(None, "workspace filesystem",
+                                               "free space was not a nonnegative byte count")
+    else:
+        facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
     facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
     facts["cudnn"] = package_version(runner, "libcudnn[0-9]*")
     facts["vpi"] = package_version(runner, "libnvvpi[0-9]*")
