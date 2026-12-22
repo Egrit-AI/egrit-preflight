@@ -193,16 +193,13 @@ block() {
         echo "INTERRUPTED: OCI cleanup not established; preserve state and stop" >> "$RESULTS"
         exit 4
       fi
-      if [[ "$name" == runc && "$code" != 0 ]]; then
-        echo "INTERRUPTED: CPU OCI block failed; preserve state and stop" >> "$RESULTS"
+      # 3 is the GPU helper's "needs hardware": it started nothing, or its container is confirmed gone.
+      if [[ "$code" != 0 && "$code" != 5 && ! ( "$name" == runc-gpu && "$code" == 3 ) ]]; then
+        echo "INTERRUPTED: unexpected $name exit $code; preserve state and stop" >> "$RESULTS"
         exit 4
       fi
-      if [[ "$name" == runc-gpu && "$code" != 0 && "$code" != 5 && "$code" != 3 ]]; then
-        echo "INTERRUPTED: unexpected GPU helper exit; preserve state and stop" >> "$RESULTS"
-        exit 4
-      fi
-      # Status 5 is the helper's acknowledged workload failure. Log the usual workload exit.
-      if [[ "$name" == runc-gpu && "$code" == 5 ]]; then code=1; fi
+      # Status 5 is an acknowledged workload failure with the container gone. Log the usual workload exit.
+      if [[ "$code" == 5 ]]; then code=1; fi
       rm -f -- "$HOLD" || exit 4
     fi
     if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
@@ -284,47 +281,67 @@ start_rootfs() {
 }
 
 stop_runc() {
-  # Delete the container, then ask runc whether it is gone; only "does not exist" counts. Both commands are killed
-  # if they ignore TERM (15+3 s and 3+1 s), so this ends within 22 s, inside the block's KILL_AFTER=25. The result
-  # is written to the log either way, and the state folder is left in place for anything not confirmed gone.
-  local state="$1" name="$2" code check check_code
+  # Delete the container, then establish that it is gone. runc's own "does not exist" is needed but is not enough: it
+  # says the same for an ID it never saw and for one with incomplete state. runc_gpu.py --confirm-ended adds evidence
+  # tied to this launch: its init process has ended, so the kernel has ended its whole PID namespace, and its state
+  # entry is gone. Every command is killed if it ignores TERM (12+3 s, 3+1 s and 4+1 s), so this ends within 24 s,
+  # inside the block's KILL_AFTER=25. The result is written to the log either way, and the state folder is left in
+  # place for anything not confirmed gone.
+  local bundle="$1" state="$2" name="$3" code check check_code ended
   [ -d "$state" ] || return 0
-  timeout --kill-after=3 15 runc --root "$state" delete --force "$name" >/dev/null 2>&1
+  timeout --kill-after=3 12 runc --root "$state" delete --force "$name" >/dev/null 2>&1
   code=$?
   check="$(timeout --kill-after=1 3 runc --root "$state" state "$name" 2>&1 >/dev/null)"
   check_code=$?
-  case "$check_code" in
-    0) echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2; return 4 ;;
-    1) case "$check" in
-         *"container \"$name\" does not exist"*|*"container $name does not exist"*|*"container does not exist"*) echo "runc clean-up: delete exit $code; $name is gone (confirmed by runc state)" >&2 ;;
-         *) echo "runc clean-up: delete exit $code; runc state did not answer (deletion unconfirmed): $check" >&2; return 4 ;;
-       esac ;;
-    *) echo "runc clean-up: state exit $check_code (deletion unconfirmed)" >&2; return 4 ;;
-  esac
+  if [ "$check_code" -eq 0 ]; then
+    echo "runc clean-up: delete exit $code; $name is STILL PRESENT under $state (deletion unconfirmed)" >&2
+    return 4
+  fi
+  if [ "$check_code" -ne 1 ] || [[ "$check" != *"does not exist"* ]]; then
+    echo "runc clean-up: delete exit $code; runc state did not answer, exit $check_code (deletion unconfirmed): $check" >&2
+    return 4
+  fi
+  if ended="$(timeout --kill-after=1 4 python3 "$KIT_DIR/runc_gpu.py" --confirm-ended "$bundle" "$state" "$name")"; then
+    echo "runc clean-up: delete exit $code; $name is gone (confirmed: its processes ended and its state is gone): $ended" >&2
+  else
+    echo "runc clean-up: delete exit $code; $name has no state, but its end is not established (deletion unconfirmed): $ended" >&2
+    return 4
+  fi
+}
+end_runc() {
+  local code="$1"
+  shift
+  stop_runc "$@" || exit 4
+  [ "$code" -eq 0 ] && exit 0
+  echo "the container's own exit status was $code" >&2
+  exit 5
 }
 start_runc() {
   # The same base as a rootless OCI container: runc writes its default rootless spec, the kit sets the command.
-  # On the way out, stopped or not, stop_runc deletes the container and logs whether runc confirms it is gone.
+  # On the way out, stopped or not, end_runc deletes the container and logs whether it is confirmed gone.
   local bundle="$1" state="$2" name="kit-$$"
+  mkdir -p -- "$bundle" "$state" || return 1
+  # Absolute from here on: the block changes folder, and the trap runs from there.
+  bundle="$(cd -- "$bundle" && pwd)" && state="$(cd -- "$state" && pwd)" || return 1
   trap 'exit 143' TERM INT HUP
   # The values are bound now: the trap runs after this function returns, when its locals are gone (they were empty in
   # 0.5.1, so that delete never ran; found by CI on #160).
+  # Status 5 tells the block that the workload failed and its container is confirmed gone; 4, that it is not confirmed.
   # shellcheck disable=SC2064
-  trap "stop_runc $(printf '%q %q' "$state" "$name") || exit 4" EXIT
-  mkdir -p -- "$bundle" "$state" || return 1
+  trap "end_runc \$? $(printf '%q %q %q' "$bundle" "$state" "$name")" EXIT
   cd -- "$bundle" || return 1
-  rm -f config.json
+  rm -f config.json init.pid
   runc spec --rootless || return 1
   python3 -c 'import json, sys
 spec = json.load(open(sys.argv[1]))
 spec["process"]["terminal"] = False
 spec["process"]["args"] = ["/bin/cat", "/etc/os-release"]
 json.dump(spec, open(sys.argv[1], "w"))' config.json || return 1
-  runc --root "$state" run "$name" &
+  runc --root "$state" run --pid-file init.pid "$name" &
   wait $!
 }
-export -f fetch reach unpack_rootfs start_rootfs stop_runc start_runc
-export INPUTS
+export -f fetch reach unpack_rootfs start_rootfs stop_runc end_runc start_runc
+export INPUTS KIT_DIR
 
 case "$(uname -m)" in
   aarch64|arm64) ROOTFS_PIN=rootfs-arm64 ;;

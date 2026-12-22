@@ -336,7 +336,8 @@ jobs:
           # Every assertion below ends in `|| fail ...`, so none can fail quietly (review of #160 at 3a29aa5).
           fail() { echo "FAILED: $*"; exit 1; }
           # A harmless stand-in for runc. It keeps each instance as a folder under --root, as runc does, answers
-          # `state` from that folder ("does not exist" once it is gone), and logs every call. STUB_MODE=slow: `spec`
+          # `state` from that folder ("does not exist" once it is gone, in real runc's words), records its own pid
+          # where --pid-file says, and logs every call. STUB_MODE=slow: `spec`
           # takes 2 s, a `run` with --bundle (the GPU block's) never finishes, the plain block's run is quick, and
           # `delete --force` takes 3 s and removes the instance. STUB_MODE=stuck: every run hangs, and `delete`
           # ignores TERM, never finishes and removes nothing, so no clean-up can be confirmed.
@@ -344,23 +345,25 @@ jobs:
           cat > "$stub/runc" <<'SH'
           #!/bin/bash
           echo "$*" >> "$STUB_LOG"
-          root="" bundle="."
+          root="" bundle="." pidfile=/dev/null
           args=("$@")
           name="${args[$((${#args[@]}-1))]}"
           for i in "${!args[@]}"; do
-            case "${args[$i]}" in --root) root="${args[$((i+1))]}" ;; --bundle) bundle="${args[$((i+1))]}" ;; esac
+            case "${args[$i]}" in --root) root="${args[$((i+1))]}" ;; --bundle) bundle="${args[$((i+1))]}" ;;
+              --pid-file) pidfile="${args[$((i+1))]}" ;; esac
           done
           case " $* " in
-            *" spec "*) sleep 2; printf '{"process":{"args":["sh"],"env":[]},"mounts":[]}' > "$bundle/config.json" ;;
+            *" spec "*) sleep 2; printf '{"process":{"args":["sh"],"env":[]},"mounts":[],"linux":{"namespaces":[{"type":"pid"}]}}' > "$bundle/config.json" ;;
             *" run "*)
               mkdir -p "$root/$name"
+              echo "$$" > "$pidfile"
               if [ "$STUB_MODE" = stuck ]; then exec sleep 605; fi
               case " $* " in *" --bundle "*) exec sleep 605 ;; *) rmdir "$root/$name"; echo 'VERSION_ID="22.04"' ;; esac ;;
             *" delete "*)
               if [ "$STUB_MODE" = stuck ]; then trap '' TERM; exec sleep 606; fi
               sleep 3; rmdir "$root/$name" 2>/dev/null; true ;;
             *" state "*)
-              if [ -d "$root/$name" ]; then echo '{"status":"running"}'; else echo "container \"$name\" does not exist" >&2; exit 1; fi ;;
+              if [ -d "$root/$name" ]; then echo '{"status":"running"}'; else echo 'level=error msg="container does not exist"' >&2; exit 1; fi ;;
           esac
           SH
           chmod +x "$stub/runc"
@@ -387,7 +390,7 @@ jobs:
           gpu_record "$r" > one.json.txt
           for want in '"outcome": "FAIL"' '"rehearsal": true' 'did not finish within' '"deletion": "confirmed"' \
                       '"removed": true'; do has one.json.txt "$want"; done
-          has "$r" 'runc clean-up: delete exit [0-9]*; kit-[0-9]* is gone (confirmed by runc state)'
+          has "$r" 'runc clean-up: delete exit [0-9]*; kit-[0-9]* is gone (confirmed: '
           ! grep -q "TIMED OUT" "$r" || fail "a block hit its own limit"
           no_process_left; no_instance_left "$one"
           has "$log" 'delete --force egrit-runc-gpu-'
@@ -409,9 +412,9 @@ jobs:
           no_process_left; no_instance_left "$two"
           has "$log" 'delete --force egrit-runc-gpu-'
 
-          # 3. Clean-up that fails: every run hangs and every delete ignores TERM and removes nothing. Both blocks
-          #    must kill the delete within their clean-up time, report the deletion as unconfirmed rather than done,
-          #    keep the state that finds the instance, and leave no process behind.
+          # 3. Clean-up that fails: every run hangs and every delete ignores TERM and removes nothing. The plain block
+          #    must kill the delete within its clean-up time, report the deletion as unconfirmed and stop the kit on
+          #    hold: the GPU block does not start, and neither a resume nor --clean touches the evidence.
           export STUB_MODE=stuck
           : > "$log"
           three="$RUNNER_TEMP/stop-three" && start=$(date +%s)
@@ -419,17 +422,33 @@ jobs:
           echo "failed clean-up: exit $rc after $(( $(date +%s) - start )) s"
           r="$three/results.txt"
           awk '/^=== runc /{b=1} b' "$r" | head -80
+          [ "$rc" = 4 ] || fail "an unconfirmed clean-up should stop the kit with exit 4, got $rc"
           has "$r" 'runc clean-up: delete exit 137; kit-[0-9]* is STILL PRESENT under .* (deletion unconfirmed)'
-          gpu_record "$r" > three.json.txt
-          for want in '"deletion": "unconfirmed"' '"removed": false' '"kept": \[' 'did not finish within'; do
-            has three.json.txt "$want"
+          ! grep -q '^=== runc-gpu ' "$r" || fail "a block started while the kit was on hold"
+          test -f "$three/cleanup-unconfirmed" || fail "the hold was not kept"
+          for again in "" --clean; do
+            rc=0; KIT_RESULTS="$three" bash scripts/run-kit.sh $again || rc=$?
+            [ "$rc" = 4 ] || fail "the kit ran again while on hold (exit $rc)"
           done
-          ! grep -q '"deletion": "confirmed"' three.json.txt || fail "an unconfirmed deletion was reported as done"
+          find "$three/runc-state" -mindepth 1 -maxdepth 1 -name 'kit-*' | grep -q . \
+            || fail "the state that finds the unconfirmed instance was removed"
+          no_process_left
+
+          # 4. The same for the GPU helper, called on its own because the kit no longer reaches it after a hold.
+          rc=0
+          python scripts/runc_gpu.py --rootfs "$three/bundle/rootfs" --bundle "$three/gpu-bundle" \
+            --state "$three/runc-gpu-state" --rehearse-device /dev/null --timeout 5 --kit-exit-status > four.json.txt || rc=$?
+          cat four.json.txt
+          [ "$rc" = 4 ] || fail "an unconfirmed GPU clean-up should exit 4, got $rc"
+          for want in '"deletion": "unconfirmed"' '"removed": false' '"kept": \[' 'deletion unconfirmed\|did not finish within'; do
+            has four.json.txt "$want"
+          done
+          ! grep -q '"deletion": "confirmed"' four.json.txt || fail "an unconfirmed deletion was reported as done"
           find "$three/runc-gpu-state" -mindepth 1 -maxdepth 1 -name 'egrit-runc-gpu-*' | grep -q . \
             || fail "the state that finds the unconfirmed instance was removed"
           test -f "$three/gpu-bundle/config.json" || fail "the spec was not kept as evidence"
           no_process_left
-          echo "all three: no process left; a confirmed deletion removed everything; an unconfirmed one kept its state"
+          echo "all four: no process left; a confirmed deletion removed everything; an unconfirmed one kept its state"
       - name: Rehearse a board that allows almost nothing
         # A container with every capability dropped, no new privileges, a small /dev/shm, an unprivileged user and
         # a Docker address nobody answers: the kit must still finish, time nothing out and clean up after itself.
