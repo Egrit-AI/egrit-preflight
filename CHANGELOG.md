@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Board kit: a container's deletion is confirmed only on evidence tied to that launch: its init process, recorded by
+  `runc run --pid-file`, has ended (so the kernel has ended its whole PID namespace) and runc holds no state for its
+  ID. runc 1.5.3 says "container does not exist" for an unknown ID and for incomplete state alike, and `delete
+  --force` can exit 0 with the processes still running, so its words alone no longer count. An unconfirmed clean-up
+  now stops the kit with exit 4 and a `cleanup-unconfirmed` marker that refuses a resume and `--clean`. Hosted and
+  synthetic checks only; no Jetson result (#193).
 - `device --inventory`: a CPU gap in `clocks_locked` reads `cpu0 absent`, not `cpu cpu0 absent`. The README's device
   section says how to check by hand whether a newly created file survives a reconnect (#115).
 

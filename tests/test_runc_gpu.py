@@ -218,6 +218,89 @@ class RunTests(unittest.TestCase):
         self.assertEqual(json.loads(code.stdout)["outcome"], "REQUIRES_HARDWARE")
 
 
+# What `runc spec --rootless` gives, as far as the clean-up reads it, and what runc 1.5.3 says of any ID it cannot load.
+SPEC = json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": [],
+                   "linux": {"namespaces": [{"type": "pid"}, {"type": "mount"}, {"type": "user"}]}})
+ABSENT = 'time="2026-12-08T22:51:05Z" level=error msg="container does not exist"'
+
+
+def ended_pid():
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+class ConfirmEndedTests(unittest.TestCase):
+    """runc's "does not exist" and a delete that exits 0 are both given for a container that is still running."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.bundle, self.state = self.tmp / "bundle", self.tmp / "state"
+        self.bundle.mkdir()
+        self.state.mkdir()
+        (self.bundle / "config.json").write_text(SPEC)
+        (self.bundle / runc_gpu.PID_FILE).write_text(str(ended_pid()))
+
+    def ask(self):
+        return runc_gpu.confirm_ended(self.bundle, self.state, "c1", attempts=2, pause=0)
+
+    def test_all_three_facts_confirm(self):
+        self.assertTrue(self.ask()["confirmed"])
+
+    def test_no_or_malformed_pid_is_not_evidence(self):
+        for text in (None, "", "0", "-1", "12x", "1 2"):
+            with self.subTest(text=text):
+                path = self.bundle / runc_gpu.PID_FILE
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                self.assertFalse(self.ask()["confirmed"])
+
+    def test_a_spec_without_its_own_pid_namespace_is_not_evidence(self):
+        for namespaces in ([], [{"type": "mount"}], [{"type": "pid", "path": "/proc/1/ns/pid"}], None, ["pid"]):
+            with self.subTest(namespaces=namespaces):
+                (self.bundle / "config.json").write_text(json.dumps({"linux": {"namespaces": namespaces}}))
+                self.assertFalse(self.ask()["confirmed"])
+        (self.bundle / "config.json").unlink()
+        self.assertFalse(self.ask()["confirmed"])
+
+    def test_leftover_or_unreadable_state_is_not_absence(self):
+        (self.state / "c1").mkdir()
+        self.assertFalse(self.ask()["confirmed"])
+        (self.state / "c1").rmdir()
+        self.state.rmdir()
+        self.assertFalse(self.ask()["confirmed"])
+
+    def test_a_live_init_is_never_confirmed(self):
+        with mock.patch.object(runc_gpu, "init_ended", return_value=False):
+            self.assertFalse(self.ask()["confirmed"])
+        with mock.patch.object(runc_gpu, "init_ended", return_value=None):
+            self.assertFalse(self.ask()["confirmed"])
+
+    def test_init_is_told_from_a_reused_pid_by_its_namespace(self):
+        for status, expected in (("NSpid:\t4242\t1\n", False), ("NSpid:\t4242\n", True),
+                                 ("NSpid:\t4242\t7\n", True), ("Name:\tx\n", None), ("NSpid:\tx\n", None)):
+            for kill in (None, PermissionError()):
+                with self.subTest(status=status, kill=kill), \
+                        mock.patch.object(runc_gpu.os, "kill", side_effect=kill), \
+                        mock.patch.object(runc_gpu.Path, "read_text", return_value="Name:\tx\n" + status):
+                    self.assertIs(runc_gpu.init_ended(4242), expected)
+        with mock.patch.object(runc_gpu.os, "kill"), \
+                mock.patch.object(runc_gpu.Path, "read_text", side_effect=OSError("hidden")):
+            self.assertIsNone(runc_gpu.init_ended(4242))
+
+    def test_the_command_the_kit_calls(self):
+        def call(*argv):
+            return subprocess.run([sys.executable, str(ROOT / "scripts/runc_gpu.py"), "--confirm-ended", *argv],
+                                  capture_output=True, text=True)
+        gone = call(str(self.bundle), str(self.state), "c1")
+        self.assertEqual((gone.returncode, json.loads(gone.stdout)["confirmed"]), (0, True))
+        (self.state / "c1").mkdir()
+        self.assertEqual(call(str(self.bundle), str(self.state), "c1").returncode, 4)
+        self.assertEqual(call(str(self.bundle)).returncode, 2)
+
+
 class FolderTests(unittest.TestCase):
     """--bundle and --state belong to the caller until this tool creates them (review of #149 at 13a1fc9)."""
 
@@ -233,6 +316,11 @@ class FolderTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.calls = []
+        self.init_pid = ended_pid()
+
+    def record_init(self, argv):
+        if self.init_pid is not None:
+            Path(argv[argv.index("--pid-file") + 1]).write_text(str(self.init_pid))
 
     def runner(self, run_result=None, delete_code=0, delete_raises=None, delete_removes=None, state_raises=None):
         """A stand-in runc. `runc state` answers from the folder runc keeps per container under --root, so a delete
@@ -242,10 +330,11 @@ class FolderTests(unittest.TestCase):
             self.calls.append(argv)
             if argv[1] == "spec":
                 (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
-                    json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+                    SPEC)
                 return done()
             if "run" in argv:
                 (self.state / argv[-1]).mkdir()  # runc keeps a container's state under --root
+                self.record_init(argv)
                 if run_result is None:
                     raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
                 return run_result
@@ -260,7 +349,7 @@ class FolderTests(unittest.TestCase):
                     raise state_raises
                 if (self.state / argv[-1]).exists():
                     return done('{"status": "running"}')
-                return done(returncode=1, stderr=f'container "{argv[-1]}" does not exist')
+                return done(returncode=1, stderr=ABSENT)
             raise AssertionError(argv)
         return fake
 
@@ -297,10 +386,55 @@ class FolderTests(unittest.TestCase):
         (self.tmp / "sentinel").write_text("beside, not inside")
         record = self.go(self.runner(done('{"error": "libcuda.so.1: cannot open"}', 2)))
         self.assertEqual(record["outcome"], "REQUIRES_HARDWARE")
-        self.assertEqual(record["cleanup"], {"removed": True, "kept": [], "problem": None})
+        self.assertTrue(record["cleanup"]["removed"])
+        self.assertEqual(record["cleanup"]["deletion"], "confirmed")
         self.assertFalse(self.bundle.exists())
         self.assertFalse(self.state.exists())
         self.assertEqual((self.tmp / "sentinel").read_text(), "beside, not inside")
+
+    def test_normal_return_with_surviving_container_is_unconfirmed(self):
+        record = self.go(self.runner(done('{"init": 0, "device_count": 1}'), delete_removes=False))
+        self.assertEqual(record["outcome"], "UNKNOWN")
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+        self.assertTrue((self.bundle / "config.json").exists())
+
+    def test_error_return_still_checks_oci_state(self):
+        record = self.go(self.runner(done('{"error": "x"}', 2), delete_removes=False))
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(any("state" in call for call in self.calls))
+
+    def test_ambiguous_absence_is_not_confirmation(self):
+        fake = self.runner(done('{"error": "x"}', 2))
+        def ambiguous(argv, **kwargs):
+            if "state" in argv:
+                return done(returncode=1, stderr="state directory does not exist")
+            return fake(argv, **kwargs)
+        record = self.go(ambiguous)
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+
+    def test_runc_saying_gone_is_not_enough_while_the_init_may_live(self):
+        """runc 1.5.3 deletes incomplete state, exits 0 and then says "does not exist", with the processes alive."""
+        for case in ("no pid recorded", "init alive"):
+            with self.subTest(case=case), \
+                    mock.patch.object(runc_gpu, "init_ended", return_value=False), \
+                    mock.patch.object(runc_gpu.time, "sleep"):
+                self.init_pid = None if case == "no pid recorded" else 4242
+                record = self.go(self.runner(done('{"init": 0, "device_count": 1}')))
+                self.assertEqual(record["outcome"], "UNKNOWN")
+                self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+                self.assertTrue(self.state.is_dir())
+                self.assertTrue((self.bundle / "config.json").exists())
+                __import__("shutil").rmtree(self.bundle)
+                __import__("shutil").rmtree(self.state)
+
+    def test_malformed_probe_result_still_checks_cleanup(self):
+        # Force the interpretation path to fail after a launch.
+        with mock.patch.object(runc_gpu, "judge", side_effect=TypeError("bad probe")):
+            record = self.go(self.runner(done("{}")))
+        self.assertEqual(record["cleanup"]["deletion"], "confirmed")
+        self.assertEqual(record["outcome"], "UNKNOWN")
 
     def test_keep_leaves_both(self):
         record = self.go(self.runner(done('{"error": "x"}', 2)), keep=True)
@@ -365,6 +499,7 @@ class TimeBoundTests(unittest.TestCase):
     """--deadline bounds the whole run and keeps a clean-up reserve (Egrit #3540 review)."""
 
     setUp = FolderTests.setUp
+    record_init = FolderTests.record_init
 
     def clocked_runner(self, *, hang=(), stop_on=None, delete_takes=0.0):
         """Every step listed in `hang` uses its whole timeout; the clock moves by what each step took."""
@@ -374,6 +509,8 @@ class TimeBoundTests(unittest.TestCase):
             self.calls.append(argv)
             step = "spec" if argv[1] == "spec" else next(s for s in ("run", "delete", "state") if s in argv)
             self.timeouts.append((step, kwargs.get("timeout")))
+            if step == "run":
+                self.record_init(argv)
             if step == stop_on:
                 raise runc_gpu.Stopped()
             if step in hang:
@@ -381,7 +518,7 @@ class TimeBoundTests(unittest.TestCase):
                 raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
             if step == "spec":
                 (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
-                    json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+                    SPEC)
                 return done()
             if step == "run":
                 (self.state / argv[-1]).mkdir()
@@ -390,7 +527,7 @@ class TimeBoundTests(unittest.TestCase):
                 self.now[0] += 1.0
                 if (self.state / argv[-1]).exists():
                     return done('{"status": "running"}')
-                return done(returncode=1, stderr=f'container "{argv[-1]}" does not exist')
+                return done(returncode=1, stderr=ABSENT)
             self.now[0] += delete_takes
             if (self.state / argv[-1]).exists():
                 (self.state / argv[-1]).rmdir()
@@ -412,6 +549,19 @@ class TimeBoundTests(unittest.TestCase):
         self.assertLessEqual(sum(t for s, t in self.timeouts if s in ("delete", "state")), runc_gpu.CLEANUP_RESERVE)
         self.assertLessEqual(self.now[0], 110.0)
 
+    def test_cleanup_uses_remaining_absolute_budget(self):
+        fake = self.clocked_runner()
+        def late_run(argv, **kwargs):
+            result = fake(argv, **kwargs)
+            if "run" in argv:
+                self.now[0] = 105.0
+            return result
+        record = self.go_clocked(late_run)
+        self.assertEqual(record["cleanup"]["deletion"], "unconfirmed")
+        self.assertTrue(self.state.is_dir())
+        self.assertNotIn("delete", dict(self.timeouts))
+        self.assertNotIn("state", dict(self.timeouts))
+
     def test_a_step_never_gets_more_than_is_left(self):
         start = [0.0]
         budget = runc_gpu.Budget(110.0, clock=lambda: start[0])
@@ -426,7 +576,7 @@ class TimeBoundTests(unittest.TestCase):
         def slow_spec(argv, **kwargs):
             self.calls.append(argv)
             (Path(argv[argv.index("--bundle") + 1]) / "config.json").write_text(
-                json.dumps({"process": {"args": ["sh"], "env": []}, "mounts": []}))
+                SPEC)
             self.now[0] += 85.0  # spec returned, but the run would start inside the reserve
             return done()
         self.now = [0.0]
@@ -452,6 +602,16 @@ class TimeBoundTests(unittest.TestCase):
         self.assertEqual([s for s, _ in self.timeouts], ["spec", "run", "delete", "state"])
         self.assertLessEqual(dict(self.timeouts)["delete"] + dict(self.timeouts)["state"], runc_gpu.CLEANUP_RESERVE)
         self.assertTrue(record["cleanup"]["removed"])
+
+    def test_kit_distinguishes_acknowledged_failure_from_interpreter_error(self):
+        argv = ["--rootfs", "x", "--bundle", "y", "--state", "z"]
+        for launched, deletion, expected in [(True, "confirmed", 5), (True, "unconfirmed", 4),
+                                              (False, None, 5)]:
+            record = {"launch_attempted": launched, "cleanup": {"deletion": deletion}, "outcome": "FAIL"}
+            with self.subTest(record=record), mock.patch.object(runc_gpu, "run", return_value=record), \
+                    mock.patch("signal.signal"), mock.patch("builtins.print"):
+                self.assertEqual(runc_gpu.main(argv + ["--kit-exit-status"]), expected)
+                self.assertEqual(runc_gpu.main(argv), 4 if expected == 4 else 1)
 
     def test_a_deadline_inside_the_reserve_is_refused(self):
         with self.assertRaises(SystemExit):

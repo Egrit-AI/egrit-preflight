@@ -28,6 +28,12 @@ for clean-up: library discovery, `runc spec` and `runc run` each get at most the
 before that reserve, and a step that would start with nothing left is not started. If the container was started and
 did not finish, `runc delete --force` gets the reserve. A SIGTERM (as the kit's block timeout sends) is handled the same
 way: the named container is deleted within the reserve before the tool exits, and the record says it was stopped.
+
+A deletion is confirmed only on evidence bound to this launch, never on runc's words alone: runc gives the same
+"container does not exist" for an ID it never saw and for one whose state is incomplete, and `delete --force` can
+return 0 without signalling anything. See `confirm_ended`. The board kit's plain runc block asks the same question with
+
+    python3 runc_gpu.py --confirm-ended BUNDLE STATE NAME        (exit 0 confirmed, 4 not confirmed)
 """
 
 import argparse
@@ -44,6 +50,7 @@ import time
 from pathlib import Path
 
 SCHEMA = "runc-gpu/1"
+PID_FILE = "init.pid"  # in the bundle: the container's init process, written by `runc run --pid-file`
 CLEANUP_RESERVE = 30.0  # seconds held back from --deadline for `runc delete --force` and removing the folders
 
 
@@ -60,7 +67,8 @@ class Budget:
 
     def __init__(self, deadline, clock=time.monotonic):
         self.clock = clock
-        self.end = clock() + deadline - CLEANUP_RESERVE
+        self.hard_end = clock() + deadline
+        self.end = self.hard_end - CLEANUP_RESERVE
 
     def limit(self, own, step):
         left = self.end - self.clock()
@@ -228,6 +236,66 @@ def judge(completed, *, rehearsal):
     return "FAIL", reported, "The CUDA driver loaded but did not initialise or count a device."
 
 
+def init_ended(pid):
+    """Whether the container's init process, by the pid runc recorded at launch, has ended. None: cannot tell."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass  # it exists, under another user
+    # Something has that pid. A container's init is process 1 of a nested PID namespace for its whole life, so a
+    # process that is not has only been given the number since.
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return None  # ended this moment, or hidden from us
+    found = re.search(r"^NSpid:((?:[ \t]+[0-9]+)+)[ \t]*$", status, re.M)
+    if not found:
+        return None
+    ids = found.group(1).split()
+    return not (len(ids) > 1 and ids[-1] == "1")
+
+
+def confirm_ended(bundle, state, name, *, attempts=10, pause=0.2):
+    """Independent evidence that the container launched as `name` is gone. Returns {"confirmed": bool, ...}.
+
+    Three facts, none of them runc's diagnostics:
+    - the spec gave the container a PID namespace of its own, so when its init ends the kernel has already killed
+      every other process in it, including any that left the process group or session;
+    - the init process runc recorded in this launch's own pid file has ended;
+    - runc holds nothing for this ID under this state root.
+    A missing or unreadable input is not evidence: it leaves the answer unconfirmed.
+    """
+    bundle, state = Path(bundle), Path(state)
+    evidence = {"confirmed": False, "own_pid_namespace": False, "init_pid": None, "init_ended": None,
+                "state_entry_absent": None}
+    try:
+        namespaces = json.loads((bundle / "config.json").read_text())["linux"]["namespaces"]
+        evidence["own_pid_namespace"] = any(n.get("type") == "pid" and not n.get("path") for n in namespaces)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    try:
+        text = (bundle / PID_FILE).read_text().strip()
+        if re.fullmatch(r"[1-9][0-9]{0,9}", text):
+            evidence["init_pid"] = int(text)
+    except (OSError, ValueError):
+        pass
+    try:
+        evidence["state_entry_absent"] = name not in os.listdir(state)
+    except OSError:
+        pass
+    if evidence["init_pid"] is not None:
+        for attempt in range(attempts):
+            evidence["init_ended"] = init_ended(evidence["init_pid"])
+            if evidence["init_ended"]:
+                break
+            if attempt + 1 < attempts:
+                time.sleep(pause)
+    evidence["confirmed"] = all(evidence[k] is True for k in ("own_pid_namespace", "init_ended", "state_entry_absent"))
+    return evidence
+
+
 def _cleanup(bundle, state, spec_path, *, keep):
     """Remove the spec and the two folders this run created. A failure is reported, never ignored."""
     if keep:
@@ -235,6 +303,7 @@ def _cleanup(bundle, state, spec_path, *, keep):
     problems = []
     try:
         spec_path.unlink(missing_ok=True)
+        (bundle / PID_FILE).unlink(missing_ok=True)
         bundle.rmdir()
     except OSError as exc:
         problems.append(f"{bundle}: {exc}")
@@ -249,7 +318,8 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
     budget = Budget(args.deadline, clock)
     record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "rehearsal": False,
               "scope": SCOPE, "rootfs": str(args.rootfs), "devices": [], "driver_dirs": [], "interpreter": None,
-              "deadline_s": args.deadline, "cleanup_reserve_s": CLEANUP_RESERVE}
+              "deadline_s": args.deadline, "cleanup_reserve_s": CLEANUP_RESERVE,
+              "launch_attempted": False}
     devices = gpu_devices(args.dev)
     if not devices and not args.rehearse_device:
         return {**record, "outcome": "REQUIRES_HARDWARE", "available_when": "a GPU device node exists under /dev",
@@ -305,58 +375,79 @@ def run(args, *, runner=subprocess.run, clock=time.monotonic):
         spec_path.write_text(json.dumps(spec, indent=1))
         run_limit = budget.limit(args.timeout, "runc run")
         started = True
-        completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), name],
+        record["launch_attempted"] = True
+        completed = runner(["runc", "--root", str(state), "run", "--bundle", str(bundle), "--pid-file",
+                            str(bundle / PID_FILE), name],
                            capture_output=True, text=True, timeout=run_limit)
-    except (subprocess.TimeoutExpired, OutOfTime, Stopped) as exc:
+    except (subprocess.TimeoutExpired, OutOfTime, Stopped, OSError) as exc:
         if isinstance(exc, Stopped):
             failed = {**record, "outcome": "UNKNOWN", "stopped": True,
                       "reason": "Stopped by a signal; the container was deleted within the clean-up reserve "
                                 "if cleanup.deletion says confirmed."}
         elif isinstance(exc, OutOfTime):
             failed = {**record, "reason": f"Out of time: {exc}."}
+        elif isinstance(exc, OSError):
+            failed = {**record, "reason": f"Runtime operation failed: {exc}"}
         elif started:
             failed = {**record, "outcome": "FAIL", "reason": f"The container did not finish within {exc.timeout:g} s."}
         else:
             failed = {**record, "reason": f"runc spec did not finish within {exc.timeout:g} s."}
         if not started:
             return {**failed, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
-        return {**failed, "cleanup": _delete_then_clean(runner, bundle, state, spec_path, name, keep=args.keep)}
-    # `runc run` returned, so the container has exited and runc has removed it. A stop that lands from here on only
-    # cuts the judging short; the folders are still removed.
+        return {**failed, "cleanup": _delete_then_clean(runner, bundle, state, spec_path, name, keep=args.keep, budget=budget)}
+    # A returned runtime command is not proof of OCI absence. Verify before removing state.
     try:
         outcome, reported, summary = judge(completed, rehearsal=record["rehearsal"])
         result = {**record, "outcome": outcome, "probe_reported": reported, "summary": summary,
                   "exit_status": completed.returncode, "stderr": completed.stderr.strip()[-2000:]}
-    except Stopped:
-        result = {**record, "stopped": True, "reason": "Stopped by a signal after the container had exited."}
-    return {**result, "cleanup": _cleanup(bundle, state, spec_path, keep=args.keep)}
+    except (Stopped, TypeError, ValueError, AttributeError) as exc:
+        result = {**record, "reason": f"Could not interpret runtime result: {type(exc).__name__}"}
+    cleanup = _delete_then_clean(runner, bundle, state, spec_path, name, keep=args.keep, budget=budget)
+    if cleanup["deletion"] != "confirmed":
+        result = {**result, "probe_outcome": result["outcome"], "outcome": "UNKNOWN",
+                  "reason": "OCI deletion unconfirmed; stop and preserve state."}
+    return {**result, "cleanup": cleanup}
 
 
-def _delete_then_clean(runner, bundle, state, spec_path, name, *, keep):
+def _delete_then_clean(runner, bundle, state, spec_path, name, *, keep, budget):
     """A container was started and did not finish: delete it, confirm it is gone, and only then remove the folders.
 
-    The exit status of `runc delete` is not taken as proof. `runc state` is asked afterwards, and only its answer
-    that the container does not exist counts. Anything else leaves the deletion unconfirmed, and the state folder
-    (which is how the container is found again) and the spec are kept as evidence. Both steps fit in the reserve.
+    The exit status of `runc delete` is not taken as proof. `runc state` must then say the container does not exist,
+    and `confirm_ended` must find that its processes have ended and its state is gone. Anything else leaves the
+    deletion unconfirmed, and the state folder (which is how the container is found again), the spec and the pid file
+    are kept as evidence. All steps fit in the reserve.
     """
-    evidence = {"delete": None, "state_check": None}
+    evidence = {"delete": None, "state_check": None, "ended": None}
+    end = min(budget.hard_end, budget.clock() + CLEANUP_RESERVE)
+
+    def remaining(cap, reserve):
+        left = min(cap, end - budget.clock() - reserve)
+        if left <= 0:
+            raise OutOfTime("cleanup deadline exhausted")
+        return left
     try:
         deleted = runner(["runc", "--root", str(state), "delete", "--force", name], capture_output=True,
-                         text=True, timeout=CLEANUP_RESERVE - 12)
+                         text=True, timeout=remaining(CLEANUP_RESERVE - 12, 12))
         evidence["delete"] = {"exit": deleted.returncode, "stderr": deleted.stderr.strip()[-500:]}
-    except (subprocess.TimeoutExpired, OSError, Stopped) as exc:
+    except (subprocess.TimeoutExpired, OSError, Stopped, OutOfTime) as exc:
         evidence["delete"] = {"error": str(exc) or type(exc).__name__}
     try:
-        checked = runner(["runc", "--root", str(state), "state", name], capture_output=True, text=True, timeout=5)
+        checked = runner(["runc", "--root", str(state), "state", name], capture_output=True, text=True, timeout=remaining(5, 7))
         evidence["state_check"] = {"exit": checked.returncode, "stderr": checked.stderr.strip()[-500:]}
-        gone = checked.returncode != 0 and "does not exist" in checked.stderr
-    except (subprocess.TimeoutExpired, OSError, Stopped) as exc:
+        # Necessary, not sufficient: real runc does not name the container here.
+        gone = checked.returncode == 1 and re.search(
+            r'\bcontainer (?:\\?"?' + re.escape(name) + r'\\?"? )?does not exist', checked.stderr) is not None
+        if gone:
+            remaining(1, 3)
+            evidence["ended"] = confirm_ended(bundle, state, name)
+            gone = evidence["ended"]["confirmed"]
+    except (subprocess.TimeoutExpired, OSError, Stopped, OutOfTime) as exc:
         evidence["state_check"] = {"error": str(exc) or type(exc).__name__}
         gone = False
     if not gone:
         # The container may still exist: keep its state and spec so that it can be found and removed by hand.
         return {"removed": False, "deletion": "unconfirmed", "evidence": evidence, "kept": [str(bundle), str(state)],
-                "problem": f"runc did not confirm that {name} is gone after delete --force",
+                "problem": f"it was not confirmed that {name} is gone after delete --force",
                 "next": f"runc --root {state} delete --force {name}; then runc --root {state} state {name}"}
     return {**_cleanup(bundle, state, spec_path, keep=keep), "deletion": "confirmed", "evidence": evidence}
 
@@ -369,6 +460,14 @@ def _on_signal(signum, frame):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--confirm-ended"]:
+        if len(argv) != 4:
+            print("usage: runc_gpu.py --confirm-ended BUNDLE STATE NAME", file=sys.stderr)
+            return 2
+        evidence = confirm_ended(*argv[1:])
+        print(json.dumps(evidence))
+        return 0 if evidence["confirmed"] else 4
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--rootfs", required=True, help="an unpacked base image, as the kit's unpack-rootfs leaves it")
     parser.add_argument("--bundle", required=True, help="a new folder for the OCI spec; refused if it exists")
@@ -379,6 +478,8 @@ def main(argv=None):
     parser.add_argument("--deadline", type=float, default=110.0,
                         help="the most the whole run may take, its last 30 s held back for clean-up")
     parser.add_argument("--keep", action="store_true", help="leave the spec and state for inspection")
+    parser.add_argument("--kit-exit-status", action="store_true",
+                        help="use status 5 for a workload failure after confirmed cleanup or no launch")
     args = parser.parse_args(argv)
     if args.deadline <= CLEANUP_RESERVE:
         parser.error(f"--deadline must be more than the {CLEANUP_RESERVE:.0f} s clean-up reserve")
@@ -391,7 +492,14 @@ def main(argv=None):
         record = {"schema_version": SCHEMA, "outcome": "UNKNOWN", "hardware_verified": False, "stopped": True,
                   "reason": "Stopped by a signal outside the container's run; see the folders named in the kit log."}
     print(json.dumps(record, indent=1))
-    return 0 if record["outcome"] == "PASS" else (3 if record["outcome"] == "REQUIRES_HARDWARE" else 1)
+    if not (record.get("cleanup", {}).get("deletion") == "confirmed"
+            or record.get("launch_attempted") is False):
+        return 4
+    if record["outcome"] == "PASS":
+        return 0
+    if record["outcome"] == "REQUIRES_HARDWARE":
+        return 3
+    return 5 if args.kit_exit_status else 1
 
 
 if __name__ == "__main__":
