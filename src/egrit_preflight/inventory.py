@@ -9,7 +9,7 @@ from pathlib import Path
 from . import safe
 from .carrier import collect_carrier_discovery
 from .context import collect_context
-from .device import RUNTIME_PACKAGES, inspect_device, package_version
+from .device import RUNTIME_PACKAGES, inspect_device, runtime_version
 from .envid import environment, scope_facts
 from .nix import collect_nix_capability, read_os_release
 from .runner import run
@@ -85,7 +85,7 @@ def _opencv_build(runner):
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
                       check_sudo=False, context_hooks=None, check_network=False, flake_lock_path=None, closure_path=None):
-    runtimes = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
+    runtimes = {key: runtime_version(runner, key, root) for key in RUNTIME_PACKAGES}
     record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
         "architecture": _fact(record["architecture"], "platform.machine"),
@@ -118,8 +118,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     else:
         facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
     facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
-    facts["cudnn"] = package_version(runner, "libcudnn[0-9]*")
-    facts["vpi"] = package_version(runner, "libnvvpi[0-9]*")
+    facts["cudnn"] = runtime_version(runner, "cudnn", root)
+    facts["vpi"] = runtime_version(runner, "vpi", root)
     facts["opencv_version"], facts["opencv_cuda_build"] = _opencv_build(runner)
     mode = runner(["nvpmodel", "-q"], timeout=5)
     mode_value = None

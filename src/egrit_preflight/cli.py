@@ -935,6 +935,9 @@ def _run(args, out, err, hooks):
                     elif isinstance(value, (dict, list)):
                         value = json.dumps(value)
                     print(safe.clean(f"{name}: {value}"), file=out)
+                    if fact.get("basis"):
+                        print(safe.clean(f"    from {fact['source']}, not a package record"
+                                         + ("; partial version" if fact.get("partial") else "")), file=out)
                     if fact.get("scope_reason"):
                         print(safe.clean(f"    scope: {fact['scope']} ({fact['scope_reason']})"), file=out)
                 print(record["inventory"]["scope"], file=out)

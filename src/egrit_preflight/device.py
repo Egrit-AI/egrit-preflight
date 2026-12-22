@@ -4,6 +4,7 @@ import platform
 import re
 from pathlib import Path
 
+from .libversions import ABSENT, library_version
 from .runner import run
 
 
@@ -11,6 +12,7 @@ JETPACK = re.compile(r"(?:unknown|install|hold|deinstall|purge) ok installed\t"
                      r"(?:(?P<epoch>[0-9]+):)?(?P<numeric>[0-9]+(?:\.[0-9]+)*)"
                      r"(?P<suffix>[-+][0-9A-Za-z.+~:-]+)?(?:\r?\n)?")
 RUNTIME_PACKAGES = {"cuda": "cuda-cudart-*", "tensorrt": "libnvinfer[0-9]*"}
+LIBRARY_PACKAGES = {**RUNTIME_PACKAGES, "cudnn": "libcudnn[0-9]*", "vpi": "libnvvpi[0-9]*"}
 
 
 def jetpack_package_complete(package):
@@ -40,6 +42,8 @@ def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
     result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
+    if getattr(result, "not_found", False) is True:
+        return {"value": None, "source": source, "status": "unknown", "reason": ABSENT}
     if result.returncode or result.timed_out or result.truncated:
         return {"value": None, "source": source, "status": "unknown",
                 "reason": "package query failed, timed out or was truncated"}
@@ -79,6 +83,12 @@ def package_version(runner, pattern):
             "reason": None if value is not None else "no installed version or multiple installed versions"}
 
 
+def runtime_version(runner, key, root=Path("/")):
+    """The package record's version; only where dpkg-query is not present, what the library or CUDA files state."""
+    fact = package_version(runner, LIBRARY_PACKAGES[key])
+    return library_version(key, root) if fact["reason"] == ABSENT else fact
+
+
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
     try:
         with release_file.open(encoding="ascii", errors="replace") as stream:
@@ -94,10 +104,11 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     # The CUDA runtime and TensorRT library package versions (#123), so `image --target` can compare them. The record
     # stays declared: image grades a target's runtimes as declared values, at major version.
     if runtime_facts is None:
-        runtime_facts = {key: package_version(runner, pattern) for key, pattern in RUNTIME_PACKAGES.items()}
+        runtime_facts = {key: runtime_version(runner, key) for key in RUNTIME_PACKAGES}
     return {"name": "Local software inventory", "status": "declared",
             "architecture": platform.machine() or None,
             "software": {"jetpack": jetpack, "jetson_linux": l4t},
             "runtimes": {key: fact["value"] for key, fact in runtime_facts.items()},
-            "runtime_sources": {key: {"source": fact["source"], "status": fact["status"], "reason": fact["reason"]}
+            "runtime_sources": {key: {name: fact[name] for name in ("source", "status", "reason", "basis", "partial")
+                                      if name in fact}
                                 for key, fact in runtime_facts.items()}}
