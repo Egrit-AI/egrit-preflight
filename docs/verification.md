@@ -192,6 +192,32 @@ ran the probe. Its `runc-gpu/1` record reported `REQUIRES_HARDWARE`,
 rehearsal. No GPU was queried. This is a historical diagnostic result only;
 it does not qualify a release or establish that the route works on a Jetson.
 
+## Published 0.7.0 kit and wheel fetched and checked (2026-12-20)
+
+The tag `v0.7.0` is on `37f656bbe3d345fd88c8b2565898c2628a1defc2`. Its
+[Release run](https://github.com/Egrit-AI/egrit-preflight/actions/runs/50677575164)
+rebuilt the wheel and the kit at the recorded epoch, matched both hashes in
+`docs/releases/v0.7.0.md`, and published to GitHub and PyPI.
+
+- **Kit, hosted Linux.** Both jobs of
+  [run 50677746957](https://github.com/Egrit-AI/egrit-preflight/actions/runs/50677746957)
+  ("Rehearse the published board kit", version 0.7.0, x86_64 and native
+  arm64) downloaded `egrit-preflight-kit-0.7.0.tar` from the GitHub release,
+  matched the kit hash and the hash of the wheel inside it, ran `run-kit.sh`
+  with `KIT_OFFLINE=1`, and verified the results in a fresh receiver
+  directory. The workflow and `scripts/rehearse_kit.sh` came from `main` at
+  `926465068765db0d4cb58f9376d77159d1515b03`; the kit came from the release.
+- **Wheel, from PyPI.** On one arm64 macOS machine with Python 3.12,
+  `pip download --no-deps egrit-preflight==0.7.0` fetched a wheel whose
+  SHA-256 is the `- Wheel SHA-256:` line of the release notes. Installed with
+  `--no-index --no-deps` into a new virtual environment, and separately run
+  unpacked with `PYTHONPATH`, it printed `egrit-preflight 0.7.0`. PyPI's own
+  record of the file gives the same hash.
+
+This is a rehearsal on hosted runners and a download check. No Jetson, GPU
+or Docker run is part of it. The README's `pipx`, `uv tool install` and
+`uvx` commands were not run with the 0.7.0 pin.
+
 ## Unit-only CI on Linux and macOS (2026-12-08)
 
 Both jobs in [run 48065249283](https://github.com/Egrit-AI/egrit-preflight/actions/runs/48065249283)

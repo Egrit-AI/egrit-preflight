@@ -90,8 +90,14 @@ def parse_mountinfo(text):
 
 
 def _read_only_block(mount):
-    return ("ro" in mount["options"] and mount["fstype"] in BLOCK_FILESYSTEMS
-            and mount["source"].startswith("/dev/") and mount["root"] != "/")
+    options = mount["options"]
+    # This is the per-mount access mode, not the superblock's separate mode.
+    # Contradictory, repeated or empty option fields cannot attest a read-only
+    # bind, and incomplete root/device spellings cannot attest its source.
+    return (options.count("ro") == 1 and "rw" not in options and all(options)
+            and mount["fstype"] in BLOCK_FILESYSTEMS
+            and mount["source"].startswith("/dev/") and mount["source"] != "/dev/"
+            and mount["root"].startswith("/") and mount["root"] != "/")
 
 
 def mount_evidence(root=Path("/")):
