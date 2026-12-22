@@ -2,11 +2,11 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Version 0.5.2.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
+**Version 0.7.0.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
 change it), `capture` writes one bundle of results that can leave a machine with no export path, `engine --record`
 writes the build record where the engine is built, and a board kit that assumes no Docker is published beside the
 wheel. The
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.5.2.md) name the qualified wheel and kit.
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.7.0.md) name the qualified wheel and kit.
 
 The CLI works and is tested, including real linux/arm64 container runs in CI. **It has now run on Jetson hardware**:
 on 2026-12-04, the published 0.3.0 and 0.4.0 wheels ran on a hosted Jetson Orin Nano developer kit (Jetson Linux
@@ -86,6 +86,19 @@ the wheel and determine what the release supports.
 
 The `pack` and `verify` commands are in 0.3.0 and later; 0.2.1 and earlier have
 neither. Signature verification needs the optional `verify` extra.
+
+### Quick install with pipx or uv
+
+On a machine that can reach PyPI, pipx or uv installs the command in its own environment. Pin the version:
+
+```sh
+pipx install "egrit-preflight==0.7.0"
+uv tool install "egrit-preflight==0.7.0"
+```
+
+To run it once without installing, use `uvx --from "egrit-preflight==0.7.0" egrit-preflight doctor`.
+
+These routes trust PyPI's copy. To check the wheel's digest yourself, or to carry it to a machine with no network, use the steps below. With the 0.6.0 pin, all three commands printed `egrit-preflight 0.6.0` on 2026-12-18, on x86_64 Linux with pipx 1.21.8 and uv 0.14.0. They have not been run again with the 0.7.0 pin, and have not been run on a Jetson.
 
 ### Verify the wheel
 
@@ -214,6 +227,9 @@ Expected: `[PASS] smoke.arch: linux/arm64 container ran the 'arch' test (prints 
 Where this fits in a build-to-device process, what to do with each outcome, and how to use it in CI:
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md).
 The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/report-contract.md).
+How `pipeline` compares a digest-pinned application declaration with independently supplied facts, offline, and
+what each outcome and exit code means (0.7.0 produces `pipeline-assessment/2`; the 0.6.0 wheel produces `/1`):
+[docs/pipeline.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md).
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).
@@ -335,6 +351,79 @@ for the library used by that executable. The runner waits up to five seconds for
 Draining stdout and stderr can take additional time. Missing or ambiguous CUDA settings stay unknown. The
 query runs no GPU workload and retains only the parsed version and build setting.
 
+**Optional Nix evidence (#197).** Inventory separates visible Nix installation from NixOS identity;
+it does not qualify a NixOS Jetson target. Supply a local lock and an operator-exported list of workload store
+paths to include their static evidence in the existing inventory format. If the current-system link directly
+references a canonical store path, its path digest is recorded as a reference only, not as proof of the running
+system or its contents:
+
+```sh
+egrit-preflight device --inventory --flake-lock flake.lock --nix-closure closure.txt --json
+egrit-preflight capture --flake-lock flake.lock --nix-closure closure.txt --paste
+```
+
+The lock receipt hashes the exact input bytes and checks only its JSON header (not the dependency graph).
+The closure list is UTF-8/ASCII text containing one absolute canonical `/nix/store/<hash>-<name>` path per
+line, with no duplicate paths, at most 1 MiB and 1,024 entries. Preflight does not generate or resolve the
+list. It hashes the list and each listed path, without printing their names or reading store contents.
+It distinguishes present regular files/directories, missing, denied, error and ambiguous (including symlinks).
+Even if every listed path is present, closure completeness, store database validity, content identity, signature
+trust and offline execution remain unverified. The records describe only the filesystem visible to the process.
+`--nix-closure` also accepts the JSON written by `nix path-info --json --recursive` on the operator's own machine,
+in either the array form or the object form keyed by path (bare store names are accepted), up to 4 MiB, 1,024 paths
+and 65,536 references. The receipt's `format` is then `nix-path-info-json` and its `references` object says whether
+every reference stays inside the export (`self-contained`) or names unlisted paths (`missing`, with their path
+digests), and whether any declared `closureSize` agrees with the listed `narSize` values. A missing reference makes
+the result `incomplete`; disagreeing sizes leave it unknown. The export is a declaration: Preflight never runs Nix,
+and does not check `narHash`, signatures or the store database, so `closure_complete` stays null even when the
+declared graph is self-contained and every path is present.
+Explicitly supplied missing, malformed or incomplete inputs trigger exit 3 with `device --inventory --strict`.
+Capture records these uncertainties rather than omitting the inventory. No flake evaluation, download, installation,
+privileged command or deployment is requested. This is static inspection, not a network-denied execution test.
+
+For cache preparation (#222), the additive `facts.nix.value.cache_configuration` reports only the
+explicit HTTP(S) substituter host names and trusted public key names from a bounded, visible regular
+`/etc/nix/nix.conf`. It combines the named base and extra declarations, not effective values or defaults. The chosen root itself and the directories beneath it are opened without following symlinks. If the opened file or a named root/directory entry changes during the bounded read, the declaration remains ambiguous; this is not a guarantee about later configuration changes.
+An omitted setting stays null; an explicit empty setting is an empty list. URL paths, ports, credentials,
+queries, raw keys, unrelated settings and file contents are never included. The reader does not follow
+configuration symlinks (including a generated NixOS configuration link), includes or continuations.
+Repeated assignments, unsupported aliases, malformed declarations and conflicts stay unresolved with null
+values. No user configuration or environment override is read. The scope identifies an alternate root;
+no connection, signature check, cache trust, effective Nix configuration, offline execution or physical result
+is established. Strict inventory acceptance is unchanged.
+
+For staging-space planning (#222), the additive `facts.nix.value.staging_space` observations report
+unprivileged available bytes (`f_bavail * f_frsize`) separately for the filesystem visible at
+`/nix` and at `/nix/store`, which might be different mounts. Zero is an observed value; missing,
+denied, ambiguous, malformed or unsupported observations have null bytes. Directory symlinks
+are not followed. An alternate-root fixture is explicitly labelled `alternate-root-filesystem`;
+neither scope is evidence of target hardware capacity. The values are point-in-time observations,
+not reservations or estimates of a closure's staging requirements. They do not change strict
+inventory acceptance, establish cache trust, prove rollback, or execute a workload.
+
+The additive `facts.nix.value.retained_system_generations` observation reports canonical
+`system-N-link` entries visible at `/nix/var/nix/profiles`, sorted by generation number.
+Only the link's generation number, state and SHA-256 of a canonical Nix store path are
+retained, not the raw target (which can contain a private hostname). The profile path's
+directory symlinks and the generation links' targets are never followed. A missing, denied,
+malformed or over-limit listing has null generations; ambiguous link targets have null
+digests. An observed empty listing means no matching links were visible at that path.
+Alternate-root observations are explicitly labelled. Visible links do not prove that the
+referenced store objects exist, that their closure is complete, that a generation can boot,
+or that rollback works. No command, network or physical validation is added; strict
+inventory acceptance is unchanged.
+
+**Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
+JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
+`observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's
+`/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
+states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
+or in use. No layer is inferred from another, from the module identity or from Nix store paths. With an alternate root,
+the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no
+version interface, so its driver layer stays unknown. One check compares the declared JetPack and Jetson Linux values
+with the bundled target record for that exact JetPack version: `consistent`, `conflicting`, or `unknown` when there is no
+such record. The section runs no command and sits outside `inventory.facts`, so it does not change `--strict`.
+
 The additional `inventory` object has a collection timestamp and collection context. A detected container is
 labelled `container`; otherwise the context is `unestablished`. Run directly on the intended host to collect
 its installation. The command reads fixed local files and bounded package/power-mode queries. With
@@ -342,7 +431,8 @@ its installation. The command reads fixed local files and bounded package/power-
 
 `device --inventory` without `--json` first prints a plain summary headed "What this environment lets you do (read
 from this process, not verified about the host)": one line each for container, admin rights, privileged operations,
-Python package installs, running containers, direct GPU access, clock, shared memory, cameras and board telemetry, marked `[ok]`, `[x]` or `[!]`,
+Python package installs, running containers, direct GPU access, clock, shared memory, cameras, board telemetry, clock
+lock, thermal throttling and other GPU users, marked `[ok]`, `[x]` or `[!]`,
 with what would change each `[x]` line. The same facts are in the inventory as `container`, `capabilities`
 (`CapEff` decoded to names), `admin_without_password`, `python_environments`, `container_runtime`, `gpu_device_nodes`
 (opened read-only and closed; no GPU work), `clock`, `shm_total_bytes`, `cameras` (`/dev/video*` names, nothing
@@ -360,6 +450,22 @@ security log); no other `sudo` command is ever run. Preflight installs, starts a
 Run once on hardware (2026-12-04, a hosted Orin Nano developer kit, inside a container): every line of the summary
 agreed with a hand check in the same shell. Not yet run on a Jetson host shell or a second board (#115).
 
+**Clock lock, thermal throttling and other GPU users (#229).** `clocks_locked` compares each online core's cpufreq
+minimum with its maximum, and the GPU devfreq minimum with its maximum, as `jetson_clocks` sets them, and reads the
+EMC rate-lock flag in debugfs: per domain `true`, `false` or the reason it is not established (debugfs is often
+`permission denied` in a container); a frequency pair counts only when both are positive and the minimum is no higher
+than the maximum. `throttling` names the thermal zones whose temperature is at or above a passive, hot or critical trip
+point: an observed threshold crossing, not proof of throttling. A zone whose temperature or trip point is unreadable or
+incomplete, or whose trip type is not recognised, is counted as not comparable, never as cool, and the summary marks
+it `[!]`. Both facts keep partial results but are `observed` only when nothing relevant was missing (every online
+core, every GPU entry, the EMC flag, every listed trip point); otherwise they are unknown with the gaps as the reason,
+so `--strict` exits 3. `gpu_other_users` counts other processes visible to this user that
+hold a GPU node open (`/dev/nvhost-*-gpu`, `/dev/nvgpu/`, `/dev/nvidia*`; not `/dev/nvmap`, which cameras and
+displays hold too), and how many could not be inspected; "none visible" never means exclusive access. Only comparisons
+and counts are kept: no frequency or temperature enters the inventory, a target record or a report. Nothing is run and
+nothing is written. The summary marks each `[ok]` or `[!]`. Declared from the Jetson sysfs layout; not yet verified on
+hardware.
+
 **Optional connectivity check (#115).** `device --inventory --check-network` makes one direct, TLS-verified HTTPS HEAD request each to `pypi.org`, `github.com`, `nvcr.io` and `registry-1.docker.io`. The runner waits up to five seconds per child before terminating it; process startup and output draining are additional overhead, not an end-to-end deadline. The probe does not discover proxies, send credentials or follow redirects, and retains neither response bodies nor raw errors. DNS resolvers and remote endpoints can still observe ordinary request metadata, including source addresses; use only with operator authorisation. An HTTP response (including 401 or 403) establishes only that an endpoint responded, not that a pull or install is authorised. A failed request does not prove a network is air-gapped. Without the flag, no such requests are made. The additive inventory fact is environment-scoped; hardware validation remains outstanding.
 
 **Scope and environment identity** (#131, optional fields). Each inventory fact that was read carries `scope`: what it
@@ -373,6 +479,22 @@ started, where readable) and `id`, a SHA-256 of the host name, boot id and start
 environment share the id; a reconnect that lands in another container gives another. The id includes none of its
 inputs and does not authenticate a host. Report checks carry `scope` too, and text output shows the environment once.
 Not yet verified on hardware.
+
+**Does a file survive a reconnect?** One run cannot tell, so Preflight does not report it. To check by hand, create a
+new file with a unique name and note its exact path and text before you disconnect:
+
+```sh
+M=$(mktemp ~/.preflight-persist-XXXXXX) && date -u > "$M" && echo "$M" && cat "$M"   # note both lines
+```
+
+After reconnecting, run `cat PATH` with the path you noted. The same text means that path was still accessible; it is
+not a test of the whole home folder, of other paths, or of how long the provider keeps anything. Then remove only that
+file with `rm -- PATH`.
+
+To compare environments, keep `device --inventory --json` from before and after the reconnect and compare each
+non-null `environment` `id` together with its `id_inputs`; the inputs available can differ between captures. A
+different id means the recorded inputs differed. A matching id corroborates those inputs; it does not show that the
+reconnect reached the same container, and it does not authenticate a host (#115).
 
 To check a prebuilt TensorRT engine against this inventory, use the
 [offline engine comparison](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/engine-comparison.md). It compares the engine digest and the recorded
@@ -417,11 +539,29 @@ read-only filesystem, dropped capabilities, isolated network, non-root user and 
 access. Device permissions can prevent a run. `--json` emits a separate `gpu-probe/1` diagnostic, outside report v1.
 The command exits 2 without `--yes`, even if `--pull` or `--json` is present. A missing or unreadable local
 image is `UNKNOWN` (exit 1); the probe does not then fetch or execute it. With consent, `--pull` explicitly
-fetches the pinned ARM64 image first; a failed or timed-out pull stops before the probe. A run that fails or
+fetches the pinned image for the selected platform first; a failed or timed-out pull stops before the probe. A run that fails or
 times out exits 1; use the bounded command output in the diagnostic to distinguish an unavailable runtime,
 device permission failure or incompatible image. If cleanup fails, keep the reported container name so the
 operator can check it on the selected endpoint. The probe exits 0 only for a valid driver response; even that
 result does not set `hardware_verified` or establish model, TensorRT or target identity acceptance.
+
+For an explicitly selected x86-64 driver diagnostic, add `--platform linux/amd64` (#211).
+Use a trusted digest-pinned amd64 image; the default remains `linux/arm64`. This route records
+`gpu-probe/2` with `hardware_verified: false`, not a Jetson record. It checks the selected image's
+OS, architecture and volume declarations, and reports the daemon's default runtime when it can
+establish `runc` or `nvidia`. Two no-device controls use explicit `runc` and explicit `nvidia`
+with `NVIDIA_VISIBLE_DEVICES=void`, respectively. They run with the same bounded, isolated
+container settings as the positive probe. `NO_DRIVER_RESPONSE` means a recognised negative
+CUDA response; a runner error or unrun control remains `UNKNOWN`, not proof of isolation.
+
+The additional `--check-default-runtime` flag explicitly consents to a run without an explicit
+runtime override, but with `NVIDIA_VISIBLE_DEVICES=0` (never inherited all-device visibility).
+It runs only if the default is reported as `runc` or `nvidia`; absence of `--gpus` alone does not
+prove isolation. Report actual driver visibility for that control, not a pass/fail isolation claim.
+Every execution has its own `--timeout` and owned-container cleanup. Unexpected driver visibility
+in either no-device control or failed cleanup stops further runs. Otherwise the command's outcome
+and exit code still describe the selected positive probe, not overall isolation. The amd64 route
+has scripted tests only; no new GPU or Jetson run is claimed.
 
 Physical Jetson evidence remains pending under #49. On the one hardware session so far (2026-12-04) the shell was
 itself a container with no Docker daemon, so `--container-readiness` reported that and the probe did not run.
@@ -526,6 +666,24 @@ real Jetson needs is declared, not observed, and no release has published a kit 
 
 On a hosted board, a lent kit or someone else's bench, read [Testing on a board you do not control](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/a-board-you-do-not-control.md)
 first: what to bring, what to expect, how to get results off the board and how to leave it clean.
+
+## Use it from Claude Code
+
+The repository is also a Claude Code plugin marketplace. The plugin gives an agent a skill and a `/preflight` command
+for using this CLI safely. It contains instructions only: no hooks, no servers and no code, and it does not install the
+CLI itself.
+
+```text
+/plugin marketplace add Egrit-AI/egrit-preflight
+/plugin install egrit-preflight@egrit-preflight
+```
+
+`/preflight` runs the four offline checks (`--version`, `device --inventory`, `target --list --json` and
+`capture --dry-run`) and summarises what the machine is, what Preflight can do there and what would need consent or a
+physical Jetson. It pulls nothing, runs no container and makes no network connection. If the CLI is missing it stops
+and offers to install a pinned release whose SHA-256 it checks first. Asked in plain words ("will this container run
+on our Jetson?"), the skill asks before network access, container runs or installs. The GPU probe requires explicit
+operator consent for `--yes`. The skill keeps observed, declared and unknown results apart. More in [`plugin/README.md`](https://github.com/Egrit-AI/egrit-preflight/blob/main/plugin/README.md).
 
 ## Free and open source
 

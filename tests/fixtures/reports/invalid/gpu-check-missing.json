@@ -62,6 +62,24 @@
       "summary": "Native ARM64 Linux: containers run linux/arm64 without emulation."
     },
     {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /proc/device-tree/model is visible to this process",
+      "evidence": "none",
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /etc/nv_tegra_release is visible to this process",
+      "evidence": "none",
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
+    },
+    {
       "evidence": "observed",
       "id": "reference.valid",
       "outcome": "PASS",
@@ -391,7 +409,7 @@
   ],
   "overall": "UNKNOWN",
   "provenance": {
-    "generated_by": "egrit-preflight 0.5.2",
+    "generated_by": "egrit-preflight 0.7.0",
     "inputs": {
       "image_reference": "example.com/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "target_record_sha256": null
@@ -400,7 +418,10 @@
     "smoke_executed": true,
     "telemetry": "none; this tool sends nothing anywhere"
   },
-  "requires_hardware": [],
+  "requires_hardware": [
+    "board.jetson_linux",
+    "board.module"
+  ],
   "schema_version": "1",
   "target": {
     "architecture": "linux/arm64",
@@ -409,9 +430,21 @@
   "timestamp": "2026-10-26T07:33:20Z",
   "tool": {
     "name": "egrit-preflight",
-    "version": "0.5.2"
+    "version": "0.7.0"
   },
   "uncertainties": [
+    {
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
+    },
     {
       "id": "target.jetpack",
       "outcome": "UNKNOWN",

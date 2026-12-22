@@ -82,7 +82,8 @@ def _evidence(value, what):
     return dict(value)
 
 
-def _workload(workload):
+def validate_workload(workload):
+    """Raise ValueError unless `workload` is a valid target-workload/2 record. Public: pipeline relies on it (#157)."""
     fields = {"format", "manifests", "model_digest", "accelerators", "cpu_path", "binary", "memory"}
     if isinstance(workload, dict) and "index_digest" in workload:
         fields.add("index_digest")
@@ -133,6 +134,10 @@ def _workload(workload):
     _evidence(memory["evidence"], "workload.memory")
 
 
+
+# The former private name, kept for compatibility.
+_workload = validate_workload
+
 def _select(manifests):
     # Only a runnable linux/arm64 child is ever selected; an attestation sibling (unknown/unknown) never is.
     children = [m for m in manifests if m["platform"] in ARM64_CHILDREN]
@@ -142,7 +147,7 @@ def _select(manifests):
 
 
 def assess(workload, target="kp-labs-serval-nano", configuration=None):
-    _workload(workload)
+    validate_workload(workload)
     reference, reference_sha256 = load_reference(target, configuration)
     facts = reference["vendor_facts"]
     declared = {"kind": "declared"}

@@ -1,0 +1,13 @@
+{
+  "name": "egrit-preflight",
+  "version": "0.7.0",
+  "description": "Use the open-source egrit-preflight CLI to check a machine, container image or NVIDIA Jetson board: install a pinned release, start with the checks that need nothing, ask before anything that pulls or runs, keep refusals as evidence, and report observed, declared and unknown apart. It installs and runs nothing by itself.",
+  "author": {
+    "name": "Neul Space Ltd",
+    "url": "https://github.com/Egrit-AI/egrit-preflight"
+  },
+  "homepage": "https://github.com/Egrit-AI/egrit-preflight",
+  "repository": "https://github.com/Egrit-AI/egrit-preflight",
+  "license": "Apache-2.0",
+  "keywords": ["jetson", "arm64", "containers", "preflight", "edge-ai"]
+}

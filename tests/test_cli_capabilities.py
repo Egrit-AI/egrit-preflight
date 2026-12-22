@@ -16,7 +16,8 @@ class CliCapabilitiesTests(unittest.TestCase):
         commands = describe()["commands"]
         for name, flags in (
             ("report", ("--dry-run", "--smoke", "--yes", "--output", "-o")),
-            ("capture", ("--dry-run", "--restore", "--json", "--directory", "-d")),
+            ("capture", ("--dry-run", "--restore", "--json", "--directory", "-d", "--flake-lock", "--nix-closure")),
+            ("device", ("--inventory", "--flake-lock", "--nix-closure")),
             ("validate", ("--reference-sha256", "--json")),
         ):
             with self.subTest(command=name):
@@ -45,3 +46,12 @@ class CliCapabilitiesTests(unittest.TestCase):
         self.assertFalse(by_flag["--yes"]["required_by_parser"])
         self.assertEqual(by_flag["--image"]["arity"], 1)
         self.assertNotIn("default", by_flag["--test"])
+
+
+class HelpListsEveryCommand(unittest.TestCase):
+    def test_metavar_names_every_subcommand(self):
+        import argparse
+        from egrit_preflight.cli import build_parser
+        sub = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+        listed = set(sub.metavar.strip("{}").split(","))
+        self.assertEqual(listed, set(sub.choices), "the help's command list must name every command")

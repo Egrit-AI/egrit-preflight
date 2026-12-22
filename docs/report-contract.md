@@ -1,6 +1,6 @@
 # The report contract (schema version 1)
 
-Last updated: 2026-12-04 (the outcome vocabulary, optional `availability` and rule 15, additive, #135) · 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
+Last updated: 2026-12-16 (`pipeline` exits 3 for unresolved by default and refuses a broken pin or binding with exit 2, breaking, #157) · 2026-12-04 (the outcome vocabulary, optional `availability` and rule 15, additive, #135) · 2026-12-04 (optional `environment` block and check `scope`, additive, #131) · 2026-11-30 (`target.record.pack` and the one-read target digest, additive) · 2026-11-30 (`runtime.cuda` and `runtime.tensorrt` detail names the image's version source, additive) · 2026-11-11 (rule 13 and `target.record.module_id`, additive) · 2026-10-30 (rule 11: a report has checks and a `jetson.gpu` check, #45) · 2026-10-30 (rule 2: `jetson.gpu` evidence is `none`, #44) · 2026-10-28 (rule 10, #32).
 
 `egrit-preflight report --json` prints one JSON document. This page says what a program that reads it may rely on, and
 what it must not assume. It is for CI scripts, dashboards and importers, whoever writes them. Nothing here needs an
@@ -109,6 +109,17 @@ are unchanged.
 The same check id can appear in more than one section: `jetson.gpu` appears once in each section that ran, by design.
 Use `section` and `id` together when you need to tell them apart.
 
+`board.module` and `board.jetson_linux` retain the values that `doctor` already read from
+`/proc/device-tree/model` and `/etc/nv_tegra_release`; report performs no extra read. An observed model is compared
+with `target.record.module_id` only when the complete model text has an unambiguous mapping to a size-specific module
+id. Otherwise the check passes as a successful read and says it was not compared. Numeric Jetson Linux releases are
+compared as release prefixes, so a declared `36.4` matches an observed `36.4.7`; a different prefix fails.
+Only one optional leading `r` or `R` is accepted. Malformed observed or declared release text is not compared. When a
+value is not readable the check is `REQUIRES_HARDWARE` with `NOT_AVAILABLE_HERE`, which remains visible without
+downgrading `overall`. A release file visible in a container is scoped to `environment` and explicitly does not claim
+to describe the underlying device; unknown container status yields scope `unknown`. The device-tree model is a
+kernel interface and is scoped to `device`.
+
 ## The outcome vocabulary
 
 Commands that report checks use one small set of outcome words (#135). Offline readers can return a separate
@@ -178,11 +189,14 @@ output. A test runs every command where nothing can run and fails if a command s
 | `pack` | none: a pack is usable or refused | 0, 1 |
 | `verify` | none: `trusted` or `untrusted`, with a reason | 0 only for `trusted`, otherwise 1 |
 | `validate` | none: [offline evidence validation](evidence-validation.md) returns a validity verdict, not the outcomes in the retained evidence | 0 for valid evidence structure; 1 for invalid evidence; 2 for unreadable input or usage |
+| `pipeline` | none: the JSON report gives a static comparison decision | 0 for a static match, 1 for reject, 2 for input or usage errors and for a document refused for a broken pin or binding (no assessment), 3 for unresolved (0 with `--allow-unresolved`, unless `--strict` is also given) |
 | `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
 
 Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe
 ran and passed, so a script that gates on it never proceeds on a probe that did not run. Its exit status is
-unchanged by this vocabulary.
+unchanged by this vocabulary. The optional amd64 route writes a separate `gpu-probe/2`
+record, not a report v1 or ARM64 GPU result. Its control observations are independent of the
+positive driver response; unexpected no-device visibility or failed cleanup stops further execution.
 
 ## Rules every report obeys
 

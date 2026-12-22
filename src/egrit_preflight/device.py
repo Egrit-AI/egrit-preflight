@@ -7,7 +7,33 @@ from pathlib import Path
 from .runner import run
 
 
+JETPACK = re.compile(r"(?:unknown|install|hold|deinstall|purge) ok installed\t"
+                     r"(?:(?P<epoch>[0-9]+):)?(?P<numeric>[0-9]+(?:\.[0-9]+)*)"
+                     r"(?P<suffix>[-+][0-9A-Za-z.+~:-]+)?(?:\r?\n)?")
 RUNTIME_PACKAGES = {"cuda": "cuda-cudart-*", "tensorrt": "libnvinfer[0-9]*"}
+
+
+def jetpack_package_complete(package):
+    """Only a complete successful command receipt can supply a JetPack version."""
+    return (type(package.returncode) is int and package.returncode == 0
+            and getattr(package, "not_found", None) is False
+            and getattr(package, "timed_out", None) is False
+            and getattr(package, "truncated", None) is False)
+
+
+def jetpack_version(package):
+    """Project one exact ASCII dpkg row; do not repair padding or extra delimiters."""
+    if not jetpack_package_complete(package) or not isinstance(package.stdout, str):
+        return None
+    match = JETPACK.fullmatch(package.stdout)
+    if not match:
+        return None
+    suffix = match["suffix"] or ""
+    upstream_suffix, separator, revision = suffix.rpartition("-")
+    if ((separator and not re.fullmatch(r"[0-9A-Za-z.+~]+", revision))
+            or (":" in (upstream_suffix if separator else suffix) and match["epoch"] is None)):
+        return None
+    return match["numeric"]
 
 
 def package_version(runner, pattern):
@@ -17,11 +43,37 @@ def package_version(runner, pattern):
     if result.returncode or result.timed_out or result.truncated:
         return {"value": None, "source": source, "status": "unknown",
                 "reason": "package query failed, timed out or was truncated"}
+    # Only ASCII dpkg output with LF/CRLF row boundaries is evidence. Do
+    # not let Python's broader splitlines grammar invent a package row.
+    stdout = result.stdout
+    if not isinstance(stdout, str) or not stdout.isascii() or re.search(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)", stdout
+    ):
+        return {"value": None, "source": source, "status": "unknown",
+                "reason": "package query returned malformed row boundaries or non-ASCII text"}
     versions = set()
-    for line in result.stdout.splitlines():
-        match = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)+)(?:-[\w.+~:-]+)?", line)
+    for line in stdout.splitlines():
+        status, _, version = line.partition("\t")
+        installed = " ok installed"
+        if not status.endswith(installed):
+            continue
+        if status.removesuffix(installed) not in {"unknown", "install", "hold", "deinstall", "purge"}:
+            return {"value": None, "source": source, "status": "unknown",
+                    "reason": "an installed package has an unrecognised status"}
+        match = re.fullmatch(r"(?:(?P<epoch>[0-9]+):)?(?P<numeric>[0-9]+(?:\.[0-9]+)+)"
+                             r"(?P<suffix>[-+][0-9A-Za-z.+~:-]+)?", version)
         if match:
-            versions.add(match.group(1))
+            suffix = match["suffix"] or ""
+            upstream_suffix, separator, revision = suffix.rpartition("-")
+            # dpkg splits at the last hyphen. A revision must have its own
+            # alphabet; upstream colons need an explicitly supplied epoch.
+            if ((separator and not re.fullmatch(r"[0-9A-Za-z.+~]+", revision))
+                    or (":" in (upstream_suffix if separator else suffix) and match["epoch"] is None)):
+                match = None
+        if not match:
+            return {"value": None, "source": source, "status": "unknown",
+                    "reason": "an installed package has an unrecognised version"}
+        versions.add(match["numeric"])
     value = next(iter(versions)) if len(versions) == 1 else None
     return {"value": value, "source": source, "status": "observed" if value is not None else "unknown",
             "reason": None if value is not None else "no installed version or multiple installed versions"}
@@ -37,12 +89,7 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     l4t = ".".join(match.groups()) if match else None
 
     package = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"], timeout=5)
-    jetpack = None
-    if package.returncode == 0 and not package.timed_out and not package.truncated:
-        version = re.fullmatch(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?",
-                               package.stdout.strip())
-        if version:
-            jetpack = version.group(1)
+    jetpack = jetpack_version(package)
 
     # The CUDA runtime and TensorRT library package versions (#123), so `image --target` can compare them. The record
     # stays declared: image grades a target's runtimes as declared values, at major version.

@@ -70,6 +70,24 @@
       "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
     },
     {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /proc/device-tree/model is visible to this process",
+      "evidence": "none",
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "availability": "NOT_AVAILABLE_HERE",
+      "available_when": "run on a Jetson where /etc/nv_tegra_release is visible to this process",
+      "evidence": "none",
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
+    },
+    {
       "evidence": "observed",
       "id": "reference.valid",
       "outcome": "PASS",
@@ -293,7 +311,7 @@
   ],
   "overall": "UNKNOWN",
   "provenance": {
-    "generated_by": "egrit-preflight 0.5.2",
+    "generated_by": "egrit-preflight 0.7.0",
     "inputs": {
       "image_reference": "registry.example/l4t/app:r36.4.0@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "target_record_sha256": "sha256:91d2560d9bed80dcf82621967bbd0328b5e7976252ac7ff43f0f7a1de9b590df"
@@ -303,6 +321,8 @@
     "telemetry": "none; this tool sends nothing anywhere"
   },
   "requires_hardware": [
+    "board.jetson_linux",
+    "board.module",
     "jetson.gpu",
     "runtime.cuda",
     "runtime.tensorrt"
@@ -321,7 +341,7 @@
   "timestamp": "2026-10-26T07:33:20Z",
   "tool": {
     "name": "egrit-preflight",
-    "version": "0.5.2"
+    "version": "0.7.0"
   },
   "uncertainties": [
     {
@@ -329,6 +349,18 @@
       "outcome": "REQUIRES_HARDWARE",
       "section": "doctor",
       "summary": "CUDA, TensorRT, the NVIDIA driver and Jetson device nodes cannot be tested here."
+    },
+    {
+      "id": "board.module",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Board model was not readable from /proc/device-tree/model; no board match is claimed."
+    },
+    {
+      "id": "board.jetson_linux",
+      "outcome": "REQUIRES_HARDWARE",
+      "section": "doctor",
+      "summary": "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed."
     },
     {
       "id": "image.sbom",

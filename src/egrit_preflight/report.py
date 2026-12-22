@@ -20,6 +20,15 @@ STANDING_LIMITS = [
     "A mocked or emulated result is never hardware verification.",
 ]
 
+# Exact, unambiguous model strings only. Device-tree model text often omits a
+# memory size, so a generic "Orin Nano" or "AGX Orin" string must not be
+# guessed into a size-specific target module id (#213).
+BOARD_MODULE_IDS = {
+    "nvidia jetson orin nano 8gb developer kit": "jetson-orin-nano-8gb-devkit",
+    "nvidia jetson agx orin 64gb": "jetson-agx-orin-64gb",
+    "nvidia jetson agx thor developer kit": "jetson-agx-thor-devkit",
+}
+
 
 class InvalidSourceDateEpoch(ValueError):
     """The requested reproducible report timestamp cannot be represented."""
@@ -56,10 +65,98 @@ def _target_sha256(image, target_path):
     return file_sha256(target_path) if target_path else None
 
 
+def _version(value):
+    """A bounded numeric release tuple, or empty when the text is not one."""
+    text = value.strip() if isinstance(value, str) else ""
+    if text.startswith(("r", "R")):
+        text = text[1:]
+    parts = text.split(".")
+    return tuple(int(part) for part in parts) if 1 <= len(parts) <= 6 and all(
+        part.isascii() and part.isdecimal() and len(part) <= 9 for part in parts
+    ) else ()
+
+
+def _visible_environment(doctor):
+    visible = doctor.get("environment")
+    return visible if isinstance(visible, dict) else {}
+
+
+def _board_checks(doctor, image):
+    """Keep the two board facts doctor already read; do not read anything else."""
+    visible = _visible_environment(doctor)
+    target = (image or {}).get("target")
+    target = target if isinstance(target, dict) else {}
+    checks = []
+
+    board = visible.get("board") if isinstance(visible.get("board"), str) else None
+    target_module = target.get("module_id") if isinstance(target.get("module_id"), str) else None
+    if board:
+        observed_module = BOARD_MODULE_IDS.get(" ".join(board.casefold().split()))
+        if target_module and observed_module:
+            match = observed_module == target_module
+            checks.append(o.check(
+                "board.module", o.PASS if match else o.FAIL,
+                f"Board: {board} (read from /proc/device-tree/model); "
+                f"{'matches' if match else 'differs from'} declared target module {target_module}.",
+                evidence=o.OBSERVED,
+            ))
+        else:
+            reason = ("no target module was declared" if not target_module else
+                      "the exact model text is not in the unambiguous module mapping")
+            checks.append(o.check(
+                "board.module", o.PASS,
+                f"Board: {board} (read from /proc/device-tree/model); not compared because {reason}.",
+                evidence=o.OBSERVED,
+            ))
+    else:
+        checks.append(o.check(
+            "board.module", o.REQUIRES_HARDWARE,
+            "Board model was not readable from /proc/device-tree/model; no board match is claimed.",
+            available_when="run on a Jetson where /proc/device-tree/model is visible to this process",
+        ))
+
+    release = visible.get("jetson_linux") if isinstance(visible.get("jetson_linux"), str) else None
+    target_release = target.get("jetson_linux") if isinstance(target.get("jetson_linux"), str) else None
+    container = visible.get("container")
+    container_note = (" Visible in this container; it may describe the container rather than the underlying device."
+                      if container is True else "" if container is False else
+                      " The container status is unknown; no underlying device release is claimed.")
+    if release:
+        observed_version, declared_version = _version(release), _version(target_release)
+        if declared_version and observed_version:
+            match = observed_version[:len(declared_version)] == declared_version
+            checks.append(o.check(
+                "board.jetson_linux", o.PASS if match else o.FAIL,
+                f"Jetson Linux {release} read from /etc/nv_tegra_release; "
+                f"{'matches' if match else 'differs from'} declared target {target_release}." + container_note,
+                evidence=o.OBSERVED,
+            ))
+        else:
+            if not observed_version:
+                reason = "the observed release was not numeric"
+            elif not target_release:
+                reason = "no target release was declared"
+            else:
+                reason = "the target release was not numeric"
+            checks.append(o.check(
+                "board.jetson_linux", o.PASS,
+                f"Jetson Linux {release} read from /etc/nv_tegra_release; not compared because {reason}." +
+                container_note,
+                evidence=o.OBSERVED,
+            ))
+    else:
+        checks.append(o.check(
+            "board.jetson_linux", o.REQUIRES_HARDWARE,
+            "Jetson Linux was not readable from /etc/nv_tegra_release; no release match is claimed.",
+            available_when="run on a Jetson where /etc/nv_tegra_release is visible to this process",
+        ))
+    return checks
+
+
 def build_report(doctor, image=None, smoke=None, target_path=None, env=os.environ, now=None, environment=None):
     """`environment` (#131), when given, adds the optional environment block and a scope on every check. A live run
     gives it; stored fixtures and examples are built without it and stay unchanged."""
-    sections = {"doctor": doctor["checks"]}
+    sections = {"doctor": list(doctor["checks"]) + _board_checks(doctor, image)}
     if image:
         sections["image"] = image["checks"]
     if smoke:
@@ -106,7 +203,13 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
     if environment is not None:
         report["environment"] = environment
         for c in report["checks"]:
-            c["scope"] = scope_check(c)
+            if c["id"] == "board.module":
+                c["scope"] = "device"
+            elif c["id"] == "board.jetson_linux":
+                container = _visible_environment(doctor).get("container")
+                c["scope"] = "environment" if container is True else "device" if container is False else "unknown"
+            else:
+                c["scope"] = scope_check(c)
     # Keep this evidence snapshot separate from the caller's mutable input and the standing defaults.
     return deepcopy(report)
 

@@ -5,6 +5,142 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory`: a CPU gap in `clocks_locked` reads `cpu0 absent`, not `cpu cpu0 absent`. The README's device
+  section says how to check by hand whether a newly created file survives a reconnect (#115).
+
+- `gpu-probe --platform linux/amd64` (#211): explicit, pinned non-Jetson driver-access
+  diagnostic using `gpu-probe/2`, with separate runtime controls and default-runtime
+  diagnostic consent. The ARM64 default and its version 1 record remain unchanged.
+  Scripted runner tests only; no new hardware evidence.
+
+- Report contract v1 adds two check ids without changing the schema: `board.module` and
+  `board.jetson_linux` retain the values doctor already read, compare only unambiguous model ids and numeric release
+  prefixes (at most one optional r/R prefix), and otherwise say that no comparison was made. Unreadable values are `REQUIRES_HARDWARE` and do not
+  downgrade `overall`; a release file visible inside a container is scoped to that environment, not claimed as the
+  underlying device; unknown container status stays unknown. No new file, network, GPU or privilege operation is added. Planted fixtures only; physical Jetson
+  acceptance remains open (#213).
+- `device --inventory`: three additive facts (#229), read only, each with a summary line. `clocks_locked` (CPU and GPU
+  minimum frequency against maximum, and the EMC rate lock; per domain locked, not locked or why not established),
+  `throttling` (thermal zones at or above a passive, hot or critical trip point, an observed threshold crossing
+  rather than proof of throttling; a zone with an unreadable or incomplete trip point is not comparable, never cool;
+  zone types and counts; partial results are kept but marked unknown, so `--strict` exits 3) and
+  `gpu_other_users` (other visible processes holding a GPU node open, and how many could not be inspected; never a
+  claim of exclusive access). No frequency or temperature is kept. Report schema version 1 is unchanged. Tested with
+  planted sysfs and procfs files; not yet verified on hardware.
+- Additive Nix inventory: bounded read-only observations of visible system generation
+  links, retaining only generation numbers, link states and canonical store-path digests.
+  No target traversal, rollback acceptance or physical result; CPU fixtures only (#222).
+- Additive Nix inventory: bounded system cache configuration declarations, retaining only explicit
+  substituter hosts and public key names. Symlinks, includes and conflicts remain unresolved.
+  No effective configuration, cache-trust or physical acceptance; CPU fixtures only (#222).
+
+## 0.7.0 (2026-12-19)
+
+`pipeline` results say where each compared fact came from, in a new `pipeline-assessment/2` format, and
+`docs/pipeline.md` is no longer marked draft. Inventory grades the Jetson software stack and reports Nix staging
+space, and `--nix-closure` reads a `nix path-info` export. Breaking for consumers of `pipeline` output: the
+result format is `/2`. See [the release notes](docs/releases/v0.7.0.md).
+
+- `docs/pipeline.md` states the resource rule as the contract and is no longer marked draft: `memory_bytes` is
+  the only resource compared, as a minimum; any other resource stays unknown until a source defines its unit and
+  rule. Behaviour is unchanged (#157).
+- Nix staging inventory reports available bytes separately for the visible `/nix` and
+  `/nix/store` filesystems, with explicit unknown/error states and alternate-root scope.
+  No symlink following, capacity reservation, cache or rollback acceptance; strict behaviour
+  is unchanged. CPU fixtures only (#222).
+- Breaking for consumers of `pipeline` output: the result is now `egrit-preflight.pipeline-assessment/2`
+  ([schema](schema/pipeline-assessment-2.schema.json); the `/1` schema stays for 0.6.0 results). A facts document may
+  carry an optional `provenance` object saying, per fact, its grade (`observed` or `declared`), its supplier role,
+  a reference, an optional source digest and a date. Each check that compares a fact reports that `evidence`, or
+  `ungraded`, and `weakest_match_grade` gives the weakest behind a match. The grade never changes an outcome, the
+  decision or the exit status. Provenance is not authenticated. A 0.6.0 reader refuses facts carrying it. Facts
+  stay `pipeline-facts/1`; declarations are unchanged (#157).
+- `--nix-closure` accepts a `nix path-info --json --recursive` export as well as a plain path list. The receipt
+  reports whether the declared references stay inside the export, the digests of any unlisted dependencies and
+  whether declared closure sizes agree. Additive: plain lists keep their receipt, with a new `format` field and
+  `references` null. Nix is never run; `closure_complete` stays null. Synthetic fixtures only (#197).
+
+- The draft pipeline result schema now requires document identity and independent binding prerequisites for its check rows; portable result validation still does not authenticate evidence (#157).
+
+- The static pipeline result schema requires the complete, unique producer check set and a consistent aggregate
+  decision; static-match results also require non-null independent bindings. No producer, input or report/v1
+  changes; this structural validation is not authentication or device acceptance (#157).
+
+- Pipeline declaration, facts and result schemas require the true end of digest, name and platform tokens,
+  matching the existing Python parser (no trailing newline); valid documents and evidence semantics are unchanged (#157).
+
+- Static pipeline artifact reads reject non-regular files before creating a stream and close the descriptor on
+  both success and failure; digest pins, size bounds and evidence meaning are unchanged (#157).
+
+- README: a quick install with pipx, `uv tool install` or `uvx`, pinned to a version, before the verified-wheel route.
+- `egrit-preflight --help` now lists the `assess` command, which worked but was missing from the list of
+  commands. A test checks that the list names every command.
+- Device inventory adds a `software_stack` section that grades JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU
+  driver and carrier as `observed`, `declared` or `none`, with the source kind of each, and checks the declared JetPack
+  and Jetson Linux pair against the bundled record. Additive; existing inventory facts, `--strict` and the report
+  contract are unchanged. CPU-only fixtures; no device was exercised (#197).
+
+## 0.6.0 (2026-12-17)
+
+A static `pipeline` assessment for an application pipeline, an offline `validate` command for saved evidence,
+previews of `report` and `capture` that run and write nothing, and read-only Nix and carrier-board discovery.
+Breaking: `pipeline` exits 3 when unresolved and refuses a document whose pin or binding does not hold.
+See [the release notes](docs/releases/v0.6.0.md).
+
+- `egrit-preflight pipeline` (draft) compares a digest-pinned application pipeline declaration
+  (`egrit-preflight.pipeline/1`) with static facts (`egrit-preflight.pipeline-facts/1`) offline and prints a
+  `pipeline-assessment/1` result: static-match, unresolved or reject. A static match is not hardware acceptance or
+  execution permission. Schemas are in `schema/`; see `docs/pipeline.md` (#157, #168).
+- Pipeline declarations and facts may give `manifest_digest: null` when no container image exists yet. Both manifest
+  checks then stay unknown with the reason "No container image yet" (never a static match); an independent expected
+  manifest against a null document rejects. Additive: documents with a digest are read as before (#157).
+- Breaking: `egrit-preflight pipeline` now exits 3 for an unresolved decision by default, because unknown is not
+  success. `--allow-unresolved` restores exit 0; `--strict` is still accepted and keeps exit 3 (#157).
+- Breaking: a pipeline declaration or facts document whose bytes disagree with its expected digest, or that binds
+  other workload or configuration bytes, is now refused (exit 2, no assessment; `ValueError` from the API) instead of
+  reported as `reject`, so untrustworthy evidence is never read as an incompatibility (#157).
+- A workload record whose only entries for the expected operating system and architecture differ by variant
+  (`linux/arm64` against `linux/arm64/v8`) now leaves the workload manifest check unknown, naming the listed
+  platforms, instead of rejecting; a different architecture still rejects (#157).
+- `assessment_v2.validate_workload` is the public name of the target-workload/2 validator that pipeline manifest
+  selection relies on; the private `_workload` stays as an alias. No behaviour change (#157).
+- A test runs pipeline documents through both the published schemas and the code, and CI fails if they disagree
+  anywhere except the documented case: the code refuses an integer written `1.0`, which JSON Schema accepts (#157).
+- `docs/pipeline.md` now states the existing rule: input tensors and stage lists must match exactly, while extra
+  runtime dependencies or resources in the facts impose nothing. No behaviour change (#157).
+- The README and `llms.txt` say how to install and use the Claude Code plugin.
+- `egrit-preflight validate FILE` checks saved Preflight evidence offline: a report, vendor profile, target
+  assessment, versioned target-pack envelope, `capture/1` manifest, `gpu-probe/1` record, standalone target record,
+  a bounded ZIP or TAR archive, or one native capture paste; `--reference-sha256` compares the file with a pin. It
+  verifies no signature, nested claim or hardware result (#170, #177, #181, #182, #185, #188, #195, #196).
+- `report --dry-run` and `capture --dry-run` (with `--json` for a machine-readable plan) show the steps they would
+  run, from the same step selector, without running anything or writing a bundle (#172, #183, #184).
+- `capture --restore` checks a native paste's integrity before writing any file, and describes unverified disk output
+  as such (#170, #191).
+- `device --inventory --check-network` makes bounded HTTPS checks, only when asked for explicitly (#115, #169).
+- Inventory reports carrier-board and peripheral facts without opening devices: an unambiguous device-tree carrier
+  identity is declared, and exposed EEPROM paths are reported by presence only (#179, #198).
+- Inventory stays available when Jetson telemetry cannot be observed, and truncated tegrastats CPU fields are
+  refused rather than read (#115, #162, #167).
+- `gpu-probe` and the board kit's runc probe distinguish bounded CUDA probe failure reasons. The report contract is
+  unchanged (#173, #178).
+- Image package inspection failures carry optional fixed diagnostic codes, and `database_removed_by_whiteout` is
+  reported only when layer replay actually removes the retained dpkg database. Outcomes are unchanged (#173, #186,
+  #190).
+- In the repository, not the wheel: `docs/cli-capabilities.json`, a command reference generated from the parser
+  (#174, #187); `scripts/check_public_cli.py`, an offline baseline for an installed CLI (#180); and a structured
+  verification matrix of past evidence (#171, #175).
+- Inventory and capture optionally record a supplied flake lock digest/header and a static Nix closure path list
+  with per-path presence evidence. Raw input paths and lock contents are omitted. This does not establish closure
+  completeness, content identity, an offline run or Jetson compatibility (#197).
+- The draft pipeline assessor compares minimum memory in bytes. Other requested resource
+  names keep the resource check unknown until their units and comparison rules are defined (#157).
+
+- A Claude Code plugin in `plugin/` (a skill and a `/preflight` command, instructions only) and a marketplace
+  manifest in `.claude-plugin/`, kept in step with the CLI by `tests/test_plugin.py`. Not yet announced or listed.
+- Device inventory and observation now read JetPack package versions with a `+` build suffix.
+  A synthetic `6.2+b77` package reports JetPack `6.2` for engine comparison. Inference still requires hardware (#200).
+  Runtime inventory reports an unknown version when any matching installed package has an unrecognised version.
 - A static NIM candidate assessor keeps absent model/profile, target, access and offline-cache
   evidence unknown; explicit incompatibilities are rejected and no result claims hardware execution (#165).
 - CPU smoke reports Docker exit 125 as an unverified launch. The report records the exit code,

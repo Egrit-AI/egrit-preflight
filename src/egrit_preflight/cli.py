@@ -1,5 +1,5 @@
 """Command line. Exit codes: 0 no FAIL; 1 at least one FAIL; 2 usage error or consent not given;
-3 (only with --strict) no FAIL but UNKNOWN present, or device --observe refused; 4 internal error (the tool failed, there is no result);
+3 unresolved pipeline decision, strict UNKNOWN, or device --observe refused; 4 internal error (the tool failed, there is no result);
 130 interrupted."""
 
 import argparse
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
-from . import assessment, engine
+from . import assessment, engine, pipeline
 from . import capture as capturemod
 from . import catalogue
 from . import envid
@@ -28,7 +28,7 @@ from .observe import Refused, observe_device
 from .context import summary as context_summary
 from .inventory import collect_inventory
 from .readiness import inspect_readiness
-from .gpu_probe import probe
+from .gpu_probe import probe, PLATFORMS
 from .doctor import run_doctor
 from .image import DIGEST_RE, inspect_image, valid_reference
 from .runner import LocalDockerUnavailable, local_docker
@@ -101,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -126,6 +126,21 @@ def build_parser():
                         help="a version 1 workload, or a version 2 one (format egrit-preflight.target-workload/2)")
     assess.add_argument("--configuration", help="target reference configuration (version 2 workloads only)")
 
+    pl = sub.add_parser("pipeline", help="compare digest-pinned application pipeline declaration and static facts offline (JSON output)")
+    pl.add_argument("--workload", required=True, help="path to workload artifact bytes")
+    pl.add_argument("--config", required=True, help="path to configuration artifact bytes")
+    pl.add_argument("--declaration", help="path to pipeline declaration JSON (egrit-preflight.pipeline/1)")
+    pl.add_argument("--facts", help="path to pipeline facts JSON (egrit-preflight.pipeline-facts/1)")
+    pl.add_argument("--declaration-pin", help="independently supplied expected sha256 digest of declaration")
+    pl.add_argument("--facts-pin", help="independently supplied expected sha256 digest of facts")
+    pl.add_argument("--expected-manifest", help="independently supplied expected sha256 manifest digest")
+    pl.add_argument("--expected-platform", help="independently supplied expected platform (e.g. linux/arm64)")
+    pl.add_argument("--expected-target", help="independently supplied expected target identity")
+    pl.add_argument("--allow-unresolved", action="store_true",
+                    help="exit 0 for an unresolved decision; by default unresolved exits 3, because unknown is not success")
+    pl.add_argument("--strict", action="store_true",
+                    help="accepted for compatibility; unresolved already exits 3 unless --allow-unresolved is given")
+
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
     device.add_argument("--inventory", action="store_true", help="include sourced local device and runtime facts")
@@ -137,12 +152,18 @@ def build_parser():
                              "(it can write a line to the host's security log; no other sudo command is ever run)")
     device.add_argument("--check-network", action="store_true",
                         help="with --inventory: explicitly contact four public package/registry hosts using HTTPS HEAD")
+    device.add_argument("--flake-lock", metavar="FILE", help="with --inventory: hash a supplied local flake.lock and inspect its header")
+    device.add_argument("--nix-closure", metavar="FILE", help="with --inventory: inspect static presence of a supplied list of Nix store paths, or of a nix path-info --json export and its references")
     device.add_argument("--workspace", default=".", help="filesystem to measure with --inventory (default current directory)")
     device.add_argument("--json", action="store_true", help="print a target record suitable for image --target")
     device.add_argument("--strict", action="store_true", help="exit 3 if requested facts or readiness checks are unknown; not hardware acceptance")
 
-    gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned ARM64 image")
+    gpu = sub.add_parser("gpu-probe", help="initialise the CUDA driver in a trusted pinned image")
     gpu.add_argument("--image", required=True)
+    gpu.add_argument("--platform", choices=PLATFORMS, default=PLATFORMS[0],
+                     help="linux/amd64 is a non-Jetson driver diagnostic; default linux/arm64")
+    gpu.add_argument("--check-default-runtime", action="store_true",
+                     help="amd64 only: also execute using the daemon default runtime with device 0 visible")
     gpu.add_argument("--access", choices=("nvidia", "cdi"), default="nvidia")
     gpu.add_argument("--timeout", type=_seconds, default=30.0)
     gpu.add_argument("--pull", action="store_true")
@@ -175,8 +196,8 @@ def build_parser():
     vf.add_argument("--trust-roots", required=True, help="JSON file of key ids to public keys and their roles")
     vf.add_argument("--json", action="store_true", help="print the answer as JSON")
 
-    val = sub.add_parser("validate", help="check a saved Preflight evidence JSON file offline")
-    val.add_argument("file", metavar="FILE", help="a local regular evidence JSON file (not standard input)")
+    val = sub.add_parser("validate", help="check saved Preflight JSON, archive or native capture paste offline")
+    val.add_argument("file", metavar="FILE", help="a local regular JSON, archive or native capture paste file")
     val.add_argument("--reference-sha256", metavar="PIN",
                      help="independently supplied reference digest, only for a version 2 target assessment")
     val.add_argument("--json", action="store_true", help="print the validation result as JSON")
@@ -233,6 +254,8 @@ def build_parser():
     cap.add_argument("--workload", help="also assess this declared workload (with --assess-target)")
     cap.add_argument("--assess-target", choices=sorted(assessment_v2.DEFAULT_CONFIGURATION),
                      help="the target for --workload")
+    cap.add_argument("--flake-lock", metavar="FILE", help="include a supplied local flake.lock digest and header in inventory")
+    cap.add_argument("--nix-closure", metavar="FILE", help="include static presence evidence for a supplied list of Nix store paths or a nix path-info --json export")
     cap.add_argument("--paste", action="store_true",
                      help="also print the bundle as narrow, numbered, checksummed lines for copying from a console")
     cap.add_argument("--restore", metavar="FILE",
@@ -438,8 +461,8 @@ def _environment_line(env):
 
 
 def _capture_restore(args, out, err):
-    if not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
-                                  args.paste)):
+    if (not args.directory or any((args.image, args.engine, args.build_record, args.engine_target, args.workload,
+                                  args.paste)) or args.flake_lock is not None or args.nix_closure is not None):
         print("usage: egrit-preflight capture --restore FILE -d NEW_DIRECTORY", file=err)
         return 2
     try:
@@ -489,6 +512,10 @@ def _capture_preview(args, steps, out):
         "engine": "Read the requested local engine and comparison records.",
         "assess": "Read and assess the requested local version 2 workload.",
     }
+    if args.flake_lock is not None:
+        descriptions["device-inventory"] += " Hash the supplied flake.lock and inspect its header."
+    if args.nix_closure is not None:
+        descriptions["device-inventory"] += " Inspect static presence of supplied Nix store paths and any exported references."
     rows = [
         {"id": step, "selection": "skipped" if reason else "selected", "intent": reason or descriptions[step],
          "docker_endpoint": ("configured" if step in {"device-inventory", "device-container-readiness"}
@@ -563,7 +590,8 @@ def _capture(args, out, err, hooks):
         if reason:
             steps[step] = capturemod.not_run(reason)
         elif step == "device-inventory":
-            results[step] = collect_inventory(root=root, workspace=".", **kw)
+            results[step] = collect_inventory(root=root, workspace=".", flake_lock_path=args.flake_lock,
+                                              closure_path=args.nix_closure, **kw)
         elif step == "device-container-readiness":
             results[step] = inspect_readiness(**kw)
         elif step == "image":
@@ -770,11 +798,42 @@ def _run(args, out, err, hooks):
         print(json.dumps(result, indent=2), file=out)
         return 1 if result["decision"] == "reject" else 0
 
+    if args.command == "pipeline":
+        try:
+            workload = pipeline.read_workload_file(args.workload)
+            config = pipeline.digest_file(args.config)
+            declaration = safe.read_small_file(args.declaration) if args.declaration else None
+            facts = safe.read_small_file(args.facts) if args.facts else None
+            result = pipeline.assess(
+                workload,
+                config,
+                declaration=declaration,
+                facts=facts,
+                declaration_pin=args.declaration_pin,
+                facts_pin=args.facts_pin,
+                expected_manifest=args.expected_manifest,
+                expected_platform=args.expected_platform,
+                expected_target=args.expected_target,
+            )
+        except (ValueError, OSError) as exc:
+            print(_file_problem(exc) if isinstance(exc, OSError) else safe.clean(exc), file=err)
+            return 2
+        print(json.dumps(result, indent=2), file=out)
+        if result["decision"] == "reject":
+            return 1
+        if result["decision"] == "unresolved" and not (args.allow_unresolved and not args.strict):
+            return 3
+        return 0
+
     if args.command == "gpu-probe":
         if not args.yes:
             print("gpu-probe executes a trusted image with GPU access. Re-run with --yes to consent.", file=err)
             return 2
-        result = probe(args.image, consent=True, access=args.access, timeout=args.timeout, pull=args.pull, **kw)
+        if args.check_default_runtime and args.platform != "linux/amd64":
+            print("--check-default-runtime requires --platform linux/amd64.", file=err)
+            return 2
+        result = probe(args.image, consent=True, access=args.access, timeout=args.timeout, pull=args.pull,
+                       platform=args.platform, check_default_runtime=args.check_default_runtime, **kw)
         if args.json:
             print(json.dumps(result, indent=2), file=out)
         else:
@@ -787,10 +846,16 @@ def _run(args, out, err, hooks):
             if result.get("cleanup_succeeded") is False:
                 print("Cleanup failed; inspect container " + result["container_name"], file=out)
             print(result["scope"], file=out)
+            if "isolation_controls" in result:
+                print("Daemon default runtime: " + (result["default_runtime"] or "UNKNOWN"), file=out)
+                for route, control in result["isolation_controls"].items():
+                    print(safe.clean(route + ": " + control["observation"] +
+                                     (" — " + control["reason"] if "reason" in control else "")), file=out)
         return 0 if result["outcome"] == o.PASS else 1
 
     if args.command == "device" and args.observe:
-        if args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network:
+        if (args.inventory or args.container_readiness or args.strict or args.check_sudo or args.check_network
+                or args.flake_lock is not None or args.nix_closure is not None):
             print("--observe stands alone: it writes one observed target record or refuses", file=err or out)
             return 2
         try:
@@ -829,8 +894,13 @@ def _run(args, out, err, hooks):
         if args.check_sudo and not args.inventory:
             print("--check-sudo needs --inventory", file=err or out)
             return 2
+        if (args.flake_lock is not None or args.nix_closure is not None) and not args.inventory:
+            print("--flake-lock and --nix-closure need --inventory", file=err or out)
+            return 2
         if args.inventory:
-            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo, check_network=args.check_network, **kw)
+            record = collect_inventory(workspace=args.workspace, check_sudo=args.check_sudo,
+                                       check_network=args.check_network, flake_lock_path=args.flake_lock,
+                                       closure_path=args.nix_closure, **kw)
         else:
             record = inspect_device(**kw)
             record["environment"] = _environment(hooks)
@@ -852,6 +922,10 @@ def _run(args, out, err, hooks):
         if args.inventory:
             facts = record["inventory"]["facts"]
             unknown = any(fact["status"] == "unknown" for fact in facts.values())
+            for supplied, key in ((args.flake_lock, "flake_lock"), (args.nix_closure, "closure")):
+                if supplied is not None:
+                    result = facts["nix"]["value"].get(key)
+                    unknown = unknown or not result or result["state"] != "observed"
             if not args.json:
                 for name, fact in facts.items():
                     value = fact["value"]

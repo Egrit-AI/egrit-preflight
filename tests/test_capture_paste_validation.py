@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import io
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -92,6 +93,32 @@ class CapturePasteValidation(unittest.TestCase):
             for digest, lines, files in inputs:
                 transcript = "console start\r\n" + "\r\n".join(lines[:3] + [""] + lines[3:]) + "\r\nprompt $"
                 self.assertEqual(capture.decode_paste(transcript), (digest, files))
+
+    def test_validate_file_checks_one_complete_native_paste_offline(self):
+        with in_memory_directories():
+            _, lines = write_fixture(Path("source"))
+        good = text(lines)
+        damaged = payload(lines).replace(b"witness result A", b"witness result B")
+        self.assertNotEqual(damaged, payload(lines))
+        cases = (
+            (good, [], 0, "1", None),
+            ("\r\n" + good.replace("\n", "\r\n"), [], 0, "1", None),
+            (text(reframe(lines, damaged)), [], 1, "1", "invalid_evidence"),
+            (text(lines[:-1]), [], 1, "1", "invalid_evidence"),
+            (good + good, [], 1, "1", "invalid_evidence"),
+            (good + "prompt $", [], 1, "1", "invalid_evidence"),
+            (good.replace("paste/1", "paste/10", 1), [], 1, None, "unsupported_version"),
+            (good, ["--reference-sha256", "unused"], 1, "1", "unexpected_reference_pin"),
+        )
+        for transcript, options, exit_code, version, reason in cases:
+            with self.subTest(reason=reason, suffix=transcript[-10:]), deny_io():
+                with patch.object(cli.safe, "read_small_file", return_value=transcript.encode()):
+                    out, err = io.StringIO(), io.StringIO()
+                    code = cli.main(["validate", "saved.txt", "--json", *options], out=out, err=err)
+                self.assertEqual((code, err.getvalue()), (exit_code, ""))
+                self.assertEqual(json.loads(out.getvalue()), {
+                    "valid": reason is None, "kind": "capture-paste", "version": version, "code": reason,
+                })
 
     def test_restore_reuses_decoder_and_retains_read_back_and_no_overwrite(self):
         with in_memory_directories() as (directories, files):

@@ -48,6 +48,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(record["status"], "declared")
         self.assertTrue(all(f["source"] for f in facts.values()))
 
+    def test_vendor_os_identity_and_name_use_the_same_release_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vendor = root / "usr/lib/os-release"
+            vendor.parent.mkdir(parents=True)
+            vendor.write_text('ID=nixos\nPRETTY_NAME="NixOS fixture"\n')
+            override = root / "etc/os-release"
+            override.parent.mkdir()
+            for content, name, source, nixos in (
+                (None, "NixOS fixture", "/usr/lib/os-release", True),
+                ('ID=ubuntu\nPRETTY_NAME="Ubuntu fixture"\n', "Ubuntu fixture", "/etc/os-release", False),
+                ("ID=ubuntu\n", None, "/etc/os-release", False),
+                ("ID=nixos\nPRETTY_NAME='NixOS fixture'\n", "NixOS fixture", "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME=""\n', None, "/etc/os-release", True),
+                ("ID=nixos\nPRETTY_NAME=''\n", None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS \\"Lab\\""\n', 'NixOS "Lab"', "/etc/os-release", True),
+            ):
+                with self.subTest(content=content):
+                    if content is not None:
+                        override.write_text(content)
+                    facts = collect_inventory(FakeRunner([]), root)["inventory"]["facts"]
+                    self.assertEqual((facts["os"]["value"], facts["os"]["source"]), (name, source))
+                    self.assertEqual(facts["os"]["status"], "observed" if name else "unknown")
+                    self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
+
     def test_conflicting_and_removed_packages_stay_unknown(self):
         for output in ("install ok installed\t12.6.10-1\ninstall ok installed\t13.0.1-1\n",
                        "deinstall ok config-files\t12.6.10-1\n"):

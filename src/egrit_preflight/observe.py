@@ -20,11 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, safe
+from .device import jetpack_package_complete, jetpack_version
 from .runner import run
 from . import outcomes as o
 
 RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
-JETPACK = re.compile(r"\S+ ok installed\t(?:\d+:)?(\d+(?:\.\d+)*)(?:-[\w.+~:-]+)?")
 RELEASE_FILE = "/etc/nv_tegra_release"
 # Disk filesystems a device's own root partition can carry. Overlay, tmpfs and other pseudo filesystems never qualify.
 BLOCK_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs")
@@ -154,15 +154,13 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
 
     query = ["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"]
     package = runner(query, timeout=5)
-    jetpack = None
-    if package.returncode or getattr(package, "timed_out", False) or getattr(package, "truncated", False):
+    jetpack = jetpack_version(package)
+    if not jetpack_package_complete(package):
         reasons.append("the nvidia-jetpack package query failed, timed out or was truncated")
+    elif jetpack is None:
+        reasons.append("no installed nvidia-jetpack version was found")
     else:
         sources.append({"source": " ".join(query), "sha256": _sha(package.stdout.encode("utf-8"))})
-        version = JETPACK.fullmatch(package.stdout.strip())
-        jetpack = version.group(1) if version else None
-        if jetpack is None:
-            reasons.append("no installed nvidia-jetpack version was found")
 
     raw_model = _read(root, "/proc/device-tree/model")
     model = None
