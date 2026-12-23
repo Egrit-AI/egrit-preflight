@@ -1,0 +1,51 @@
+{
+  "declared": "2026-12-23T17:49:22.464178+00:00",
+  "inputs_sha256": "c1c18f79fa01eaadb961b1d62060ff9d98d0e3c9a862fcca08c0115a165e1e34",
+  "kind": "native-output-policy",
+  "output": "resnetv17_dense0_fwd",
+  "precisions": {
+    "fp16": {
+      "max_abs_error_max": 0.05,
+      "top1_agreement_min": 1.0
+    },
+    "rebuild": {
+      "max_abs_error_max": 0.05
+    }
+  },
+  "requirements": {
+    "all_pairs": 10,
+    "builds": 5,
+    "complete_native_outputs": true,
+    "inputs": 20,
+    "reload_bitwise": true,
+    "repeat_bitwise": true,
+    "top1_agreement_min": 1.0
+  },
+  "schema_version": 1,
+  "scope": {
+    "batch_size": 10,
+    "input_dtype": "float32",
+    "input_selection": {
+      "kind": "prefix",
+      "order": "source",
+      "start": 0,
+      "stop": 20
+    },
+    "input_sha256": "c1c18f79fa01eaadb961b1d62060ff9d98d0e3c9a862fcca08c0115a165e1e34",
+    "input_shape": [
+      100,
+      3,
+      224,
+      224
+    ],
+    "input_source_count": 100,
+    "inputs_count": 20,
+    "inputs_file_sha256": "130e8ae2e13183fbda38d6145d59285813e155f4e0baf01cffb3e6553c246530",
+    "model_sha256": "3f03fdef724b22947eed826f1eef1dc5c34151bb4c37d634f1db89dfa2dd1526",
+    "output_name": "resnetv17_dense0_fwd",
+    "reference_outputs_sha256": "c3773d94350e7ba38eeb0b810f9c76e7338c9cf41274ceccae00f96593818b92",
+    "reference_path": "reference",
+    "reference_subset_outputs_sha256": "e90fe392b45204164cf1e11c2a1c753c7b7dffbab29cd793cdb135c093af7d9e"
+  },
+  "test": "A7"
+}

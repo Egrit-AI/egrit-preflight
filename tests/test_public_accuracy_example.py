@@ -5,6 +5,7 @@ network: the recorded hashes, the copy of acc.py inside board-block.sh, and that
 """
 
 import hashlib
+import json
 import re
 import unittest
 from pathlib import Path
@@ -31,6 +32,28 @@ class PublicAccuracyExample(unittest.TestCase):
         self.assertEqual(embedded.encode(), acc)
         pinned = re.search(r"printf '%s  %s\\n' ([0-9a-f]{64}) \"\$S/acc.py\"", block).group(1)
         self.assertEqual(pinned, sha256(acc))
+
+    def test_prepared_session_matches_its_sums_and_the_hashes_evidence_py_requires(self):
+        listed = dict(reversed(line.split("  ", 1))
+                      for line in (FOLDER / "session.SHA256SUMS").read_text().splitlines())
+        session = FOLDER / "session"
+        present = sorted(str(p.relative_to(session)).replace("\\", "/") for p in session.rglob("*") if p.is_file())
+        self.assertEqual(sorted(listed), present)
+        for name, digest in listed.items():
+            self.assertEqual(digest, sha256((session / name).read_bytes()), name)
+        source = (FOLDER / "evidence.py").read_text()
+        pinned = {k: re.search(k + r' = "([0-9a-f]{64})"', source).group(1)
+                  for k in ("MODEL_SHA256", "INPUTS_SHA256", "INPUTS_FILE_SHA256", "REFERENCE_SHA256")}
+        record = json.loads((session / "session.json").read_text())
+        self.assertEqual(record["builds"], [])
+        self.assertEqual(record["runs"], [])
+        self.assertEqual(record["reference"]["outputs_sha256"], pinned["REFERENCE_SHA256"])
+        a6 = json.loads((session / "policies" / "a6-policy.json").read_text())
+        self.assertEqual(a6["scope"]["model_sha256"], pinned["MODEL_SHA256"])
+        self.assertEqual(a6["scope"]["inputs_file_sha256"], pinned["INPUTS_FILE_SHA256"])
+        self.assertEqual(a6["inputs_sha256"], pinned["INPUTS_SHA256"])
+        self.assertEqual(a6["precisions"]["fp16"],
+                         {"max_abs_error_max": 0.05, "top1_agreement_min": 0.995, "top5_agreement_min": 0.99})
 
     def test_python_files_compile(self):
         for name in FILES:

@@ -8,6 +8,8 @@ repository; entries after it refer to this repository.
 - `examples/public-accuracy/`: five scripts for an accuracy and repeat-build check of one public model on a board you
   do not control, using public material only. An example, not part of the wheel or the board kit; it needs numpy and
   the board's TensorRT bindings. Rehearsed off a Jetson; not run on a board.
+- `examples/public-accuracy/session/`: a prepared session for that check (the two policy files and the CPU reference
+  outputs), with `session.SHA256SUMS`. Nothing has been run against it.
 - `device` and `device --inventory` where `dpkg-query` is not present, such as on a Yocto image (#265): CUDA, TensorRT,
   cuDNN and VPI versions are read from the library's file name, or for CUDA from `version.json` or `version.txt`. No
   library is loaded and no command is run. Additive fields: `basis` and `partial` on those facts and in

@@ -54,15 +54,20 @@ seal() { tar --exclude='*.onnx' --exclude='*.engine' -czf "$S/block-$1.tar.gz" -
 
 - On the board: `bash`, `curl`, `sha256sum`, a system Python with numpy, the TensorRT Python bindings, the CUDA
   runtime and `trtexec`. If any is missing, record the check as blocked.
-- On your own machine: the same 100 input tensors and the outputs of a CPU run of the model on them, which
-  `evidence.py prepare` binds into the policy files before anything goes on the board. **The CPU reference outputs are
-  not in this folder**; produce your own with a CPU runtime of your choice.
+- A prepared session: the policy files and the CPU reference that a result is judged against, fixed before any
+  engine exists. **One is in [`session/`](session/)**, prepared on 2026-12-23 with `evidence.py prepare` from the
+  model, the 100 input tensors and a CPU run of the model on them (ONNX Runtime 1.31.0, CPU provider, x86_64, run on
+  2026-11-29). Its thresholds: every output within 0.05 of the CPU run, top-1 agreement at least 0.995 and top-5 at
+  least 0.99 on the 100 images; for five repeat builds on the first 20 images, within 0.05 and top-1 agreement 1.0.
+  [`session.SHA256SUMS`](session.SHA256SUMS) lists its five files. Use it as it is, or prepare your own; **never
+  edit a policy once a candidate engine exists**. Nothing has been run against it.
 - **The comparison of the received outputs against the reference is not in this folder.** `evidence.py receive`
   verifies that what came back is complete and unchanged. Judging the numbers is a separate step on your machine.
 
 ## Order of use
 
-1. On your machine: `python3 evidence.py prepare <new-session-dir> --inputs <inputs.npz> --model <resnet50-v1-12.onnx>
+1. Take the prepared session in `session/` and check it against `session.SHA256SUMS`. Or make your own on your
+   machine: `python3 evidence.py prepare <new-session-dir> --inputs <inputs.npz> --model <resnet50-v1-12.onnx>
    --reference <cpu-reference-dir>`. It refuses the wrong bytes, a populated session and a changed threshold.
 2. On the board: define the helpers, paste `board-block.sh` with `ACCURACY_PREP_ONLY=1`, then run `full_run.py` with a
    start time, a total number of seconds and a reserve. `native.py`, `evidence.py` and `full_run.py` take `--help`; `acc.py` says its usage in its opening
@@ -73,6 +78,9 @@ seal() { tar --exclude='*.onnx' --exclude='*.engine' -czf "$S/block-$1.tar.gz" -
    <the hash you noted>`. Truncation, changed members, duplicate or unsafe paths and links are refused.
 
 ## Limits
+- **The image host limits requests.** `acc.py prep` fetches the 100 images one every two seconds. On 2026-12-23,
+  from one cloud address, the host answered HTTP 429 for 20 of them on the first pass, and all 100 took five passes
+  over about fifteen minutes. A rerun fetches only what is missing and substitutes nothing. Allow time for it.
 
 - One model and one image set. Nothing here is a statement about Jetson, TensorRT or any supplier.
 - The hashes check that bytes arrived unchanged. They do not authenticate the board or its operator.
