@@ -5,6 +5,14 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- New `update` command and `egrit-preflight.update-assessment/1` format (#268): an offline assessment of a NixOS or
+  Yocto update before it is delivered. It compares two `nix path-info --json --recursive` exports, or two image
+  manifests, and optionally a saved `device --inventory --json` record: paths or packages added, removed and
+  changed; declared bytes against observed staging space; a retained generation link; signature key names against
+  the board's declared trusted key names; whether the board is shown to carry the base, and after the update the
+  candidate; and whether a kernel, bootloader, firmware or NVIDIA stack name changes (`REQUIRES_HARDWARE`). Nothing
+  is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
+  inventory format and its limits are unchanged. Synthetic files only; no NixOS or Yocto board has been tested.
 - Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
   paths), `version`, `target-list`, `pipeline`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
   fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.

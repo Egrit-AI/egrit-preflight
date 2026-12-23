@@ -1,0 +1,240 @@
+"""Offline update assessment (#268). Synthetic exports, manifests and inventory records only."""
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from egrit_preflight import cli, update
+from egrit_preflight import outcomes as o
+from tests.jsonschema_lite import validate
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA = json.loads((ROOT / "schema" / "update-assessment.schema.json").read_text(encoding="utf-8"))
+
+
+def store(name, letter="a"):
+    return "/nix/store/" + letter * 32 + "-" + name
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+OLD_ROOT, NEW_ROOT = store("nixos-system-board-1", "b"), store("nixos-system-board-2", "c")
+LIBC, APP1, APP2 = store("glibc-2.40", "d"), store("app-1.0", "f"), store("app-1.1", "g")
+
+
+def entry(references, size=100, signatures=("cache.example-1:c2ln",)):
+    return {"references": list(references), "narSize": size, "signatures": list(signatures)}
+
+
+def export(paths):
+    return json.dumps(paths).encode("utf-8")
+
+
+OLD = export({OLD_ROOT: entry([LIBC, APP1]), LIBC: entry([]), APP1: entry([LIBC])})
+NEW = export({NEW_ROOT: entry([LIBC, APP2], 300), LIBC: entry([]), APP2: entry([LIBC], 700)})
+
+
+def inventory(available=10_000, keys=("cache.example-1",), system=OLD_ROOT, generations=(1,), cache_state="observed"):
+    value = {
+        "nixos": {"referenced_system_store_path_sha256": None if system is None else sha(system),
+                  "referenced_system_generation": None},
+        "staging_space": {"store": {"state": "observed" if available is not None else "denied",
+                                    "available_bytes": available}},
+        "retained_system_generations": {
+            "state": "observed",
+            "generations": [{"generation": n, "state": "observed", "store_path_sha256": "0" * 64}
+                            for n in generations]},
+        "cache_configuration": {"state": cache_state, "trusted_key_names": None if keys is None else list(keys)},
+    }
+    return json.dumps({"inventory": {"facts": {"nix": {"value": value}}}}).encode("utf-8")
+
+
+def outcomes(result):
+    return {c["id"]: c["outcome"] for c in result["checks"]}
+
+
+class NixUpdateTests(unittest.TestCase):
+    def test_application_only_update_with_inventory_passes(self):
+        result = update.assess(OLD, NEW, inventory())
+        self.assertEqual(validate(result, SCHEMA), [])
+        self.assertEqual(result["delta"], {"added": 2, "removed": 2, "changed": None, "unchanged": 1,
+                                           "added_declared_bytes": 1000})
+        self.assertEqual(set(outcomes(result).values()), {o.PASS})
+        self.assertEqual(result["overall"], o.PASS)
+        self.assertEqual(result["requires_hardware"], [])
+        self.assertIs(result["hardware_verified"], False)
+        self.assertTrue(all(c["evidence"] == o.DECLARED for c in result["checks"]))
+
+    def test_without_inventory_board_checks_are_unknown(self):
+        got = outcomes(update.assess(OLD, NEW))
+        for check in ("update.staging_space", "update.rollback", "update.cache_keys", "update.base"):
+            self.assertEqual(got[check], o.UNKNOWN, check)
+        self.assertEqual(got["update.candidate_closure"], o.PASS)
+        self.assertNotIn("update.applied", got)
+
+    def test_insufficient_space_fails(self):
+        result = update.assess(OLD, NEW, inventory(available=999))
+        self.assertEqual(outcomes(result)["update.staging_space"], o.FAIL)
+        self.assertEqual(result["overall"], o.FAIL)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(available=1000)))["update.staging_space"], o.PASS)
+
+    def test_unobserved_space_or_undeclared_size_is_unknown(self):
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(available=None)))["update.staging_space"],
+                         o.UNKNOWN)
+        no_size = export({NEW_ROOT: {"references": [LIBC]}, LIBC: entry([])})
+        result = update.assess(OLD, no_size, inventory())
+        self.assertIsNone(result["delta"]["added_declared_bytes"])
+        self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
+
+    def test_candidate_with_unlisted_reference_is_unknown_and_unsized(self):
+        partial = export({NEW_ROOT: entry([LIBC, APP2])})
+        result = update.assess(OLD, partial, inventory())
+        self.assertEqual(outcomes(result)["update.candidate_closure"], o.UNKNOWN)
+        self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
+        self.assertIsNone(result["delta"]["added_declared_bytes"])
+
+    def test_no_generation_link_is_unknown(self):
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(generations=())))["update.rollback"], o.UNKNOWN)
+
+    def test_cache_key_names(self):
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(keys=("other-1",))))["update.cache_keys"],
+                         o.UNKNOWN)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(keys=None)))["update.cache_keys"], o.UNKNOWN)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(cache_state="ambiguous")))["update.cache_keys"],
+                         o.UNKNOWN)
+        unsigned = export({NEW_ROOT: entry([LIBC], signatures=()), LIBC: entry([])})
+        self.assertEqual(outcomes(update.assess(OLD, unsigned, inventory()))["update.cache_keys"], o.UNKNOWN)
+        self.assertEqual(outcomes(update.assess(OLD, OLD, inventory(keys=())))["update.cache_keys"], o.PASS)
+
+    def test_base_binding(self):
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(system=NEW_ROOT)))["update.base"], o.FAIL)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(system=None)))["update.base"], o.UNKNOWN)
+        two_roots = export({OLD_ROOT: entry([]), LIBC: entry([])})
+        self.assertEqual(outcomes(update.assess(two_roots, NEW, inventory()))["update.base"], o.UNKNOWN)
+
+    def test_base_binding_through_generation_link(self):
+        record = json.loads(inventory(system=None))
+        value = record["inventory"]["facts"]["nix"]["value"]
+        value["nixos"]["referenced_system_generation"] = 1
+        value["retained_system_generations"]["generations"][0]["store_path_sha256"] = sha(OLD_ROOT)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, json.dumps(record).encode()))["update.base"], o.PASS)
+
+    def test_applied_binding(self):
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(), inventory(system=NEW_ROOT)))["update.applied"],
+                         o.PASS)
+        self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(), inventory()))["update.applied"], o.FAIL)
+
+    def test_platform_layer_requires_hardware_and_never_hides_a_result(self):
+        kernel, cuda = store("linux-6.6.50", "h"), store("cudatoolkit-12.6", "j")
+        new = export({NEW_ROOT: entry([LIBC, kernel, cuda]), LIBC: entry([]), kernel: entry([]), cuda: entry([])})
+        result = update.assess(OLD, new, inventory())
+        self.assertEqual(validate(result, SCHEMA), [])
+        self.assertEqual(result["platform_layers"], {"kernel": 1, "bootloader": 0, "firmware": 0, "nvidia": 1})
+        self.assertEqual(result["requires_hardware"], ["update.platform_layers"])
+        self.assertEqual(result["overall"], o.PASS)
+
+    def test_linux_pam_is_not_a_kernel(self):
+        new = export({NEW_ROOT: entry([store("linux-pam-1.6.1", "h")]), store("linux-pam-1.6.1", "h"): entry([])})
+        self.assertEqual(update.assess(OLD, new)["platform_layers"]["kernel"], 0)
+
+    def test_no_input_name_reaches_the_result(self):
+        text = json.dumps(update.assess(OLD, NEW, inventory()))
+        for name in ("nixos-system-board", "glibc", "app-1", "cache.example"):
+            self.assertNotIn(name, text)
+
+    def test_deterministic(self):
+        self.assertEqual(json.dumps(update.assess(OLD, NEW, inventory())),
+                         json.dumps(update.assess(OLD, NEW, inventory())))
+
+    def test_array_form_and_bare_names(self):
+        array = json.dumps([dict(entry([]), path=LIBC), dict(entry([LIBC[11:]]), path=NEW_ROOT)]).encode()
+        self.assertEqual(update.assess(OLD, array)["delta"]["added"], 1)
+
+    def test_refusals(self):
+        duplicate = b'{"%s": {"references": []}, "%s": {"references": []}}' % (LIBC.encode(), LIBC.encode())
+        for bad in (b"{}", b"[1]", b"{not json", duplicate,
+                    export({LIBC: {"references": "x"}}), export({"/tmp/x": entry([])}),
+                    export({LIBC: entry([], signatures=("no-colon",))}),
+                    export({LIBC: entry([LIBC, LIBC])})):
+            with self.subTest(bad=bad[:30]), self.assertRaises(update.Refused):
+                update.assess(OLD, bad)
+        with self.assertRaises(update.Refused):
+            update.assess(OLD, NEW, b'{"inventory": {}}')
+        with self.assertRaises(update.Refused):
+            update.assess(OLD, b"busybox cortexa57 1.36\n")
+
+
+OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-image-5.15 jetson_orin 5.15.148-r0\n"
+
+
+class YoctoUpdateTests(unittest.TestCase):
+    def test_application_change(self):
+        new = OLD_MANIFEST.replace(b"myapp cortexa57 1.0-r0", b"myapp cortexa57 1.1-r0") + b"extra all 1:2.0-r1\n"
+        result = update.assess(OLD_MANIFEST, new)
+        self.assertEqual(validate(result, SCHEMA), [])
+        self.assertEqual(result["kind"], update.YOCTO)
+        self.assertEqual(result["delta"], {"added": 1, "removed": 0, "changed": 1, "unchanged": 2,
+                                           "added_declared_bytes": None})
+        self.assertEqual(outcomes(result), {"update.staging_space": o.UNKNOWN, "update.rollback": o.UNKNOWN,
+                                            "update.platform_layers": o.PASS})
+        self.assertEqual(result["overall"], o.UNKNOWN)
+        self.assertNotIn("myapp", json.dumps(result))
+
+    def test_kernel_and_nvidia_change_requires_hardware(self):
+        new = (OLD_MANIFEST.replace(b"5.15.148-r0", b"5.15.185-r0") + b"tensorrt-core armv8a 10.3.0-r0\n"
+               b"tegra-firmware jetson_orin 36.4.4-r0\n")
+        result = update.assess(OLD_MANIFEST, new)
+        self.assertEqual(result["platform_layers"], {"kernel": 1, "bootloader": 0, "firmware": 1, "nvidia": 1})
+        self.assertEqual(outcomes(result)["update.platform_layers"], o.REQUIRES_HARDWARE)
+
+    def test_refusals(self):
+        for bad in (b"", b"\n\n", b"busybox cortexa57\n", b"a b c d\n", b"busybox x 1\nbusybox y 2\n",
+                    "caf\u00e9 x 1\n".encode("utf-8"), b"bad\x1bname x 1\n"):
+            with self.subTest(bad=bad), self.assertRaises(update.Refused):
+                update.assess(OLD_MANIFEST, bad)
+        with self.assertRaises(update.Refused):
+            update.assess(OLD_MANIFEST, OLD_MANIFEST, inventory())
+
+
+class UpdateCliTests(unittest.TestCase):
+    def run_cli(self, files, *extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ["update"]
+            for flag, data in files.items():
+                path = Path(tmp) / flag.strip("-")
+                if data is not None:
+                    path.write_bytes(data)
+                argv += [flag, str(path)]
+            out, err = io.StringIO(), io.StringIO()
+            code = cli.main(argv + list(extra), out=out, err=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_exit_codes(self):
+        code, out, _ = self.run_cli({"--from": OLD, "--to": NEW, "--inventory": inventory()}, "--strict")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["format"], update.FORMAT)
+        self.assertEqual(self.run_cli({"--from": OLD, "--to": NEW})[0], 0)
+        self.assertEqual(self.run_cli({"--from": OLD, "--to": NEW}, "--strict")[0], 3)
+        self.assertEqual(self.run_cli({"--from": OLD, "--to": NEW, "--inventory": inventory(available=1)})[0], 1)
+
+    def test_refusal_prints_no_assessment(self):
+        for files in ({"--from": OLD, "--to": None}, {"--from": OLD, "--to": b"{}"},
+                      {"--from": OLD, "--to": OLD_MANIFEST}):
+            code, out, err = self.run_cli(files)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("no assessment was produced", err)
+
+    def test_published_example_matches(self):
+        example = ROOT / "examples" / "update"
+        result = update.assess_files(example / "current.json", example / "candidate.json",
+                                     example / "inventory-before.json")
+        self.assertEqual(json.loads((example / "assessment.json").read_text(encoding="utf-8")), result)
+        self.assertEqual(validate(result, SCHEMA), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

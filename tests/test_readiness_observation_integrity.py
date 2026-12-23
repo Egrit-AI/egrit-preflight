@@ -72,6 +72,36 @@ class ReadinessObservationIntegrity(unittest.TestCase):
                 self.assertIn("malformed", runtime["summary"])
                 self.assertFalse(hardware)
 
+    def test_failure_flags_must_agree_with_actual_runner_outcome(self):
+        for malformed in (result(code=1, not_found=True),
+                          result(code=126, not_found=True),
+                          result(code=127, not_found=True, truncated=True),
+                          result(stdout="unexpected output", code=127, not_found=True),
+                          result(code=1, timed_out=True),
+                          result(code=127, timed_out=True)):
+            with self.subTest(malformed=malformed):
+                checks, calls, hardware = inspect(toolkit=malformed, runtime=malformed)
+                self.assertEqual(checks["nvidia.toolkit"]["outcome"], "UNKNOWN")
+                self.assertNotIn("available_when", checks["nvidia.toolkit"])
+                self.assertEqual(checks["nvidia.runtime"]["outcome"], "UNKNOWN")
+                self.assertIn("malformed", checks["nvidia.runtime"]["summary"])
+                self.assertNotIn("available_when", checks["nvidia.runtime"])
+                self.assertEqual(len(calls), 2)
+                self.assertFalse(hardware)
+
+    def test_genuine_missing_and_timeout_receipts_keep_distinct_observations(self):
+        missing = result(code=127, stderr="not found", not_found=True)
+        checks, _, hardware = inspect(toolkit=missing, runtime=missing)
+        self.assertIn("available_when", checks["nvidia.toolkit"])
+        self.assertIn("available_when", checks["nvidia.runtime"])
+        self.assertIn("No Docker CLI here", checks["nvidia.runtime"]["summary"])
+        timeout = result(stdout="partial", code=124, timed_out=True)
+        checks, _, _ = inspect(runtime=timeout)
+        self.assertIn("timed out", checks["nvidia.runtime"]["summary"])
+        self.assertEqual(checks["nvidia.runtime"]["outcome"], "UNKNOWN")
+        self.assertEqual(checks["nvidia.cdi"]["outcome"], "PASS")
+        self.assertFalse(hardware)
+
     def test_runtime_listing_must_be_unambiguous_strict_json(self):
         for text in ('{"nvidia": null, "nvidia": {}}',
                      '{"nvidia": {"path": "a", "path": "b"}}',

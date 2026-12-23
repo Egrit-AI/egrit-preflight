@@ -1,0 +1,36 @@
+{
+  "/nix/store/cccccccccccccccccccccccccccccccc-nixos-system-board-2": {
+    "references": [
+      "/nix/store/dddddddddddddddddddddddddddddddd-glibc-2.40",
+      "/nix/store/gggggggggggggggggggggggggggggggg-app-1.1",
+      "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-linux-6.6.50"
+    ],
+    "narSize": 300,
+    "signatures": [
+      "cache.example-1:c2ln"
+    ]
+  },
+  "/nix/store/dddddddddddddddddddddddddddddddd-glibc-2.40": {
+    "references": [],
+    "narSize": 100,
+    "signatures": [
+      "cache.example-1:c2ln"
+    ]
+  },
+  "/nix/store/gggggggggggggggggggggggggggggggg-app-1.1": {
+    "references": [
+      "/nix/store/dddddddddddddddddddddddddddddddd-glibc-2.40"
+    ],
+    "narSize": 700,
+    "signatures": [
+      "cache.example-1:c2ln"
+    ]
+  },
+  "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-linux-6.6.50": {
+    "references": [],
+    "narSize": 5000,
+    "signatures": [
+      "cache.example-1:c2ln"
+    ]
+  }
+}

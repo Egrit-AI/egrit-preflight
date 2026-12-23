@@ -187,6 +187,8 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
         return {**result, "outcome": o.FAIL, "reason": "Default-runtime consent must be a boolean."}
     if consent is not True:
         return {**result, "outcome": o.FAIL, "reason": "Explicit --yes consent is required."}
+    if type(pull) is not bool:
+        return {**result, "outcome": o.FAIL, "reason": "Explicit pull consent must be a boolean."}
     digest = DIGEST_RE.search(ref) if isinstance(ref, str) else None
     if not isinstance(ref, str) or not valid_reference(ref) or not digest:
         return {**result, "outcome": o.FAIL, "reason": "A valid digest-pinned image reference is required."}
