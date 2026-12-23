@@ -25,6 +25,10 @@ VERSION_TEXT = re.compile(rf"CUDA Version ({VERSION})", re.ASCII)
 # Library name, and how many parts NVIDIA's package version has. A file name with fewer is a partial version.
 LIBRARIES = {"cuda": ("libcudart", 3), "tensorrt": ("libnvinfer", 4), "cudnn": ("libcudnn", 4), "vpi": ("libnvvpi", 3)}
 ABSENT = "dpkg-query is not present on this system"
+NOTHING_FOUND = ("no recognised library or version file was found in the folders searched, which does not "
+                 "show that the software is absent")
+# The reason when every source was read and none named the runtime, as opposed to denied or conflicting.
+SILENT = f"{ABSENT}; {NOTHING_FOUND}"
 
 
 class _Unreadable(Exception):
@@ -180,5 +184,4 @@ def library_version(key, root=Path("/")):
         return _known(key, values[0], f"CUDA version file {path}", "cuda-version-file")
     if major_only:
         return _unknown(source, "the library file name gives only a major version")
-    return _unknown(source, "no recognised library or version file was found in the folders searched, which does not "
-                            "show that the software is absent")
+    return _unknown(source, NOTHING_FOUND)

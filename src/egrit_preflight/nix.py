@@ -40,12 +40,21 @@ STORE_NAME_RE = re.compile(r"[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1
 STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
 # Runtime versions a supplied closure declares through its store names (#268). A name is a declaration by
-# whoever built the closure: nothing is opened, loaded or asked. An output suffix such as -lib is allowed.
-_STORE_VERSION = r"-([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})(?:-[a-z]{1,12})?"
-STORE_NAME_VERSIONS = {
-    "cuda": re.compile(r"(?:[A-Za-z0-9+._]+-)*cuda[_-]cudart" + _STORE_VERSION),
-    "tensorrt": re.compile(r"(?:[A-Za-z0-9+._]+-)*tensorrt" + _STORE_VERSION),
-}
+# whoever built the closure: nothing is opened, loaded or asked. nixpkgs names these packages
+# cuda<release>-<pname>-<version>, then -<output> for any output but the first (its buildRedist, read 2026-12-23).
+# Only the outputs that can hold the runtime library give a version: the first, and -lib.
+_STORE_VERSION = r"([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})"
+_STORE_PACKAGES = {"cuda": "cuda_cudart", "tensorrt": "tensorrt"}
+STORE_RUNTIME_NAMES = {
+    key: re.compile(r"(?:cuda[0-9]{1,3}\.[0-9]{1,3}-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
+    for key, pname in _STORE_PACKAGES.items()}
+# Anything else that ends in the package's name and a number never gives a version, but can contradict one:
+# another output, bindings under another prefix, or a pre-release.
+_OTHER_OUTPUTS = r"(?:-(?:lib|bin|dev|include|static|stubs|samples|python|doc))?"
+STORE_RELATED_NAMES = {
+    key: re.compile(r"(?:[A-Za-z0-9+._]+-)*" + pname.replace("_", "[_-]") + r"-(?=[0-9])(?:" + _STORE_VERSION
+                    + _OTHER_OUTPUTS + r"|.*)")
+    for key, pname in _STORE_PACKAGES.items()}
 
 NIX_SEARCH_PATHS = (
     "/run/current-system/sw/bin/nix",
@@ -395,16 +404,22 @@ def _reference_receipt(infos):
 
 
 def store_name_versions(paths):
-    """Per runtime, the one version the listed store names state, or why there is not exactly one."""
+    """Per runtime, the one version the listed runtime outputs' names state, or why there is not exactly one."""
     result = {}
-    for key, pattern in STORE_NAME_VERSIONS.items():
-        versions = set()
+    for key, runtime in STORE_RUNTIME_NAMES.items():
+        stated, related = set(), set()
         for path in paths:
-            match = pattern.fullmatch(path[len("/nix/store/") + 33:])
+            name = path[len("/nix/store/") + 33:]
+            match = runtime.fullmatch(name)
             if match:
-                versions.add(match.group(1))
-        result[key] = {"state": "single" if len(versions) == 1 else "conflicting" if versions else "none",
-                       "value": next(iter(versions)) if len(versions) == 1 else None}
+                stated.add(match.group(1))
+                continue
+            match = STORE_RELATED_NAMES[key].fullmatch(name)
+            if match:
+                related.add(match.group(1))  # None where the version is not a plain release.
+        single = len(stated) == 1 and related <= stated
+        result[key] = {"state": "single" if single else "conflicting" if stated else "none",
+                       "value": next(iter(stated)) if single else None}
     return result
 
 

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from egrit_preflight.libversions import ABSENT, SILENT
 from egrit_preflight.nix import inspect_closure_paths, store_name_versions
 from egrit_preflight.stack import collect_stack_evidence
 
@@ -16,7 +17,7 @@ def nix_fact(versions):
     return {"value": {"closure": {"store_name_versions": versions}}}
 
 
-def unknown(reason="dpkg-query is not present on this system"):
+def unknown(reason=SILENT):
     return {"value": None, "source": "fixture", "status": "unknown", "reason": reason}
 
 
@@ -39,12 +40,24 @@ class StoreNameVersionTests(unittest.TestCase):
         self.assertEqual(got["tensorrt"], {"state": "conflicting", "value": None})
 
     def test_lookalike_names_are_not_versions(self):
-        for name in ("cuda_cudart", "cuda_cudart-12", "cuda_cudart-latest", "cuda_cudart-12.6.68.drv",
+        for name in ("not-tensorrt-10.3", "fake-cuda_cudart-12.6", "tensorrt-10.3-rc", "tensorrt-10.3-doc",
+                     "tensorrt-10.3.0.30-rc1", "cuda_cudart-12.6.68-dev", "tensorrt-10.3.0.30-bin",
+                     "python3.12-tensorrt-10.3.0.30", "cuda-cudart-12.6.68", "xcuda12.6-tensorrt-10.3.0.30",
+                     "cuda_cudart", "cuda_cudart-12", "cuda_cudart-latest", "cuda_cudart-12.6.68.drv",
                      "cudatoolkit-12.6.0", "tensorrt_plugins-10.3.0", "tensorrt-10.3.0-with-a-very-long-suffix",
                      "nottensorrt-10.3.0"):
             with self.subTest(name=name):
                 got = store_name_versions([store(name)])
                 self.assertEqual({entry["state"] for entry in got.values()}, {"none"}, name)
+
+    def test_a_related_name_can_contradict_but_not_supply_a_version(self):
+        runtime = store("cuda12.6-tensorrt-10.3.0.30-lib")
+        for name, state in (("tensorrt-10.3.0.30-dev", "single"), ("python3.12-tensorrt-10.3.0.30", "single"),
+                            ("tensorrt-10.3.0-dev", "conflicting"), ("tensorrt-11.0.0-rc", "conflicting"),
+                            ("tensorrt-10.3.0.30-rc", "conflicting"), ("python3.12-tensorrt-8.6.1", "conflicting")):
+            with self.subTest(name=name):
+                got = store_name_versions([runtime, store(name, "b")])["tensorrt"]
+                self.assertEqual(got, {"state": state, "value": "10.3.0.30" if state == "single" else None})
 
     def test_receipt_carries_versions_for_both_formats_and_none_on_refusal(self):
         paths = [store("cuda_cudart-12.6.68"), store("tensorrt-10.3.0.30", "b")]
@@ -75,6 +88,22 @@ class StackLayerTests(unittest.TestCase):
                                           "source": "store names in the supplied Nix closure", "reason": None})
         self.assertIsNone(layers["tensorrt"]["value"])
         self.assertEqual(layers["tensorrt"]["evidence"], "none")
+
+    def test_a_denied_or_conflicting_source_is_not_replaced(self):
+        supplied = nix_fact({"cuda": {"state": "single", "value": "12.6.68"}})
+        for reason in (ABSENT, f"{ABSENT}; several different versions were found",
+                       f"{ABSENT}; permission to read the opkg status file was denied",
+                       "no installed version or multiple installed versions",
+                       "package query failed, timed out or was truncated", None):
+            with self.subTest(reason=reason):
+                layer = self.layers({"cuda": unknown(reason), "nix": supplied})["cuda"]
+                self.assertEqual((layer["value"], layer["evidence"]), (None, "none"))
+
+    def test_a_short_store_name_version_is_partial(self):
+        for value, partial in (("10.3", True), ("11.5.0", True), ("10.3.0.30", False)):
+            layer = self.layers({"tensorrt": unknown(),
+                                 "nix": nix_fact({"tensorrt": {"state": "single", "value": value}})})["tensorrt"]
+            self.assertEqual((layer["value"], layer.get("partial", False)), (value, partial))
 
     def test_a_known_layer_is_never_replaced(self):
         known = {"value": "12.2", "source": "dpkg-query cuda-cudart-*", "status": "observed", "reason": None}

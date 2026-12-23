@@ -171,10 +171,12 @@ class NixUpdateTests(unittest.TestCase):
 OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-image-5.15 jetson_orin 5.15.148-r0\n"
 
 
-def clients(config="observed", largest=2, declared=True, state="observed"):
-    rauc = {"config": config, "slots": 2, "bootable_slots": 2, "largest_bootable_class": largest,
-            "booted_slot": {"state": state, "declared_in_config": declared}}
-    return json.dumps({"update_clients": {"clients": {"rauc": rauc}}}).encode("utf-8")
+def clients(config="observed", largest=2, declared=True, state="observed", slots=2, bootable=2, alternatives=1,
+            version=2, detected=("rauc",), **extra):
+    rauc = {"config": config, "slots": slots, "bootable_slots": bootable, "largest_bootable_class": largest,
+            "booted_slot": {"state": state, "declared_in_config": declared, "alternatives": alternatives}, **extra}
+    return json.dumps({"update_clients": {"schema_version": version, "detected": detected,
+                                          "clients": {"rauc": rauc}}}).encode("utf-8")
 
 
 class YoctoUpdateTests(unittest.TestCase):
@@ -216,10 +218,28 @@ class YoctoUpdateTests(unittest.TestCase):
         self.assertEqual(rollback(clients(state="declared")), o.PASS)
         for changed in (dict(config="ambiguous"), dict(config="missing"), dict(largest=1), dict(largest=None),
                         dict(largest=True), dict(declared=False), dict(declared=None), dict(state="missing"),
-                        dict(state="ambiguous")):
+                        dict(state="ambiguous"),
+                        # Another version of the record, or one that does not agree with itself.
+                        dict(version=1), dict(version=3), dict(version=True), dict(version="2"), dict(version=None),
+                        dict(detected=()), dict(detected=None), dict(unexpected=1),
+                        dict(slots=None), dict(slots=1), dict(slots=0), dict(slots=-2), dict(slots=True), dict(slots=2.0),
+                        dict(slots="2"), dict(slots=65, bootable=2), dict(slots=10**30, bootable=10**30, largest=10**30),
+                        dict(bootable=None), dict(bootable=1), dict(bootable=3), dict(largest=3), dict(largest=2, bootable=1),
+                        dict(alternatives=0), dict(alternatives=2), dict(alternatives=True), dict(alternatives=None),
+                        dict(alternatives=-1), dict(alternatives=10**30)):
             with self.subTest(changed=changed):
                 self.assertEqual(rollback(clients(**changed)), o.UNKNOWN)
         self.assertEqual(rollback(json.dumps({"update_clients": {"clients": {}}}).encode()), o.UNKNOWN)
+        record = json.loads(clients())
+        for lost in ("schema_version", "detected"):
+            with self.subTest(lost=lost):
+                partial = {k: v for k, v in record["update_clients"].items() if k != lost}
+                self.assertEqual(rollback(json.dumps({"update_clients": partial}).encode()), o.UNKNOWN)
+        rauc = record["update_clients"]["clients"]["rauc"]
+        for lost in list(rauc):
+            with self.subTest(lost=lost):
+                partial = dict(record["update_clients"], clients={"rauc": {k: v for k, v in rauc.items() if k != lost}})
+                self.assertEqual(rollback(json.dumps({"update_clients": partial}).encode()), o.UNKNOWN)
         result = update.assess(OLD_MANIFEST, OLD_MANIFEST, clients())
         self.assertEqual(validate(result, SCHEMA), [])
         self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)

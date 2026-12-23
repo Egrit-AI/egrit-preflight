@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from egrit_preflight.inventory import collect_inventory
-from egrit_preflight.update_client import collect_update_clients
+from egrit_preflight.update_client import collect_update_clients, shows_second_slot
 from tests.fakes import FakeRunner
 from egrit_preflight.runner import CmdResult
 
@@ -33,6 +33,14 @@ parent=rootfs.0
 """
 
 
+SYSTEM = "[system]\ncompatible=x\nbootloader=uboot\n"
+
+
+def slot(name, bootname=None, device=None, extra=""):
+    return (f"[slot.{name}]\ndevice={device or '/dev/' + name}\n" + (f"bootname={bootname}\n" if bootname else "")
+            + extra)
+
+
 class UpdateClientTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -53,7 +61,8 @@ class UpdateClientTests(unittest.TestCase):
         self.assertEqual(got["detected"], [])
         self.assertEqual(got["clients"]["rauc"], {"config": "missing", "slots": None, "bootable_slots": None,
                                                   "largest_bootable_class": None,
-                                                  "booted_slot": {"state": "missing", "declared_in_config": None}})
+                                                  "booted_slot": {"state": "missing", "declared_in_config": None,
+                                                                  "alternatives": None}})
         self.assertEqual(set(got["clients"]["swupdate"].values()) | set(got["clients"]["mender"].values()),
                          {"missing"})
         self.assertIn("alternate root", got["scope"])
@@ -65,7 +74,8 @@ class UpdateClientTests(unittest.TestCase):
         self.assertEqual(got["detected"], ["rauc"])
         self.assertEqual(got["clients"]["rauc"], {"config": "observed", "slots": 3, "bootable_slots": 2,
                                                   "largest_bootable_class": 2,
-                                                  "booted_slot": {"state": "declared", "declared_in_config": True}})
+                                                  "booted_slot": {"state": "declared", "declared_in_config": True,
+                                                                  "alternatives": 1}})
         text = json.dumps(got)
         for private in ("private-product-name", "mmcblk", "rootfs", "appfs", '"B"'):
             self.assertNotIn(private, text)
@@ -73,7 +83,7 @@ class UpdateClientTests(unittest.TestCase):
     def test_booted_slot_not_in_configuration(self):
         self.plant("/etc/rauc/system.conf", AB)
         self.plant("/proc/cmdline", "rauc.slot=recovery\n")
-        self.assertEqual(self.rauc()["booted_slot"], {"state": "declared", "declared_in_config": False})
+        self.assertEqual(self.rauc()["booted_slot"], {"state": "declared", "declared_in_config": False, "alternatives": 0})
 
     def test_command_line_without_or_with_several_slots(self):
         self.plant("/etc/rauc/system.conf", AB)
@@ -82,10 +92,11 @@ class UpdateClientTests(unittest.TestCase):
                                (b"rauc.slot=A\xff\n", "malformed")):
             with self.subTest(cmdline=cmdline):
                 self.plant("/proc/cmdline", cmdline)
-                self.assertEqual(self.rauc()["booted_slot"], {"state": state, "declared_in_config": None})
+                self.assertEqual(self.rauc()["booted_slot"],
+                                 {"state": state, "declared_in_config": None, "alternatives": None})
 
     def test_single_slot_is_not_a_second_bootable_slot(self):
-        self.plant("/etc/rauc/system.conf", "[slot.rootfs.0]\nbootname=A\n[slot.data.0]\nbootname=D\n")
+        self.plant("/etc/rauc/system.conf", SYSTEM + slot("rootfs.0", "A") + slot("data.0", "D"))
         got = self.rauc()
         self.assertEqual((got["slots"], got["bootable_slots"], got["largest_bootable_class"]), (2, 2, 1))
 
@@ -93,13 +104,68 @@ class UpdateClientTests(unittest.TestCase):
         for text in (AB + "[slot.rootfs.1]\nbootname=C\n", AB.replace("bootname=B", "bootname=A"),
                      AB.replace("bootname=B", "bootname=B\nbootname=C"), AB.replace("bootname=B", "bootname=b b"),
                      AB + "[slot.rootfs.2\n", AB + "[system]\n",
-                     "".join(f"[slot.rootfs.{n}]\n" for n in range(65))):
+                     SYSTEM + "".join(slot(f"rootfs.{n}") for n in range(65))):
             with self.subTest(text=text[-30:]):
                 self.plant("/etc/rauc/system.conf", text)
                 got = self.rauc()
                 self.assertEqual((got["config"], got["slots"], got["largest_bootable_class"]),
                                  ("ambiguous", None, None))
                 self.assertEqual(collect_update_clients(self.root)["detected"], ["rauc"])
+
+    def second_slot(self, config, booted="A"):
+        self.plant("/etc/rauc/system.conf", config)
+        self.plant("/proc/cmdline", f"rauc.slot={booted}\n")
+        return shows_second_slot(collect_update_clients(self.root))
+
+    def test_second_slot_in_the_booted_class(self):
+        a, b = slot("rootfs.0", "A"), slot("rootfs.1", "B")
+        self.assertTrue(self.second_slot(AB))
+        self.assertTrue(self.second_slot(SYSTEM + a + b), "type may be omitted: RAUC's default is raw")
+        self.assertTrue(self.second_slot(SYSTEM + slot("rootfs.0", "A", extra="readonly=true\n") + b))
+        for name, config, booted in (
+                ("booted recovery slot stands alone", AB + slot("recovery.0", "R"), "R"),
+                ("the other slot is read-only", SYSTEM + a + slot("rootfs.1", "B", extra="readonly=true\n"), "A"),
+                ("the other slot has no boot name", SYSTEM + a + slot("rootfs.1") + slot("x.0", "X"), "A"),
+                ("the bootloader cannot switch", (SYSTEM + a + b).replace("uboot", "noop"), "A"),
+                ("booted slot is not declared", AB, "C")):
+            with self.subTest(name=name):
+                self.assertFalse(self.second_slot(config, booted))
+                self.assertEqual(self.rauc()["config"], "observed")
+                self.assertEqual(self.rauc()["booted_slot"]["alternatives"], 0)
+
+    def test_contradictory_slot_declarations_are_ambiguous(self):
+        a, b = slot("rootfs.0", "A"), slot("rootfs.1", "B")
+        for name, config in (
+                ("same device", SYSTEM + a + slot("rootfs.1", "B", "/dev/rootfs.0")),
+                ("same device, other spelling", SYSTEM + a + slot("rootfs.1", "B", "//dev/x/../rootfs.0")),
+                ("missing device", SYSTEM + a + "[slot.rootfs.1]\nbootname=B\n"),
+                ("empty device", SYSTEM + a + b.replace("/dev/rootfs.1", "")),
+                ("relative device", SYSTEM + a + slot("rootfs.1", "B", "sda2")),
+                ("device twice", SYSTEM + a + b + "device=/dev/other\n"),
+                ("type twice", SYSTEM + a + b + "type=ext4\ntype=raw\n"),
+                ("bootname twice, same value", SYSTEM + a + b + "bootname=B\n"),
+                ("unknown type", SYSTEM + a + b + "type=zip\n"),
+                ("malformed readonly", SYSTEM + a + b + "readonly=perhaps\n"),
+                ("parent and bootname", SYSTEM + a + b + "parent=rootfs.0\n"),
+                ("parent does not exist", SYSTEM + a + b + slot("app.0", extra="parent=rootfs.7\n")),
+                ("parent is itself", SYSTEM + a + b + slot("app.0", extra="parent=app.0\n")),
+                ("parents in a loop", SYSTEM + a + b + slot("p.0", extra="parent=p.1\n") + slot("p.1", extra="parent=p.0\n")),
+                ("index repeated with a zero", SYSTEM + a + b + slot("rootfs.01", "C")),
+                ("malformed slot section", SYSTEM + a + b + "[slot.rootfs]\ndevice=/dev/c\n"),
+                ("line without a key", SYSTEM + a + b + "nonsense\n"),
+                ("key before a section", "x=1\n" + SYSTEM + a + b),
+                ("no system section", a + b),
+                ("no bootloader", SYSTEM.replace("bootloader=uboot\n", "") + a + b)):
+            with self.subTest(name=name):
+                self.assertFalse(self.second_slot(config))
+                got = self.rauc()
+                self.assertEqual((got["config"], got["slots"], got["booted_slot"]["alternatives"]),
+                                 ("ambiguous", None, None))
+
+    def test_a_system_booted_from_outside_its_slots(self):
+        for extra in ("rauc.external", "root=/dev/nfs"):
+            self.assertFalse(self.second_slot(AB, "A " + extra))
+            self.assertEqual(self.rauc()["booted_slot"]["state"], "ambiguous")
 
     def test_malformed_and_non_regular_files(self):
         self.plant("/etc/rauc/system.conf", b"[slot.rootfs.0]\n\x1b[31m\n")

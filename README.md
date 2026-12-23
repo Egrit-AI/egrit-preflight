@@ -353,8 +353,11 @@ the visible installation. GPU execution is a separate check.
 **Without dpkg (#265, #268).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device`
 and `device --inventory` first read an opkg status file, `/var/lib/opkg/status`, if the image kept one: an installed
 `cuda-cudart`, `tensorrt`, `cudnn` or `libnvvpi<N>` record (the names OE4T meta-tegra's recipes use, read 2026-12-23)
-gives the whole version with `basis` `opkg-status-file`. No command is run, an `rpm` database is not read, and a
-database that is missing, malformed, ambiguous or silent about a runtime is passed over. Then, still only there, `device` and
+gives the version with `basis` `opkg-status-file`, and `partial: true` when it has fewer parts than NVIDIA's package
+version. No command is run and an `rpm` database is not read. Only a database that is missing, or that names no
+installed package for a runtime, is passed over. One that is denied or malformed, or that lists a runtime package twice,
+half installed, in several versions or with a version its own name contradicts, leaves that runtime unknown with the
+reason. Then, still only there, `device` and
 `device --inventory` read the CUDA, TensorRT, cuDNN and VPI versions from the installed library's file name, or for CUDA
 from its `version.json` or `version.txt`. No library is loaded. Such a value names its source and carries a `basis` of
 `library-file-name` or `cuda-version-file`, and `partial: true` when the name has fewer parts than NVIDIA's package
@@ -433,11 +436,15 @@ inventory acceptance is unchanged.
 **Update-client markers (#268).** The inventory output also has an `update_clients` section, for boards updated by
 RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual files are visible (`observed`,
 `missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
-have a boot name, the most in one slot class, and whether the kernel command line's `rauc.slot=` names one of them. No
+have a boot name, the most in one slot class, whether the kernel command line's `rauc.slot=` names one of them, and how
+many other slots in that slot's own class have their own boot name and device and may be written. A configuration that
+RAUC would refuse, or that repeats a key or gives two boot names one device, is `ambiguous` and gives no counts. No
 client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
 configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
 outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check.
-File locations are the clients' usual ones, not checked against their documentation or a board; planted files only.
+The RAUC slot rules were read from its reference and source on 2026-12-23; the file locations are the clients' usual
+ones and were not checked against a board. Two device paths that are links to one partition are not recognised as the
+same device. Planted files only.
 
 **Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
 JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
@@ -445,12 +452,14 @@ JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what pr
 `/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
 states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
 or in use. No layer is inferred from another or from the module identity. One rule changed on 2026-12-23 (#268): where
-CUDA or TensorRT is otherwise unknown and you supply `--nix-closure`, the one version its store names state
-(`cuda_cudart-<version>`, `tensorrt-<version>`) is taken as `declared`, with `basis` `nix-store-name`. Before that date no
+no other source names CUDA or TensorRT and you supply `--nix-closure`, the one version its store names state
+(`cuda_cudart-<version>` or `tensorrt-<version>`, with nixpkgs' `cuda<release>-` prefix or `-lib` output or without) is
+taken as `declared`, with `basis` `nix-store-name`. Before that date no
 layer came from a Nix store name. The reason is that a NixOS board has no package database, so these layers always
 read unknown. The limits: a store name is what the closure's builder called a path, weaker than a package record; it
 describes the closure you supplied, not a system-wide installation or what is loaded; several different versions
-stay unknown; a layer that already has a value is never replaced; and the live Nix store is never searched. The
+stay unknown, and a pre-release, another output or language bindings can contradict a version but never supply one; a
+layer that already has a value, or whose own source was denied, malformed or conflicting, is never replaced; and the live Nix store is never searched. The
 closure receipt's additive `store_name_versions` field holds the same result. Synthetic names only; not checked
 against a real NixOS closure. With an alternate root,
 the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no

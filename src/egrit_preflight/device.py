@@ -25,6 +25,15 @@ def jetpack_package_complete(package):
             and getattr(package, "truncated", None) is False)
 
 
+def command_absent(result):
+    """Only a complete, self-consistent receipt shows that a command is not present. A contradictory one does not."""
+    return (getattr(result, "not_found", None) is True
+            and type(result.returncode) is int and result.returncode == 127
+            and result.stdout == ""
+            and getattr(result, "timed_out", None) is False
+            and getattr(result, "truncated", None) is False)
+
+
 def jetpack_version(package):
     """Project one exact ASCII dpkg row; do not repair padding or extra delimiters."""
     if not jetpack_package_complete(package) or not isinstance(package.stdout, str):
@@ -44,7 +53,7 @@ def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
     result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
-    if getattr(result, "not_found", False) is True:
+    if command_absent(result):
         return {"value": None, "source": source, "status": "unknown", "reason": ABSENT}
     if not jetpack_package_complete(result):
         return {"value": None, "source": source, "status": "unknown",
@@ -91,7 +100,8 @@ def runtime_version(runner, key, root=Path("/")):
     fact = package_version(runner, LIBRARY_PACKAGES[key])
     if fact["reason"] != ABSENT:
         return fact
-    # An opkg package record (#268) before a library file name: a record states the whole version.
+    # An opkg package record (#268) before a library file name. A denied, malformed or conflicting database is an
+    # unknown fact of its own and ends the search.
     return opkg_version(key, root) or library_version(key, root)
 
 

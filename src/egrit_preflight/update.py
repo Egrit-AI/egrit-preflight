@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 
-from . import nix, safe
+from . import nix, safe, update_client
 from . import outcomes as o
 
 FORMAT = "egrit-preflight.update-assessment/1"
@@ -162,10 +162,10 @@ def parse_inventory(raw, what):
 
 def parse_update_clients(raw, what):
     """The update-client evidence of a saved `device --inventory --json` record."""
-    clients = _get(_load_record(raw, what), "update_clients", "clients")
-    if not isinstance(clients, dict):
+    section = _get(_load_record(raw, what), "update_clients")
+    if not isinstance(_get(section, "clients"), dict):
         raise Refused(f"{what}: not a 'device --inventory --json' record with update-client evidence")
-    return clients
+    return section
 
 
 def _layers(names):
@@ -320,22 +320,19 @@ def _nix_checks(old, new, added, inventory, after):
 def _yocto_checks(clients):
     checks = [o.check("update.staging_space", o.UNKNOWN,
                       "An image manifest carries no sizes, and slot capacity is not observed.")]
-    rauc = _get(clients, "rauc")
     if clients is None:
         checks.append(o.check("update.rollback", o.UNKNOWN, "No inventory was supplied.",
                               remediation=NEEDS_INVENTORY))
-    elif (_get(rauc, "config") == "observed" and type(_get(rauc, "largest_bootable_class")) is int
-          and rauc["largest_bootable_class"] >= 2 and _get(rauc, "booted_slot", "declared_in_config") is True
-          and _get(rauc, "booted_slot", "state") in ("observed", "declared")):
+    elif update_client.shows_second_slot(clients):
         checks.append(o.check("update.rollback", o.PASS,
-                              "The inventory shows a RAUC configuration with a second bootable slot beside the "
-                              "booted one.", evidence=o.DECLARED,
+                              "The inventory shows a RAUC configuration with a second bootable slot in the "
+                              "booted slot's class.", evidence=o.DECLARED,
                               detail="Configuration entries and a kernel command line only: not that the other "
                                      "slot holds a bootable system or that RAUC works."))
     else:
         checks.append(o.check("update.rollback", o.UNKNOWN,
                               "The inventory does not show a RAUC configuration with a second bootable slot "
-                              "beside the booted one.",
+                              "in the booted slot's class, or its evidence is incomplete or inconsistent.",
                               detail="SWUpdate and Mender markers are recorded in the inventory, but their slot "
                                      "layout is not read."))
     return checks
