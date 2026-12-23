@@ -23,11 +23,18 @@ _CDI_DEVICE_LINE = re.compile(rf"(?:\A|\n){re.escape(CDI_DEVICE)}(?=\r?\n|\Z)")
 
 
 def _coherent_receipt(result):
-    return (type(result.returncode) is int
-            and all(type(flag) is bool for flag in (result.not_found, result.timed_out, result.truncated))
-            and isinstance(result.stdout, str) and isinstance(result.stderr, str)
-            and not (result.not_found and result.timed_out)
-            and not (result.returncode == 0 and (result.not_found or result.timed_out)))
+    if (type(result.returncode) is not int
+            or not all(type(flag) is bool for flag in (result.not_found, result.timed_out, result.truncated))
+            or not isinstance(result.stdout, str) or not isinstance(result.stderr, str)):
+        return False
+    # The subprocess runner's launch failure has no child stdout or truncation;
+    # a timed-out child has its own fixed exit status and may have partial output.
+    if result.not_found:
+        return (result.returncode == 127 and not result.timed_out
+                and not result.truncated and not result.stdout)
+    if result.timed_out:
+        return result.returncode == 124
+    return True
 
 
 def _complete(result):

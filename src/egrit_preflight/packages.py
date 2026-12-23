@@ -339,24 +339,38 @@ def read_archive(stream, deadline=None, architecture="arm64"):
     return text, ["/" + p for p in paths], None
 
 
-def parse_status(text, architecture="arm64"):
-    """Installed packages matching the inspected image: [(name, version)], safe names and versions only."""
+def _parse_status(text, architecture):
+    """Return installed rows and whether repeated evidence fields made the database ambiguous."""
     package_architecture = PACKAGE_ARCHITECTURES.get(architecture)
     if package_architecture is None:
-        return []
+        return [], False
     installed = []
     for stanza in re.split(r"\n\s*\n", text or ""):
-        fields = {}
+        fields, seen = {}, set()
         for line in stanza.splitlines():
             if line[:1] in (" ", "\t") or ":" not in line:
                 continue
             key, _, value = line.partition(":")
-            fields.setdefault(key.strip(), value.strip())
+            key = key.strip()
+            # Evidence headers cannot have competing values in one stanza.
+            # Check case variants too; do not mistake continuation lines for headers.
+            folded = key.lower()
+            if folded in {"package", "version", "status", "architecture"}:
+                if folded in seen:
+                    return [], True
+                seen.add(folded)
+            fields.setdefault(key, value.strip())
         name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
         if (name and version and fields.get("Architecture") == package_architecture
                 and INSTALLED_RE.fullmatch(status) and PACKAGE_RE.fullmatch(name)
                 and VERSION_RE.fullmatch(version)):
             installed.append((name, version))
+    return installed, False
+
+
+def parse_status(text, architecture="arm64"):
+    """Installed packages matching the inspected image: [(name, version)], safe names and versions only."""
+    installed, _ = _parse_status(text, architecture)
     return installed
 
 
@@ -373,7 +387,11 @@ def _numbers(text):
 
 def runtime_versions(text, paths, architecture="arm64"):
     """{"cuda": entry, "tensorrt": entry}: each the version observed from recognised packages, or why there is none."""
-    installed = parse_status(text, architecture)
+    installed, ambiguous = _parse_status(text, architecture)
+    if ambiguous:
+        return {key: {"value": None, "packages": [], "database": paths,
+                      "reason": "the image's package database repeats a package evidence field",
+                      "reason_code": "database_unreadable"} for key in RECOGNISED}
     out = {}
     for key, (pattern, shape) in RECOGNISED.items():
         packages, inconsistent = [], []

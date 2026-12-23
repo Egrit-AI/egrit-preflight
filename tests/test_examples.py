@@ -38,9 +38,10 @@ class TargetLibrary(unittest.TestCase):
     def test_each_record_cites_a_vendor_page_read_on_a_stated_date(self):
         # Prevents an unsourced or undated record, the "not re-checked" state this library replaced. A record cites
         # the vendor that publishes the platform: NVIDIA for JetPack, Microsoft Learn for an Azure Local image.
-        # examples/kit holds the board kit's sample inputs (#122), and examples/public-accuracy a prepared session's
-        # policy and run files; neither holds target records. tests/test_public_accuracy_example.py checks the latter.
-        not_targets = {"kit", "public-accuracy"}
+        # examples/kit holds the board kit's sample inputs (#122), examples/update a synthetic update assessment
+        # (#268) and examples/public-accuracy a prepared session's policy and run files; none holds target records.
+        # tests/test_public_accuracy_example.py checks the last.
+        not_targets = {"kit", "update", "public-accuracy"}
         for path in sorted(p for p in EXAMPLES.rglob("*.json") if not not_targets & set(p.relative_to(EXAMPLES).parts)):
             rec = json.loads(path.read_text(encoding="utf-8"))
             sources = rec.get("sources")

@@ -4,6 +4,7 @@ import platform
 import re
 from pathlib import Path
 
+from . import safe
 from .libversions import ABSENT, library_version
 from .runner import run
 
@@ -16,7 +17,7 @@ LIBRARY_PACKAGES = {**RUNTIME_PACKAGES, "cudnn": "libcudnn[0-9]*", "vpi": "libnv
 
 
 def jetpack_package_complete(package):
-    """Only a complete successful command receipt can supply a JetPack version."""
+    """Only a complete successful dpkg command receipt can supply a package version."""
     return (type(package.returncode) is int and package.returncode == 0
             and getattr(package, "not_found", None) is False
             and getattr(package, "timed_out", None) is False
@@ -44,7 +45,7 @@ def package_version(runner, pattern):
     result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
     if getattr(result, "not_found", False) is True:
         return {"value": None, "source": source, "status": "unknown", "reason": ABSENT}
-    if result.returncode or result.timed_out or result.truncated:
+    if not jetpack_package_complete(result):
         return {"value": None, "source": source, "status": "unknown",
                 "reason": "package query failed, timed out or was truncated"}
     # Only ASCII dpkg output with LF/CRLF row boundaries is evidence. Do
@@ -91,8 +92,11 @@ def runtime_version(runner, key, root=Path("/")):
 
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
     try:
-        with release_file.open(encoding="ascii", errors="replace") as stream:
-            release = stream.readline(1024)
+        # Match the bounded observation read and reject non-regular files
+        # without a blocking open. Never parse a truncated first line.
+        raw = safe.read_small_file(release_file, limit=65536)
+        first_line = raw.partition(b"\n")[0]
+        release = first_line.decode("ascii", errors="replace") if len(first_line) <= 1024 else ""
     except OSError:
         release = ""
     match = re.match(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)", release)

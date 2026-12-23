@@ -26,6 +26,18 @@ def _text(value, name):
     return value
 
 
+def _identity_token(value):
+    """Bounded, printable exact identity; internal spaces may be meaningful."""
+    return (isinstance(value, str) and 0 < len(value) <= 300
+            and value == value.strip() and value.isprintable())
+
+
+def _identity(value, name):
+    if not _identity_token(value):
+        raise ValueError("expected " + name)
+    return value
+
+
 def _optional_boolean(value, name):
     if value is not None and type(value) is not bool:
         raise ValueError(name + " must be true, false or unknown")
@@ -58,11 +70,11 @@ def assess(candidate, target):
     for field in ("nim_version", "model", "source_url", "retrieved"):
         _text(candidate[field], field)
     if candidate["profile_id"] is not None:
-        _text(candidate["profile_id"], "profile_id")
+        _identity(candidate["profile_id"], "profile_id")
     for field in ("cpu_architectures", "supported_gpu_skus"):
         values = candidate[field]
         if (not isinstance(values, list) or len(values) > 64
-                or any(not isinstance(value, str) or not value.strip() for value in values)
+                or any(not _identity_token(value) for value in values)
                 or len(set(values)) != len(values)):
             raise ValueError("expected distinct " + field)
     if candidate["access"] not in ("public", "credential-required", "unknown"):
@@ -80,7 +92,7 @@ def assess(candidate, target):
     target_memory = _memory(target["memory_mib"], "memory_mib")
     for field in ("architecture", "gpu_sku"):
         if target[field] is not None:
-            _text(target[field], field)
+            _identity(target[field], field)
 
     checks = []
 
