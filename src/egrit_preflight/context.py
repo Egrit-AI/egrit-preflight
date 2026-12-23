@@ -205,11 +205,22 @@ def _sudo(runner, root, path_env):
     if _find_binary(root, "sudo", path_env) is None:
         return _fact(False, "sudo -n true (not run: no sudo on PATH)")
     result = runner(["sudo", "-n", "true"], timeout=SUDO_TIMEOUT)
-    if result.timed_out:
-        return _fact(None, "sudo -n true", f"sudo did not answer within {SUDO_TIMEOUT} seconds")
-    if getattr(result, "not_found", False):
+    source = "sudo -n true"
+    code = result.returncode
+    timeout, missing = result.timed_out, getattr(result, "not_found", None)
+    if (type(code) is not int or type(timeout) is not bool or type(missing) is not bool
+            or (timeout and missing) or (code == 0 and (timeout or missing))
+            or (missing and code != 127)):
+        return _fact(None, source, "sudo command receipt was incomplete or inconsistent")
+    if timeout:
+        return _fact(None, source, f"sudo did not answer within {SUDO_TIMEOUT} seconds")
+    if missing:
         return _fact(False, "sudo -n true (sudo not found)")
-    return _fact(result.returncode == 0, "sudo -n true")
+    # A failed launch, signal or unexpected command status does not establish
+    # whether the non-interactive privilege check itself was accepted.
+    if code not in (0, 1):
+        return _fact(None, source, "sudo did not establish a privilege check outcome")
+    return _fact(code == 0, source)
 
 
 def _tegrastats_binary(root, path_env):
@@ -429,6 +440,13 @@ def _clocks_fact(root, read):
 KNOWN_TRIP_TYPES = ("active",) + THROTTLE_TRIP_TYPES
 
 
+def _thermal_integer(value):
+    """A signed decimal sysfs reading, not Python's permissive integer syntax."""
+    if not re.fullmatch(r"-?[0-9]+", value):
+        raise ValueError("not a thermal integer")
+    return int(value)
+
+
 def _zone(zone, read):
     """One zone: (kind, state, complete). state is "crossed", "below", "no relevant trip" or None (not comparable);
     complete is False when any listed trip point or the temperature could not be read or recognised."""
@@ -443,7 +461,7 @@ def _zone(zone, read):
     indices = sorted({int(m.group(1)) for m in (re.fullmatch(r"trip_point_([0-9]{1,3})_(?:type|temp)", n)
                                                  for n in names) if m})
     try:
-        temp = int(read(zone / "temp"))
+        temp = _thermal_integer(read(zone / "temp"))
     except (OSError, ValueError):
         return kind, None, False
     complete, relevant = True, []
@@ -459,7 +477,7 @@ def _zone(zone, read):
         if trip_kind not in THROTTLE_TRIP_TYPES:
             continue
         try:
-            trip = int(read(zone / f"trip_point_{n}_temp"))
+            trip = _thermal_integer(read(zone / f"trip_point_{n}_temp"))
         except (OSError, ValueError):
             complete = False
             continue

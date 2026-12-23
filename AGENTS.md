@@ -34,7 +34,7 @@ offline or CPU-only rehearsal is not a Jetson GPU pass. Use the
 to support claims. Keep each evidence format on its own versioned contract;
 see the [report contract](docs/report-contract.md) before changing a report,
 and [pipeline assessment](docs/pipeline.md) before changing the `pipeline`
-command or its schemas.
+command or its schemas, and [update assessment](docs/update.md) before changing `update`.
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the unit suite. Add negative
 cases using scripted boundaries rather than reaching live services. Follow

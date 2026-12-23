@@ -230,6 +230,9 @@ The report's fields and the guarantees a program reading it can rely on: [docs/r
 How `pipeline` compares a digest-pinned application declaration with independently supplied facts, offline, and
 what each outcome and exit code means (the version after 0.7.0 produces `pipeline-assessment/3`; 0.7.0 produces `/2` and the 0.6.0 wheel `/1`):
 [docs/pipeline.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md).
+How `update` assesses a NixOS or Yocto update offline before it is delivered, from two Nix path-info exports or two
+image manifests and an optional saved inventory, and what each check does not establish (source checkout only; not
+in the 0.7.0 wheel): [docs/update.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/update.md).
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).

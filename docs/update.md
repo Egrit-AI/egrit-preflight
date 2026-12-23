@@ -1,0 +1,93 @@
+# Update assessment
+
+Last updated: 2026-12-23 (first version, #268)
+
+`egrit-preflight update` answers one question before an update is delivered to a board that is already running:
+what would change, and what can be settled about it without touching the board? It compares two declarations of
+what the board carries, the current one and the candidate. It is offline: it runs no Nix or BitBake command, opens
+no connection, reads no store and applies nothing. Delivering the update, and recovering from a bad one, stay with
+your own tooling.
+
+No NixOS or Yocto board has been tested with this command. Every test uses synthetic files.
+
+## Inputs
+
+| Flag | File |
+|---|---|
+| `--from` | What the board carries now. |
+| `--to` | The candidate. The same kind of file as `--from`. |
+| `--inventory` | Optional, Nix only. A saved `device --inventory --json` record from the board, taken before the update. |
+| `--after` | Optional, Nix only. A second inventory record, taken after the update was applied. |
+
+Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix export; anything else is a manifest.
+
+- **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form or
+  the object form keyed by path, up to 64 MiB, 65,536 paths and 2,097,152 references. These bounds are separate
+  from the inventory's `--nix-closure` reader, which is unchanged.
+- **Yocto.** An image manifest as BitBake writes it beside an image: one `name architecture version` line per
+  package, ASCII, up to 4 MiB and 32,768 packages.
+
+You make the files on your own machine. For example, for a NixOS configuration you have already built:
+
+```sh
+nix path-info --json --recursive ./result > candidate.json
+egrit-preflight device --inventory --json > inventory-before.json
+egrit-preflight update --from current.json --to candidate.json --inventory inventory-before.json
+```
+
+The first command is yours, run where the closure is; Preflight never runs it. The second runs on the board.
+
+## Output: `egrit-preflight.update-assessment/1`
+
+JSON on standard output, described by [the schema](../schema/update-assessment.schema.json). A worked synthetic
+example is in [examples/update/](../examples/update/README.md).
+
+`delta` counts what is added, removed and unchanged. For Nix, `added_declared_bytes` is the sum of the added
+paths' declared `narSize`, or null if any is missing or the candidate references a path it does not list. For
+Yocto, `changed` counts packages whose architecture or version differs; a manifest has no sizes.
+
+`platform_layers` counts added paths (Nix) or added and changed packages (Yocto) whose name looks like a kernel,
+bootloader, firmware or NVIDIA stack component.
+
+No store path, package name, key name or host name from the inputs appears in the output: counts, categories and
+SHA-256 digests of the input files only.
+
+## Checks
+
+Each check has the usual outcome and evidence grade. Exports, manifests and a saved inventory are all files
+somebody supplied, so a met check is graded `declared`, never `observed`.
+
+| Check | Kind | `PASS` means | Otherwise |
+|---|---|---|---|
+| `update.candidate_closure` | Nix | Every reference in the candidate export is listed in it. | `UNKNOWN` if it references an unlisted path. |
+| `update.staging_space` | both | The added paths' declared unpacked bytes are no more than the available bytes the inventory observed at `/nix/store`. | `FAIL` if they are more. `UNKNOWN` without an inventory, without an observed value, without complete sizes, and always for Yocto. |
+| `update.rollback` | both | The inventory observed at least one system generation link, all readable. | `UNKNOWN` without one, and always for Yocto: update slots are not observed. |
+| `update.cache_keys` | Nix | Every added path declares a signature under a key name that the board's `nix.conf` explicitly names, or nothing is added. | `UNKNOWN` if any does not, or if the inventory holds no explicit key names. Never `FAIL`: such a path may still arrive another way. |
+| `update.base` | Nix | The inventory's current-system link names the root of the `--from` export, so the delta was worked out against what the board is shown to carry. | `FAIL` if it names another path. `UNKNOWN` if the export has no single root or the link was not read. |
+| `update.applied` | Nix, with `--after` | The later inventory's current-system link names the root of the candidate. | `FAIL` if it names another path; `UNKNOWN` as for `update.base`. |
+| `update.platform_layers` | both | No added or changed name looks like a kernel, bootloader, firmware or NVIDIA stack component. | `REQUIRES_HARDWARE` if one does: check the kernel, boot chain and NVIDIA stack on the device after the update. |
+
+`overall` follows the usual rule: `FAIL` beats `UNKNOWN` beats `PASS`. `REQUIRES_HARDWARE` is listed apart in
+`requires_hardware` and never raises or hides a result. `hardware_verified` is always `false`.
+
+## Exit codes
+
+`0` no `FAIL`; `1` at least one `FAIL`; `3` with `--strict` when nothing failed but something is `UNKNOWN`; `2`
+when an input is refused, with the reason on standard error and no assessment. Refused inputs include a missing,
+oversized or non-regular file; JSON with a repeated field; an entry that is not a canonical store path; a repeated
+path, reference or package; a malformed signature or manifest line; `--from` and `--to` of different kinds; and an
+inventory supplied with manifests.
+
+## What it does not establish
+
+- That the exports or manifests describe the real board or the real candidate. They are declarations. No
+  `narHash`, signature or store database is checked.
+- Download size. Declared bytes are unpacked sizes; a compressed download is smaller and temporary space is not
+  counted. Space is one observation at the time of the inventory, not a reservation.
+- That a rollback works. A generation link does not show that its closure is complete or that it boots.
+- That a cache is trusted or reachable. Key names are compared as text; an omitted `nix.conf` setting means Nix's
+  defaults apply, and they are not read.
+- That an update without a platform-layer name is safe. Layers are recognised by name; a renamed kernel or driver
+  is not. A CUDA or TensorRT change in a workload is flagged on purpose.
+- That the update was applied correctly. `update.applied` compares one link with one path digest.
+- Anything about a Yocto board's space, slots or update client (RAUC, SWUpdate, Mender, OSTree).

@@ -1,0 +1,88 @@
+{
+  "format": "egrit-preflight.update-assessment/1",
+  "kind": "nix-path-info",
+  "inputs": {
+    "from": {
+      "sha256": "b7e993f3168d7f2449507cfe5c8d5a41688ded34fda9a2ab49edc58892b4ec4b",
+      "entries": 3
+    },
+    "to": {
+      "sha256": "5c0b3e7fff61917fbb49a9a7b4400bdea09ddc80dd76a897531b02106a291661",
+      "entries": 4
+    },
+    "inventory": {
+      "sha256": "5ebc015619faeb58b768332275a0807bc40c8e59beeb91a6099929dd44ac1a08"
+    },
+    "after": null
+  },
+  "delta": {
+    "added": 3,
+    "removed": 2,
+    "changed": null,
+    "unchanged": 1,
+    "added_declared_bytes": 6000
+  },
+  "platform_layers": {
+    "kernel": 1,
+    "bootloader": 0,
+    "firmware": 0,
+    "nvidia": 0
+  },
+  "checks": [
+    {
+      "id": "update.candidate_closure",
+      "outcome": "PASS",
+      "summary": "Every reference in the candidate export is listed in it.",
+      "evidence": "declared",
+      "detail": "Declared graph only; the store database and contents were not checked."
+    },
+    {
+      "id": "update.staging_space",
+      "outcome": "FAIL",
+      "summary": "The added paths declare 6000 unpacked bytes; the inventory observed 4096 available at /nix/store.",
+      "evidence": "declared",
+      "remediation": "Free space on the board (for example by collecting old generations) and take a new inventory."
+    },
+    {
+      "id": "update.rollback",
+      "outcome": "PASS",
+      "summary": "The inventory observed 1 system generation link(s).",
+      "evidence": "declared",
+      "detail": "Links only: not that the generation's closure is complete or that it boots."
+    },
+    {
+      "id": "update.cache_keys",
+      "outcome": "PASS",
+      "summary": "All 3 added path(s) declare a signature under a key name the board's nix.conf names.",
+      "evidence": "declared",
+      "detail": "Key names were compared; no signature was verified."
+    },
+    {
+      "id": "update.base",
+      "outcome": "PASS",
+      "summary": "The inventory's current-system link names the export's root path.",
+      "evidence": "declared",
+      "detail": "A link is a reference; it does not show what booted or what the path contains."
+    },
+    {
+      "id": "update.platform_layers",
+      "outcome": "REQUIRES_HARDWARE",
+      "summary": "Added paths carry a platform layer name: kernel (1).",
+      "evidence": "declared",
+      "detail": "Recognised by name. Check the kernel, boot chain and NVIDIA stack on the device after the update."
+    }
+  ],
+  "overall": "FAIL",
+  "requires_hardware": [
+    "update.platform_layers"
+  ],
+  "hardware_verified": false,
+  "limitations": [
+    "The exports or manifests are declarations by whoever produced them; no signature, hash or store database was checked, and nothing was fetched, staged or applied.",
+    "Bytes are declared unpacked sizes, not download sizes, and space is a point-in-time observation, not a reservation.",
+    "A retained generation link does not show that a rollback would boot.",
+    "Platform layers are recognised by name only; a renamed kernel, bootloader or driver is not recognised.",
+    "An inventory record is taken as supplied; it is not authenticated and may be stale.",
+    "No NixOS or Yocto board has been tested with this command. The result is not a device result."
+  ]
+}
