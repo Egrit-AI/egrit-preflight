@@ -14,7 +14,7 @@ repository; entries after it refer to this repository.
   is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
   inventory format and its limits are unchanged. Synthetic files only; no NixOS or Yocto board has been tested.
 - Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
-  paths), `version`, `target-list`, `pipeline`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
+  paths), `version`, `target-list`, `pipeline`, `update`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
   fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.
 - Board kit: `KIT_SKIP=name,name` leaves named blocks out and records each as skipped with that reason.
 - Board kit: measurements. Where `trtexec` is present, `measure.py` records memory, the throughput and latency lines

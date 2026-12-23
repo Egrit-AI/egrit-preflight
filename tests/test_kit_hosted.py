@@ -35,6 +35,14 @@ measure, offers, transfer = load("measure"), load("board_offers"), load("kit_tra
 LINUX = sys.platform.startswith("linux")
 
 
+class UpdateSamples(unittest.TestCase):
+    def test_the_kit_copies_are_the_update_example_bytes(self):
+        # The kit's sample inputs live in examples/kit; these three are copies of the update example and must not drift.
+        for kit_name, source in (("update-current.json", "current.json"), ("update-candidate.json", "candidate.json"),
+                                 ("update-inventory-before.json", "inventory-before.json")):
+            self.assertEqual((KIT / kit_name).read_bytes(), (ROOT / "examples/update" / source).read_bytes(), kit_name)
+
+
 class EveryCommandHasABlock(unittest.TestCase):
     def test_each_cli_command_is_called_by_a_block(self):
         parser = cli.build_parser() if hasattr(cli, "build_parser") else None

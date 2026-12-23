@@ -388,6 +388,10 @@ block engine 30 any -- "${P[@]}" engine --engine "$INPUTS/workload.json" \
 # Two sample files stand in for an application and its configuration: with no declaration the answer is "unresolved".
 block pipeline 30 help:pipeline:--allow-unresolved -- "${P[@]}" pipeline --workload "$INPUTS/workload.json" \
   --config "$INPUTS/build-record.template.json" --allow-unresolved
+# `update` assesses a synthetic Nix update offline from three sample files. It reads no board state and applies nothing.
+block update 30 help:update:--from,file:"$INPUTS/update-current.json" -- "${P[@]}" update \
+  --from "$INPUTS/update-current.json" --to "$INPUTS/update-candidate.json" \
+  --inventory "$INPUTS/update-inventory-before.json"
 # `report` runs doctor and writes one report; with no Docker daemon its overall result is UNKNOWN, which is recorded.
 note_created "$OUT/report.json"
 block report 120 any -- "${P[@]}" report -o "$OUT/report.json"
