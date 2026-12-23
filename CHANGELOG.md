@@ -5,6 +5,16 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
+  paths), `version`, `target-list`, `pipeline`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
+  fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.
+- Board kit: measurements. Where `trtexec` is present, `measure.py` records memory, the throughput and latency lines
+  `trtexec` printed, and power rails and GPU load where `tegrastats` answers, for the small model and the public
+  ResNet-50, each figure with its instrument and unknown with a reason where there is none. Nothing is tuned and no
+  root is used. Indicative on a shared board; not run on a board yet.
+- Board kit: results leave as one file. The kit writes `egrit-kit-results.tar` and prints its SHA-256, sends it with
+  one HTTP PUT when `KIT_UPLOAD_URL` is set (the address is never printed or stored), and `kit_transfer.py` gives a
+  text form and a receiver check that verifies the hash, every member and the log's seal.
 - `device` and `device --inventory` where `dpkg-query` is not present, such as on a Yocto image (#265): CUDA, TensorRT,
   cuDNN and VPI versions are read from the library's file name, or for CUDA from `version.json` or `version.txt`. No
   library is loaded and no command is run. Additive fields: `basis` and `partial` on those facts and in

@@ -1,6 +1,6 @@
 # Testing on a board you do not control
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-23 (one results file from the board kit) · 2026-12-04.
 
 Most of Preflight's pages assume you run it on a machine you control. A first session on real hardware is often not
 like that: a hosted board rented by the hour, a developer kit on loan, a bench at someone else's site. This page is
@@ -80,6 +80,12 @@ egrit-preflight capture --restore pasted.txt -d bundle
 The rebuilt bundle is byte for byte the one on the board, or the command fails, writes nothing and names the damaged
 line, so you know which part to copy again. Say in your notes how the results were captured. `capture` has not yet
 been run on a board.
+
+The board kit goes one step further: it ends by writing one file, `egrit-kit-results.tar`, with the sealed log, the
+device record, the capture bundle and its measurement records, and prints its SHA-256. Write the hash down
+separately, move the file by whatever route the host allows (an upload address you supply in `KIT_UPLOAD_URL`, the
+host's own storage, or the text form from `kit_transfer.py text`), and check it on your own machine with
+`kit_transfer.py receive`. See the README's board kit section. Not yet run on a board.
 
 ## Leave it clean
 

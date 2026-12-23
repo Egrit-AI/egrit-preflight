@@ -10,7 +10,7 @@ Everything here is public, made for this purpose and safe to leave on a machine 
 - `build-record.template.json`: an engine build record with every field unknown, for `engine`; fill it in when you
   build an engine on the board.
 - `pinned-references.json`: the image digests the kit uses, and the files it fetches (Ubuntu Base 22.04.5 for arm64
-  and amd64, and a small public ONNX model), each with its public address, size and SHA-256 and the date it was read.
+  and amd64, a small public ONNX model, and the public ResNet-50 for the measurement blocks), each with its public address, size and SHA-256 and the date it was read.
   The kit keeps a fetched file only if its hash is the one here. Recheck them when the kit is built.
 
 Each file is used by `tests/test_kit.py`, so it cannot drift from the formats the commands read.
