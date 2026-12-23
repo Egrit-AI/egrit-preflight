@@ -15,6 +15,7 @@
 
 - [Report v1 contract](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/report-contract.md): Evidence statuses and version policy for reports; not all JSON output is report v1.
 - [Pipeline assessment](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md): Offline comparison of a digest-pinned application declaration with independently supplied facts; outcomes, refusals and exit codes. Main, not necessarily the published wheel.
+- [Update assessment](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/update.md): Offline comparison of two Nix path-info exports or two Yocto image manifests, with an optional saved inventory; checks, refusals and exit codes. Nothing is fetched or applied. Main, not the published wheel.
 - [Verification record](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/verification.md): Recorded software and hardware runs and gaps.
 - [Limitations](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/limitations.md): What the CLI does not verify.
 - [Contributor guide](https://github.com/Egrit-AI/egrit-preflight/blob/main/CONTRIBUTING.md): Test instructions, safety boundaries and contract changes.

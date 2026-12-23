@@ -49,7 +49,10 @@ def commands(scratch):
     engine_file.write_bytes(b"not an engine: only hashed")
     config = scratch / "config.json"
     config.write_bytes(b"{}")
+    manifest = scratch / "image.manifest"
+    manifest.write_bytes(b"busybox cortexa57 1.36.1-r0\n")
     return {
+        "update": [["update", "--from", str(manifest), "--to", str(manifest)]],
         "pipeline": [["pipeline", "--workload", str(engine_file), "--config", str(config)]],
         "doctor": [["doctor"], ["doctor", "--json"]],
         "device": [["device"], ["device", "--inventory"], ["device", "--container-readiness"],
