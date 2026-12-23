@@ -8,6 +8,11 @@ declaration and one target declaration. It rejects an explicit mismatch, keeps a
 unknown and returns static-candidate only when every declared check matches. Every result remains
 declared evidence with hardware_verified false.
 
+Architecture, profile and GPU identity tokens are exact, printable non-blank strings of at
+most 300 characters, without leading or trailing whitespace. Internal spaces in profile
+and GPU names remain significant. Malformed declarations are validation errors, not an
+identity match or hardware evidence.
+
 For new candidate declarations, prefer an ISO calendar date (`YYYY-MM-DD`) in `retrieved`.
 This is a producer convention, not a validation rule. The assessor checks `retrieved` only
 as bounded non-blank text; it does not parse the date, check freshness or authenticate the

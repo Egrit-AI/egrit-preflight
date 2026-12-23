@@ -53,8 +53,16 @@ def read_driver_version(root, live):
         return _layer(None, "observed", basis, source, "permission denied")
     except OSError:
         return _layer(None, "observed", basis, source, "unavailable or unreadable")
-    lines = [line for line in text.decode("ascii", errors="replace").splitlines() if line.startswith("NVRM version:")]
-    match = DRIVER_LINE.fullmatch(lines[0].rstrip()) if len(lines) == 1 else None
+    try:
+        capture = text.decode("ascii").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        capture = ""
+    # An interface capture has printable ASCII, tabs and real line endings.
+    # Do not promote a version after a synthetic control-character line break
+    # or hide malformed bytes in the unused build-information suffix.
+    lines = [line for line in capture.split("\n") if line.startswith("NVRM version:")]
+    well_formed = all(c in "\n\t" or " " <= c <= "~" for c in capture)
+    match = DRIVER_LINE.fullmatch(lines[0]) if well_formed and len(lines) == 1 else None
     if not match:
         return _layer(None, "observed", basis, source, "no single recognised NVRM version line")
     if not live:

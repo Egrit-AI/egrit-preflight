@@ -264,6 +264,41 @@ class Parsing(unittest.TestCase):
         self.assertEqual(upstream("10.3.0.30-1+cuda12.5"), "10.3.0.30")
 
 
+class DuplicateStatusFields(unittest.TestCase):
+    def test_conflicting_required_fields_do_not_promote_runtime_receipts(self):
+        good = ("Package: cuda-cudart-12-6\n"
+                "Status: install ok installed\n"
+                "Architecture: arm64\n"
+                "Version: 12.6.68-1\n")
+        contradictory = (
+            "Package: unrelated\n",
+            "Status: deinstall ok config-files\n",
+            "Architecture: amd64\n",
+            "Version: 12.6.99-1\n",
+            "sTaTuS: deinstall ok config-files\n",
+            "Version: 12.6.68-1\n",
+        )
+        for duplicate in contradictory:
+            with self.subTest(duplicate=duplicate):
+                text = good + duplicate
+                self.assertEqual(parse_status(text), [])
+                entry = runtime_versions(text, ["/var/lib/dpkg/status"])["cuda"]
+                self.assertIsNone(entry["value"])
+                self.assertEqual(entry["reason_code"], "database_unreadable")
+                self.assertTrue(entry["reason"])
+        self.assertEqual(parse_status(good), [("cuda-cudart-12-6", "12.6.68-1")])
+        self.assertEqual(runtime_versions(good, ["/var/lib/dpkg/status"])["cuda"]["value"], "12.6.68")
+
+    def test_independent_stanzas_and_continuation_are_not_duplicate_fields(self):
+        text = ("Package: cuda-cudart-12-6\nStatus: install ok installed\nArchitecture: arm64\n"
+                "Version: 12.6.68-1\nDescription: CUDA\n Status: text continuation\n\n"
+                "Package: libnvinfer10\nStatus: install ok installed\nArchitecture: arm64\n"
+                "Version: 10.3.0.30-1\n")
+        versions = runtime_versions(text, ["/var/lib/dpkg/status"])
+        self.assertEqual(versions["cuda"]["value"], "12.6.68")
+        self.assertEqual(versions["tensorrt"]["value"], "10.3.0.30")
+
+
 class ArchiveEvidenceBoundaries(unittest.TestCase):
     def assert_unknown(self, archive, reason=None):
         c = by_id(run(archive), "runtime.cuda")

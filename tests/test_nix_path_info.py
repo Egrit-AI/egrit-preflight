@@ -97,6 +97,27 @@ class PathInfoExportTests(unittest.TestCase):
         self.assertEqual(result["state"], "observed")
         self.assertEqual(result["references"]["state"], "self-contained")
 
+    def test_object_form_refuses_a_conflicting_explicit_path_before_store_lookup(self):
+        self.present(APP, LIB)
+        for explicit in (LIB, "not-a-store-path", None, 1):
+            with self.subTest(explicit=explicit), \
+                    patch("egrit_preflight.nix._open_nix_directory", side_effect=AssertionError("looked up store path")):
+                result = self.inspect({APP: info([], path=explicit)})
+                self.assertEqual(result["state"], "error")
+                self.assertEqual(result["entries"], [])
+                self.assertIsNone(result["references"])
+                self.assertFalse(result["execution_verified"])
+
+    def test_object_form_accepts_matching_explicit_path_in_either_spelling(self):
+        self.present(APP)
+        for explicit in (APP, APP[len("/nix/store/"):]):
+            with self.subTest(explicit=explicit):
+                result = self.inspect({APP: info([], path=explicit)})
+                self.assertEqual(result["state"], "observed")
+                self.assertEqual(result["entries"], [{"path_sha256": digest(APP), "state": "present"}])
+                self.assertEqual(result["references"]["state"], "self-contained")
+                self.assertFalse(result["execution_verified"])
+
     def test_disagreeing_closure_sizes_leave_the_result_unknown(self):
         self.present(APP, LIB, LIBC)
         data = object_form()

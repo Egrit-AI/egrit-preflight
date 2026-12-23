@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import errno
 from pathlib import Path
 import stat
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -42,11 +43,39 @@ def collect(records, directory_failure=None):
 
     with patch.object(carrier.os, "scandir", side_effect=scandir), \
             patch.object(Path, "stat", autospec=True, side_effect=metadata), \
+            patch.object(Path, "lstat", autospec=True, side_effect=metadata), \
             patch.object(carrier, "_read_bytes", side_effect=read):
         return carrier.collect_carrier_discovery(ROOT)
 
 
 class PartialStatuses(unittest.TestCase):
+    def test_status_leaf_symlinks_are_not_properties_but_node_aliases_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nodes = root / SOURCE.lstrip("/")
+            nodes.mkdir(parents=True)
+            unrelated = root / "unrelated"
+            unrelated.write_bytes(b"okay\x00")
+            redirected = nodes / "pcie@1"
+            redirected.mkdir()
+            (redirected / "status").symlink_to(unrelated)
+            dangling = nodes / "spi@2"
+            dangling.mkdir()
+            (dangling / "status").symlink_to(root / "absent")
+            sibling = nodes / "usb@3"
+            sibling.mkdir()
+            (sibling / "status").write_bytes(b"disabled\x00")
+            real_node = root / "actual-node"
+            real_node.mkdir()
+            (real_node / "status").write_bytes(b"okay\x00")
+            (nodes / "i2c@4").symlink_to(real_node, target_is_directory=True)
+
+            result = carrier.collect_carrier_discovery(root)
+            self.assertEqual(result["enumeration"]["dt_node_statuses"]["value"], 4)
+            self.assertEqual(result["device_tree"]["node_statuses"],
+                             [{"node": "i2c@4", "status": "okay"},
+                              {"node": "usb@3", "status": "disabled"}])
+
     def test_missing_and_unknown_node_kind_do_not_erase_good_siblings(self):
         data = {"spi@1": (stat.S_IFDIR, stat.S_IFREG, b"disabled"),
                 "usb@2": (PermissionError(), stat.S_IFREG, b"okay"),

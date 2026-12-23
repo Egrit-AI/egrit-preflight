@@ -219,7 +219,7 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     for extra in ([], ["--platform", "linux/arm64"]):
         r = runner(["docker", "image", "inspect", *extra, ref], 30)
         data = None
-        if r.returncode == 0:
+        if _complete_receipt(r):
             docs = safe.loads(r.stdout)
             if local_only and isinstance(docs, list) and len(docs) > 1:
                 saw_multiple = True
@@ -273,7 +273,7 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established: nothing was "
                               "inspected.", available_when=o.WHEN_DOCKER_CLI))
         return None
-    if r2.returncode != 0:
+    if not _complete_receipt(r2):
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, "Image could not be inspected locally or in its registry.",
             detail=(r2.stderr or r.stderr).strip()[-300:] or "no output",
@@ -350,7 +350,7 @@ def _registry_config(ref, runner):
     the only entry. Returns (config, command), with config None when nothing usable came back.
     """
     r = runner(["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", ref], 60)
-    doc = safe.loads(r.stdout) if r.returncode == 0 else None
+    doc = safe.loads(r.stdout) if _complete_receipt(r) else None
     if isinstance(doc, dict) and not isinstance(doc.get("architecture"), str):
         entries = {k: v for k, v in doc.items() if isinstance(k, str) and isinstance(v, dict)}
         arm = [v for k, v in entries.items() if k == "linux/arm64" or k.startswith("linux/arm64/")]
@@ -379,7 +379,7 @@ def classify_predicate(predicate_type):
 def _fetch_index(ref, runner):
     """Best-effort registry manifest list for a locally present image. Metadata only; no layers."""
     r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
-    if r.returncode != 0:
+    if not _complete_receipt(r):
         return None
     doc = safe.loads(r.stdout)
     return doc if isinstance(doc, dict) else None
@@ -433,7 +433,7 @@ def _provenance(ref, index, result, checks, runner, *, local_only=False):
     kinds = {}
     for att_digest, subject in entries[:MAX_ATTESTATION_FETCHES]:
         r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", f"{repo}@{att_digest}"], 60)
-        doc = safe.loads(r.stdout) if r.returncode == 0 else None
+        doc = safe.loads(r.stdout) if _complete_receipt(r) else None
         layers = doc.get("layers") if isinstance(doc, dict) else None
         if not isinstance(layers, list):
             prov["errors"].append(f"attestation manifest {att_digest} could not be read")
@@ -478,7 +478,7 @@ def _tag_artifacts(ref, result, prov, checks, runner):
     for suffix in TAG_ARTIFACT_SUFFIXES:
         tag = f"{repo}:{digest.replace(':', '-')}.{suffix}"
         r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", tag], 60)
-        if r.returncode == 0 and isinstance(safe.loads(r.stdout), dict):
+        if _complete_receipt(r) and isinstance(safe.loads(r.stdout), dict):
             found[suffix] = tag
     if not found:
         return False
@@ -730,6 +730,11 @@ def _list(value):
 
 def _is_digest(value):
     return isinstance(value, str) and bool(SHA_RE.fullmatch(value))
+
+
+def _complete_receipt(r):
+    """A zero exit alone does not establish a complete metadata observation."""
+    return r.returncode == 0 and not (r.timed_out or r.truncated or r.not_found)
 
 
 def _brief(r):

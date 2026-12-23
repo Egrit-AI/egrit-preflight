@@ -71,6 +71,44 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(manifest["steps"]["device-inventory"]["ran"])
         self.assertTrue(manifest["steps"]["device-container-readiness"]["ran"])
 
+    def test_bundle_hash_rejects_checksum_rows_that_restore_rejects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = []
+            for name, data in (("manifest.json", b"{}"), ("inventory.json", b"[]")):
+                (root / name).write_bytes(data)
+                rows.append(f"{hashlib.sha256(data).hexdigest()}  {name}".encode("ascii"))
+            sums = root / capture.SUMS
+            malformed = (
+                b"\n".join(rows + [rows[0]]) + b"\n",
+                b"\v".join(rows) + b"\n",
+                b"\f".join(rows) + b"\n",
+                b"\x1c".join(rows) + b"\n",
+            )
+            for data in malformed:
+                with self.subTest(data=data):
+                    sums.write_bytes(data)
+                    with self.assertRaises(ValueError):
+                        capture.bundle_hash(root)
+                    with self.assertRaises(ValueError):
+                        capture.paste_lines(root)
+
+    def test_bundle_checksum_normal_line_endings_remain_round_trippable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = []
+            for name, data in (("manifest.json", b"{}"), ("inventory.json", b"[]")):
+                (root / name).write_bytes(data)
+                rows.append(f"{hashlib.sha256(data).hexdigest()}  {name}".encode("ascii"))
+            for data in (b"\n".join(rows) + b"\n", b"\r\n".join(rows) + b"\r\n", b"\n".join(rows)):
+                with self.subTest(data=data):
+                    (root / capture.SUMS).write_bytes(data)
+                    expected = "sha256:" + hashlib.sha256(data).hexdigest()
+                    self.assertEqual(capture.bundle_hash(root), expected)
+                    digest, rebuilt = capture.decode_paste("\n".join(capture.paste_lines(root)))
+                    self.assertEqual(digest, expected)
+                    self.assertEqual(rebuilt, {p.name: p.read_bytes() for p in root.iterdir()})
+
     def test_steps_that_did_not_run_are_recorded_with_the_reason_never_as_a_result(self):
         with Session() as s:
             code, out, _ = s.run("-d", "b", "--image", "ubuntu:24.04", "--engine", "missing.engine",
