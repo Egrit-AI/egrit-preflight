@@ -11,7 +11,8 @@
   read by the CLI and is not evidence that the device has those versions installed or that an image works on it.
 - **Installed versus in use.** The inventory's `software_stack` section marks package, release-file and device-tree
   values as declared. It does not show which libraries load, which BSP booted, or which driver an integrated Jetson GPU
-  runs. A Nix closure list is checked for path presence only.
+  runs. A Nix closure list is checked for path presence only; a CUDA or TensorRT version read from its store
+  names is a declaration about that closure, not about what the board has installed or loads.
 - **Systems without dpkg.** CUDA, TensorRT, cuDNN and VPI versions then come from library file names or CUDA's version
   file in fixed folders. They can be partial, and nothing found does not mean nothing is installed. Planted files only;
   no Yocto image or board has been tested.

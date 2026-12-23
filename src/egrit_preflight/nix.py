@@ -39,6 +39,14 @@ SYSTEM_GENERATION_RE = re.compile(r"system-([1-9][0-9]{0,9})-link")
 STORE_NAME_RE = re.compile(r"[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
+# Runtime versions a supplied closure declares through its store names (#268). A name is a declaration by
+# whoever built the closure: nothing is opened, loaded or asked. An output suffix such as -lib is allowed.
+_STORE_VERSION = r"-([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})(?:-[a-z]{1,12})?"
+STORE_NAME_VERSIONS = {
+    "cuda": re.compile(r"(?:[A-Za-z0-9+._]+-)*cuda[_-]cudart" + _STORE_VERSION),
+    "tensorrt": re.compile(r"(?:[A-Za-z0-9+._]+-)*tensorrt" + _STORE_VERSION),
+}
+
 NIX_SEARCH_PATHS = (
     "/run/current-system/sw/bin/nix",
     "/nix/var/nix/profiles/default/bin/nix",
@@ -386,6 +394,20 @@ def _reference_receipt(infos):
     return receipt
 
 
+def store_name_versions(paths):
+    """Per runtime, the one version the listed store names state, or why there is not exactly one."""
+    result = {}
+    for key, pattern in STORE_NAME_VERSIONS.items():
+        versions = set()
+        for path in paths:
+            match = pattern.fullmatch(path[len("/nix/store/") + 33:])
+            if match:
+                versions.add(match.group(1))
+        result[key] = {"state": "single" if len(versions) == 1 else "conflicting" if versions else "none",
+                       "value": next(iter(versions)) if len(versions) == 1 else None}
+    return result
+
+
 def inspect_closure_paths(closure_path, root=Path("/")):
     """Compare a supplied list or path-info export of store identities with visible filesystem entries.
 
@@ -396,7 +418,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
         return None
     receipt = {"scope": "declared-path-list-static-presence", "format": None, "sha256": None,
                "state": "unknown", "reason": None, "entries": [], "references": None,
-               "closure_complete": None, "byte_identity_verified": False,
+               "store_name_versions": None, "closure_complete": None, "byte_identity_verified": False,
                "execution_verified": False}
     try:
         raw = safe.read_small_file(_local_input(closure_path), limit=EXPORT_MAX_BYTES)
@@ -465,7 +487,8 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     elif references is not None and references["closure_size_check"] == "inconsistent" and state == "observed":
         state = "unknown"
         reason = "declared closure sizes disagree with the listed path sizes"
-    return dict(receipt, state=state, entries=entries, references=references, reason=reason)
+    return dict(receipt, state=state, entries=entries, references=references, reason=reason,
+                store_name_versions=store_name_versions(lines))
 
 
 def _filesystem_space(fd):

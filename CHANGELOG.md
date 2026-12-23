@@ -5,6 +5,11 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device --inventory --nix-closure`: where the CUDA or TensorRT stack layer is otherwise unknown, the one version
+  the supplied closure's store names state is taken as `declared`, `basis` `nix-store-name` (#268). This changes a
+  recorded rule, dated 2026-12-23 in the README: before it, no layer came from a Nix store name. Additive
+  `store_name_versions` on the closure receipt. A known layer is never replaced, several versions stay unknown, the
+  live store is never searched, and `inventory.facts` and `--strict` are unchanged. Synthetic names only.
 - New `update` command and `egrit-preflight.update-assessment/1` format (#268): an offline assessment of a NixOS or
   Yocto update before it is delivered. It compares two `nix path-info --json --recursive` exports, or two image
   manifests, and optionally a saved `device --inventory --json` record: paths or packages added, removed and

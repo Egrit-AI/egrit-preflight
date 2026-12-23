@@ -355,7 +355,8 @@ the visible installation. GPU execution is a separate check.
 from its `version.json` or `version.txt`. No library is loaded. Such a value names its source and carries a `basis` of
 `library-file-name` or `cuda-version-file`, and `partial: true` when the name has fewer parts than NVIDIA's package
 version (TensorRT and cuDNN). Several versions, or sources that disagree, stay unknown. JetPack stays unknown. Fixed
-folders are searched, not the Nix store, so NixOS usually still reads unknown. Tested with planted files only; no Yocto
+folders are searched, not the Nix store, so NixOS usually still reads unknown unless you supply `--nix-closure` (see
+the stack layers below). Tested with planted files only; no Yocto
 image or board has been tested.
 
 A local `opencv_version --verbose` query reports `opencv_version` and `opencv_cuda_build`
@@ -430,7 +431,15 @@ JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what pr
 `observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's
 `/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
 states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
-or in use. No layer is inferred from another, from the module identity or from Nix store paths. With an alternate root,
+or in use. No layer is inferred from another or from the module identity. One rule changed on 2026-12-23 (#268): where
+CUDA or TensorRT is otherwise unknown and you supply `--nix-closure`, the one version its store names state
+(`cuda_cudart-<version>`, `tensorrt-<version>`) is taken as `declared`, with `basis` `nix-store-name`. Before that date no
+layer came from a Nix store name. The reason is that a NixOS board has no package database, so these layers always
+read unknown. The limits: a store name is what the closure's builder called a path, weaker than a package record; it
+describes the closure you supplied, not a system-wide installation or what is loaded; several different versions
+stay unknown; a layer that already has a value is never replaced; and the live Nix store is never searched. The
+closure receipt's additive `store_name_versions` field holds the same result. Synthetic names only; not checked
+against a real NixOS closure. With an alternate root,
 the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no
 version interface, so its driver layer stays unknown. One check compares the declared JetPack and Jetson Linux values
 with the bundled target record for that exact JetPack version: `consistent`, `conflicting`, or `unknown` when there is no
