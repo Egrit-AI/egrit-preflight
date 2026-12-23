@@ -37,6 +37,8 @@
 # the log then ends with INTERRUPTED and no checksum line. No model is fetched, no engine is built, no
 # registry is asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused
 # before anything is recorded.
+# KIT_SKIP=name,name leaves the named blocks out; each is recorded as SKIPPED with that reason, and a later block that
+# needs what it would have left is skipped in turn. The selection is part of the checkpoint, like KIT_OFFLINE.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
 
@@ -127,7 +129,7 @@ if [ ! -d "$OUT" ]; then
 fi
 # The checkpoint is valid only for the mode that produced it: the selection and whether the network was off. A new
 # run records both before the first block. Older checkpoints cannot prove which network setting produced them.
-MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)"
+MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)${KIT_SKIP:+ skip=$KIT_SKIP}"
 if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
   first=""
   if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
@@ -186,6 +188,7 @@ block() {
     [ -z "$why" ] || break
   done
   unset IFS
+  case ",${KIT_SKIP:-}," in *",$name,"*) why="left out by KIT_SKIP" ;; esac
   if [ -n "$why" ]; then
     echo "SKIPPED: $why" >> "$RESULTS"
   else

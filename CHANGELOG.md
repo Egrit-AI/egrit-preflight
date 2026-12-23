@@ -8,6 +8,7 @@ repository; entries after it refer to this repository.
 - Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
   paths), `version`, `target-list`, `pipeline`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
   fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.
+- Board kit: `KIT_SKIP=name,name` leaves named blocks out and records each as skipped with that reason.
 - Board kit: measurements. Where `trtexec` is present, `measure.py` records memory, the throughput and latency lines
   `trtexec` printed, and power rails and GPU load where `tegrastats` answers, for the small model and the public
   ResNet-50, each figure with its instrument and unknown with a reason where there is none. Nothing is tuned and no

@@ -307,6 +307,30 @@ class KitLeavesOneFile(unittest.TestCase):
                                             capture_output=True).returncode, 0)
             self.assertFalse((work / "kit-results").exists())
 
+    def test_a_named_block_can_be_left_out_and_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            home, work = Path(d) / "home", Path(d) / "work"
+            home.mkdir()
+            work.mkdir()
+            env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "KIT_INPUTS": str(KIT), "KIT_OFFLINE": "1",
+                   "DOCKER_HOST": "unix://" + str(Path(d) / "no-such.sock"), "LANG": "C.UTF-8",
+                   "EGRIT_PREFLIGHT": f"{sys.executable} -m egrit_preflight", "PYTHONPATH": str(ROOT / "src"),
+                   "KIT_SKIP": "runc-gpu,pipeline"}
+            done = subprocess.run(["bash", str(SCRIPT)], cwd=work, env=env, capture_output=True, text=True,
+                                  timeout=600)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            log = (work / "kit-results/results.txt").read_text()
+            self.assertEqual(log.splitlines()[0], "KIT_MODE only= offline=1 skip=runc-gpu,pipeline")
+            ran = dict(transfer.blocks(log.encode()))
+            self.assertEqual(ran["runc-gpu"], "SKIPPED: left out by KIT_SKIP")
+            self.assertEqual(ran["pipeline"], "SKIPPED: left out by KIT_SKIP")
+            self.assertRegex(ran["runc"], "SKIPPED: (?!left out)")  # a near name is not matched
+            self.assertRegex(ran["version"], r"^exit 0$")
+            # A different selection cannot resume this checkpoint.
+            other = subprocess.run(["bash", str(SCRIPT)], cwd=work, env={**env, "KIT_SKIP": "runc-gpu"},
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(other.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

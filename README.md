@@ -651,6 +651,8 @@ container we control reaches the GPU. With no GPU device node it starts nothing 
 Preflight has `engine --record` and `capture` it writes the build record, compares it and bundles the results that
 can leave the board.
 
+`KIT_SKIP=name,name` leaves the named blocks out; each is recorded as `SKIPPED: left out by KIT_SKIP`.
+
 **Measurements.** Where `trtexec` is present, `measure.py` times the small model and the public ResNet-50
 (`fetch-model-resnet50`, about 103 MB, the same pinned-hash rule) and writes one record per run under
 `kit-results/measure/`: the process's resident memory, the system's lowest available memory, the throughput and
