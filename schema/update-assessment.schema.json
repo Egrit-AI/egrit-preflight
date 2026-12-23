@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "egrit-preflight.update-assessment/1",
+  "type": "object",
+  "required": [
+    "format",
+    "kind",
+    "inputs",
+    "delta",
+    "platform_layers",
+    "checks",
+    "overall",
+    "requires_hardware",
+    "hardware_verified",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "egrit-preflight.update-assessment/1"
+    },
+    "kind": {
+      "enum": [
+        "nix-path-info",
+        "yocto-image-manifest"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "inventory",
+        "after"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "object",
+          "required": [
+            "sha256",
+            "entries"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entries": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "to": {
+          "type": "object",
+          "required": [
+            "sha256",
+            "entries"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entries": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "inventory": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "after": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "delta": {
+      "type": "object",
+      "required": [
+        "added",
+        "removed",
+        "changed",
+        "unchanged",
+        "added_declared_bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "changed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "type": "integer"
+        },
+        "added_declared_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "platform_layers": {
+      "type": "object",
+      "required": [
+        "kernel",
+        "bootloader",
+        "firmware",
+        "nvidia"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kernel": {
+          "type": "integer"
+        },
+        "bootloader": {
+          "type": "integer"
+        },
+        "firmware": {
+          "type": "integer"
+        },
+        "nvidia": {
+          "type": "integer"
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "overall": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "UNKNOWN"
+      ]
+    },
+    "requires_hardware": {
+      "type": "array",
+      "items": {
+        "const": "update.platform_layers"
+      }
+    },
+    "hardware_verified": {
+      "const": false
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "outcome",
+        "summary",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "enum": [
+            "update.candidate_closure",
+            "update.staging_space",
+            "update.rollback",
+            "update.cache_keys",
+            "update.base",
+            "update.applied",
+            "update.platform_layers"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "REQUIRES_HARDWARE"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "enum": [
+            "declared",
+            "none"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "remediation": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

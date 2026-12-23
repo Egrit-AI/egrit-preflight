@@ -15,6 +15,8 @@
 - **Systems without dpkg.** CUDA, TensorRT, cuDNN and VPI versions then come from library file names or CUDA's version
   file in fixed folders. They can be partial, and nothing found does not mean nothing is installed. Planted files only;
   no Yocto image or board has been tested.
+- **Updates.** `update` compares declarations of a current and a candidate system. It does not fetch, stage or apply
+  anything, verify a signature, or show that a rollback boots. See [update.md](update.md).
 - **Peripherals.** Cameras, radios, buses and other device interfaces need the physical device.
 - **Supply-chain assurance.** `image` reports which SBOM and provenance attestations a registry lists for the arm64 image.
   It does not read their contents, check a signature, or know who the publisher is. A digest fixes the content of an
