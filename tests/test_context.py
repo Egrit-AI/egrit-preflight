@@ -234,6 +234,31 @@ class ContextTests(unittest.TestCase):
             self.assertLessEqual(context.SUDO_TIMEOUT, 10)
             self.assertEqual((fact["value"], fact["status"]), (expected, status))
 
+    def test_check_sudo_does_not_turn_incomplete_command_receipts_into_privilege_facts(self):
+        base = dict(returncode=0, stdout="", stderr="", timed_out=False, not_found=False)
+        malformed = ({"returncode": False}, {"returncode": 0.0}, {"returncode": None},
+                     {"timed_out": 0}, {"not_found": 0}, {"not_found": True},
+                     {"timed_out": True, "not_found": True, "returncode": 127},
+                     {"returncode": 126}, {"returncode": 127}, {"returncode": -9})
+        for override in malformed:
+            with self.subTest(override=override):
+                result = SimpleNamespace(**dict(base, **override))
+                runner = RecordingRunner([(("sudo",), result)])
+                with ContainerCase() as root:
+                    fact = collect_context(runner, root, check_sudo=True, **hooks_2026_12_04())["admin_without_password"]
+                self.assertEqual(runner.calls, [["sudo", "-n", "true"]])
+                self.assertEqual(runner.timeouts, [context.SUDO_TIMEOUT])
+                self.assertIsNone(fact["value"])
+                self.assertEqual(fact["status"], "unknown")
+
+    def test_check_sudo_receipt_of_missing_binary_retains_unavailable_fact(self):
+        result = SimpleNamespace(returncode=127, stdout="", stderr="", timed_out=False, not_found=True)
+        runner = RecordingRunner([(("sudo",), result)])
+        with ContainerCase() as root:
+            fact = collect_context(runner, root, check_sudo=True, **hooks_2026_12_04())["admin_without_password"]
+        self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
+        self.assertEqual(runner.calls, [["sudo", "-n", "true"]])
+
     def test_check_sudo_without_sudo_binary_runs_nothing(self):
         runner = RecordingRunner([])
         with tempfile.TemporaryDirectory() as directory:
@@ -504,6 +529,27 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual(facts["throttling"]["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
         self.assertIn("[!] Thermal trip points: gpu-thermal at or above a passive, hot or critical trip point; the "
                       "board may be throttling, so timings taken now are not representative", "\n".join(summary(facts)))
+
+    def test_non_decimal_thermal_receipts_are_not_comparable(self):
+        # Python int accepts underscore separators and explicit plus signs,
+        # which are not decimal thermal sysfs receipts.
+        for leaf in ("temp", "trip_point_1_temp"):
+            for malformed in ("98_765", "+98765"):
+                with self.subTest(leaf=leaf, malformed=malformed):
+                    files = board_sysfs(temp=TRIP)
+                    files[f"sys/class/thermal/thermal_zone1/{leaf}"] = malformed + "\n"
+                    fact = self.collect(files)["throttling"]
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertEqual(fact["value"], {"zones_compared": 1, "zones_not_comparable": 1,
+                                                    "zones_without_relevant_trip": 0, "zones_at_or_above_trip": []})
+
+    def test_signed_decimal_temperature_and_valid_sibling_crossing_remain_observed(self):
+        files = board_sysfs(temp="-1000")
+        files["sys/class/thermal/thermal_zone0/temp"] = TRIP + "\n"
+        fact = self.collect(files)["throttling"]
+        self.assertEqual(fact["status"], "observed")
+        self.assertEqual(fact["value"], {"zones_compared": 2, "zones_not_comparable": 0,
+                                        "zones_without_relevant_trip": 0, "zones_at_or_above_trip": ["cpu-thermal"]})
 
     def test_an_unreadable_zone_is_counted_not_guessed(self):
         def read(path):

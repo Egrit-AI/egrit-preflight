@@ -11,7 +11,7 @@ from importlib.resources import files
 
 JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
 FIELDS = ("jetpack", "jetson_linux", "cuda", "tensorrt")
-L4T_RE = re.compile(r"^\d{1,4}(?:\.\d{1,4}){0,3}$")
+L4T_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}")
 
 
 def record_bytes(jetpack):
@@ -20,7 +20,7 @@ def record_bytes(jetpack):
 
 def parse_l4t(text):
     """A Jetson Linux version as a comparable tuple padded to three parts (36.4 is 36.4.0), or None."""
-    if not isinstance(text, str) or not L4T_RE.match(text.strip()):
+    if not isinstance(text, str) or not L4T_RE.fullmatch(text.strip()):
         return None
     parts = tuple(int(p) for p in text.strip().split("."))
     return parts + (0,) * (3 - len(parts)) if len(parts) < 3 else parts

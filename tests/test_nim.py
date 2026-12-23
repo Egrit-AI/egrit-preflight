@@ -71,6 +71,30 @@ class NimCompatibility(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 assess(candidate(), target(**changes))
 
+    def test_malformed_matching_identity_tokens_cannot_become_static_candidate(self):
+        for bad in (" arm64", "arm64 ", "arm64\nother", "arm64\x00", "arm64\x1b", "x" * 301):
+            for candidate_key, target_key in (("cpu_architectures", "architecture"),
+                                               ("supported_gpu_skus", "gpu_sku")):
+                for side in ("both", "candidate", "target"):
+                    with self.subTest(bad=bad, candidate_key=candidate_key, side=side):
+                        # Independently refuse malformed declarations on either side,
+                        # even when matching or when the other identity is valid.
+                        spec = candidate(**{candidate_key: [bad]}) if side != "target" else candidate()
+                        host = target(**{target_key: bad}) if side != "candidate" else target()
+                        with self.assertRaises(ValueError):
+                            assess(spec, host)
+        for bad in (" synthetic-profile", "synthetic-profile\x00", "synthetic\nprofile"):
+            with self.subTest(profile=bad), self.assertRaises(ValueError):
+                assess(candidate(profile_id=bad), target())
+
+    def test_valid_exact_identity_tokens_keep_internal_spaces(self):
+        name = "NVIDIA RTX PRO 6000 (synthetic declaration)"
+        result = assess(candidate(supported_gpu_skus=[name], profile_id="synthetic profile"),
+                        target(gpu_sku=name))
+        self.assertEqual(result["decision"], "static-candidate")
+        self.assertFalse(result["hardware_verified"])
+        self.assertEqual({check["evidence"] for check in result["checks"]}, {"declared"})
+
     def test_cached_manifest_flags_do_not_apply_to_local_assets(self):
         local = candidate(offline_mode="local-assets", cache_complete=None,
                           manifest_present=None, assets_present=None)
