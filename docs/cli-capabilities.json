@@ -848,6 +848,54 @@
       ],
       "positionals": []
     },
+    "update": {
+      "options": [
+        {
+          "arity": 0,
+          "flags": [
+            "-h",
+            "--help"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--from"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--to"
+          ],
+          "required_by_parser": true
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--inventory"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--after"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 0,
+          "flags": [
+            "--strict"
+          ],
+          "required_by_parser": false
+        }
+      ],
+      "positionals": []
+    },
     "validate": {
       "options": [
         {

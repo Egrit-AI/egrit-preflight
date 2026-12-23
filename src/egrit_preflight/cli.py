@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
-from . import assessment, engine, pipeline
+from . import assessment, engine, pipeline, update
 from . import capture as capturemod
 from . import catalogue
 from . import envid
@@ -101,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline,update}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -140,6 +140,18 @@ def build_parser():
                     help="exit 0 for an unresolved decision; by default unresolved exits 3, because unknown is not success")
     pl.add_argument("--strict", action="store_true",
                     help="accepted for compatibility; unresolved already exits 3 unless --allow-unresolved is given")
+
+    up = sub.add_parser("update", help="assess an update offline from two Nix path-info exports or two Yocto image "
+                                       "manifests (JSON output; nothing is fetched or applied)")
+    up.add_argument("--from", dest="update_from", required=True, metavar="FILE",
+                    help="what the board carries now: 'nix path-info --json --recursive' output, or an image manifest")
+    up.add_argument("--to", dest="update_to", required=True, metavar="FILE",
+                    help="the candidate, in the same form as --from")
+    up.add_argument("--inventory", metavar="FILE",
+                    help="a saved 'device --inventory --json' record from the board, taken before the update (Nix)")
+    up.add_argument("--after", metavar="FILE",
+                    help="a saved 'device --inventory --json' record taken after the update was applied (Nix)")
+    up.add_argument("--strict", action="store_true", help="exit 3 if nothing failed but something is UNKNOWN")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -824,6 +836,15 @@ def _run(args, out, err, hooks):
         if result["decision"] == "unresolved" and not (args.allow_unresolved and not args.strict):
             return 3
         return 0
+
+    if args.command == "update":
+        try:
+            result = update.assess_files(args.update_from, args.update_to, args.inventory, args.after)
+        except update.Refused as exc:
+            print(safe.clean(f"egrit-preflight update: {exc}; no assessment was produced."), file=err)
+            return 2
+        print(json.dumps(result, indent=2), file=out)
+        return _exit(result["checks"], args.strict)
 
     if args.command == "gpu-probe":
         if not args.yes:
