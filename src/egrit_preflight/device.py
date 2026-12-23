@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import safe
 from .libversions import ABSENT, library_version
+from .opkg import opkg_version
 from .runner import run
 
 
@@ -85,9 +86,13 @@ def package_version(runner, pattern):
 
 
 def runtime_version(runner, key, root=Path("/")):
-    """The package record's version; only where dpkg-query is not present, what the library or CUDA files state."""
+    """The package record's version; only where dpkg-query is not present, an opkg status record, then what the
+    library or CUDA files state."""
     fact = package_version(runner, LIBRARY_PACKAGES[key])
-    return library_version(key, root) if fact["reason"] == ABSENT else fact
+    if fact["reason"] != ABSENT:
+        return fact
+    # An opkg package record (#268) before a library file name: a record states the whole version.
+    return opkg_version(key, root) or library_version(key, root)
 
 
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):

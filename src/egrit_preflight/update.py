@@ -3,7 +3,7 @@
 Compares two declarations of what a board carries, the current one and the candidate: two
 `nix path-info --json --recursive` exports, or two Yocto image manifests. With a saved
 `device --inventory --json` record it also compares the delta with what that inventory observed
-on the board. Nothing here runs Nix or BitBake, opens a network connection, reads a store or
+on the board: Nix staging space, generations and cache keys, or for manifests a RAUC slot configuration. Nothing here runs Nix or BitBake, opens a network connection, reads a store or
 applies anything. Exports and manifests are declarations; no signature or hash is verified.
 Names from the inputs never reach the result: counts, categories and digests only.
 """
@@ -140,15 +140,32 @@ def parse_manifest(raw, what):
     return packages
 
 
-def parse_inventory(raw, what):
-    """The Nix facts of a saved `device --inventory --json` record."""
+def _load_record(raw, what):
     try:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=nix._unique_fields,
                           parse_constant=nix._reject_constant)
-        value = data["inventory"]["facts"]["nix"]["value"]
-    except (ValueError, RecursionError, KeyError, TypeError):
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise Refused(f"{what}: not a 'device --inventory --json' record")
+    return data
+
+
+def parse_inventory(raw, what):
+    """The Nix facts of a saved `device --inventory --json` record."""
+    try:
+        value = _load_record(raw, what)["inventory"]["facts"]["nix"]["value"]
+    except (KeyError, TypeError):
         raise Refused(f"{what}: not a 'device --inventory --json' record with Nix facts")
     return value if isinstance(value, dict) else {}
+
+
+def parse_update_clients(raw, what):
+    """The update-client evidence of a saved `device --inventory --json` record."""
+    clients = _get(_load_record(raw, what), "update_clients", "clients")
+    if not isinstance(clients, dict):
+        raise Refused(f"{what}: not a 'device --inventory --json' record with update-client evidence")
+    return clients
 
 
 def _layers(names):
@@ -300,10 +317,28 @@ def _nix_checks(old, new, added, inventory, after):
     return checks, added_bytes
 
 
-def _yocto_checks():
-    reason = "An image manifest carries no sizes, and update slots are not observed."
-    return [o.check("update.staging_space", o.UNKNOWN, reason),
-            o.check("update.rollback", o.UNKNOWN, "Update slots and their state are not observed.")]
+def _yocto_checks(clients):
+    checks = [o.check("update.staging_space", o.UNKNOWN,
+                      "An image manifest carries no sizes, and slot capacity is not observed.")]
+    rauc = _get(clients, "rauc")
+    if clients is None:
+        checks.append(o.check("update.rollback", o.UNKNOWN, "No inventory was supplied.",
+                              remediation=NEEDS_INVENTORY))
+    elif (_get(rauc, "config") == "observed" and type(_get(rauc, "largest_bootable_class")) is int
+          and rauc["largest_bootable_class"] >= 2 and _get(rauc, "booted_slot", "declared_in_config") is True
+          and _get(rauc, "booted_slot", "state") in ("observed", "declared")):
+        checks.append(o.check("update.rollback", o.PASS,
+                              "The inventory shows a RAUC configuration with a second bootable slot beside the "
+                              "booted one.", evidence=o.DECLARED,
+                              detail="Configuration entries and a kernel command line only: not that the other "
+                                     "slot holds a bootable system or that RAUC works."))
+    else:
+        checks.append(o.check("update.rollback", o.UNKNOWN,
+                              "The inventory does not show a RAUC configuration with a second bootable slot "
+                              "beside the booted one.",
+                              detail="SWUpdate and Mender markers are recorded in the inventory, but their slot "
+                                     "layout is not read."))
+    return checks
 
 
 def _platform_check(layers, subject, one):
@@ -325,10 +360,13 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
     kind = kind_of(old_raw)
     if kind_of(new_raw) != kind:
         raise Refused("--from and --to are not the same kind of file")
-    if kind == YOCTO and (inventory_raw is not None or after_raw is not None):
-        raise Refused("an inventory is compared only with Nix exports")
-    inventory = None if inventory_raw is None else parse_inventory(inventory_raw, "--inventory")
-    after = None if after_raw is None else parse_inventory(after_raw, "--after")
+    if kind == YOCTO and after_raw is not None:
+        raise Refused("--after is compared only with Nix exports")
+    if kind == YOCTO:
+        clients = None if inventory_raw is None else parse_update_clients(inventory_raw, "--inventory")
+    else:
+        inventory = None if inventory_raw is None else parse_inventory(inventory_raw, "--inventory")
+        after = None if after_raw is None else parse_inventory(after_raw, "--after")
     if kind == NIX:
         old, new = parse_export(old_raw, "--from"), parse_export(new_raw, "--to")
         added = sorted(set(new) - set(old))
@@ -344,7 +382,7 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
         changed = sorted(name for name in set(old) & set(new) if old[name] != new[name])
         delta = {"added": len(added), "removed": len(set(old) - set(new)), "changed": len(changed),
                  "unchanged": len(set(old) & set(new)) - len(changed), "added_declared_bytes": None}
-        checks = _yocto_checks()
+        checks = _yocto_checks(clients)
         layers = _layers(added + changed)
         checks.append(_platform_check(layers, "Added or changed packages", "added or changed package"))
 

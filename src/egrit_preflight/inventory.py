@@ -10,6 +10,7 @@ from . import safe
 from .carrier import collect_carrier_discovery
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, runtime_version
+from .update_client import collect_update_clients
 from .envid import environment, scope_facts
 from .nix import collect_nix_capability, read_os_release
 from .runner import run
@@ -144,6 +145,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     record["carrier"] = collect_carrier_discovery(root=root)
     # Declared versus observed stack layers (#197 P1): additive, read only, outside the strict fact set.
     record["software_stack"] = collect_stack_evidence(facts, record["carrier"], root=root)
+    # Update-client markers (#268): additive, read only, outside the strict fact set.
+    record["update_clients"] = collect_update_clients(root)
     container = facts["container"]["value"]
     record["inventory"] = {
         "schema_version": 1,

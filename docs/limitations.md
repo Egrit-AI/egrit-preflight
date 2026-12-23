@@ -13,8 +13,9 @@
   values as declared. It does not show which libraries load, which BSP booted, or which driver an integrated Jetson GPU
   runs. A Nix closure list is checked for path presence only; a CUDA or TensorRT version read from its store
   names is a declaration about that closure, not about what the board has installed or loads.
-- **Systems without dpkg.** CUDA, TensorRT, cuDNN and VPI versions then come from library file names or CUDA's version
-  file in fixed folders. They can be partial, and nothing found does not mean nothing is installed. Planted files only;
+- **Systems without dpkg.** CUDA, TensorRT, cuDNN and VPI versions then come from an opkg status file if the image
+  kept one, or from library file names or CUDA's version file in fixed folders. An `rpm` database is not read. Update-client
+  markers (RAUC, SWUpdate, Mender) show files, not a working client or a bootable second slot. They can be partial, and nothing found does not mean nothing is installed. Planted files only;
   no Yocto image or board has been tested.
 - **Updates.** `update` compares declarations of a current and a candidate system. It does not fetch, stage or apply
   anything, verify a signature, or show that a rollback boots. See [update.md](update.md).

@@ -171,6 +171,12 @@ class NixUpdateTests(unittest.TestCase):
 OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-image-5.15 jetson_orin 5.15.148-r0\n"
 
 
+def clients(config="observed", largest=2, declared=True, state="observed"):
+    rauc = {"config": config, "slots": 2, "bootable_slots": 2, "largest_bootable_class": largest,
+            "booted_slot": {"state": state, "declared_in_config": declared}}
+    return json.dumps({"update_clients": {"clients": {"rauc": rauc}}}).encode("utf-8")
+
+
 class YoctoUpdateTests(unittest.TestCase):
     def test_application_change(self):
         new = OLD_MANIFEST.replace(b"myapp cortexa57 1.0-r0", b"myapp cortexa57 1.1-r0") + b"extra all 1:2.0-r1\n"
@@ -198,6 +204,25 @@ class YoctoUpdateTests(unittest.TestCase):
                 update.assess(OLD_MANIFEST, bad)
         with self.assertRaises(update.Refused):
             update.assess(OLD_MANIFEST, OLD_MANIFEST, inventory())
+        with self.assertRaises(update.Refused):
+            update.assess(OLD_MANIFEST, OLD_MANIFEST, clients(), clients())
+        with self.assertRaises(update.Refused):
+            update.assess(OLD, NEW, clients())
+
+    def test_rollback_from_rauc_slot_evidence(self):
+        def rollback(record):
+            return outcomes(update.assess(OLD_MANIFEST, OLD_MANIFEST, record))["update.rollback"]
+        self.assertEqual(rollback(clients()), o.PASS)
+        self.assertEqual(rollback(clients(state="declared")), o.PASS)
+        for changed in (dict(config="ambiguous"), dict(config="missing"), dict(largest=1), dict(largest=None),
+                        dict(largest=True), dict(declared=False), dict(declared=None), dict(state="missing"),
+                        dict(state="ambiguous")):
+            with self.subTest(changed=changed):
+                self.assertEqual(rollback(clients(**changed)), o.UNKNOWN)
+        self.assertEqual(rollback(json.dumps({"update_clients": {"clients": {}}}).encode()), o.UNKNOWN)
+        result = update.assess(OLD_MANIFEST, OLD_MANIFEST, clients())
+        self.assertEqual(validate(result, SCHEMA), [])
+        self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
 
 
 class UpdateCliTests(unittest.TestCase):

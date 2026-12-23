@@ -5,6 +5,16 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,
+  `/var/lib/opkg/status`, is read before library file names. An installed `cuda-cudart`, `tensorrt`, `cudnn` or
+  `libnvvpi<N>` record gives the whole version, `basis` `opkg-status-file`. No command is run and an `rpm` database is
+  not read; a missing, malformed, ambiguous or silent database is passed over. Output is unchanged where `dpkg-query`
+  exists, and `engine --record` still takes TensorRT from the dpkg record only. Planted files only.
+- `device --inventory`: additive `update_clients` section (#268), outside `inventory.facts`: which of RAUC, SWUpdate
+  and Mender have their usual files visible, and for RAUC the declared slot counts and whether the kernel command
+  line names a declared slot. No client is run and no slot or artifact name is kept. `update --inventory` now accepts
+  an inventory with image manifests and uses this for `update.rollback`; before, an inventory with manifests was
+  refused. Planted files only; file locations are not checked against a board.
 - `device --inventory --nix-closure`: where the CUDA or TensorRT stack layer is otherwise unknown, the one version
   the supplied closure's store names state is taken as `declared`, `basis` `nix-store-name` (#268). This changes a
   recorded rule, dated 2026-12-23 in the README: before it, no layer came from a Nix store name. Additive

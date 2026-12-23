@@ -350,7 +350,11 @@ the visible installation. GPU execution is a separate check.
 
 `device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
 
-**Without dpkg (#265).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device` and
+**Without dpkg (#265, #268).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device`
+and `device --inventory` first read an opkg status file, `/var/lib/opkg/status`, if the image kept one: an installed
+`cuda-cudart`, `tensorrt`, `cudnn` or `libnvvpi<N>` record (the names OE4T meta-tegra's recipes use, read 2026-12-23)
+gives the whole version with `basis` `opkg-status-file`. No command is run, an `rpm` database is not read, and a
+database that is missing, malformed, ambiguous or silent about a runtime is passed over. Then, still only there, `device` and
 `device --inventory` read the CUDA, TensorRT, cuDNN and VPI versions from the installed library's file name, or for CUDA
 from its `version.json` or `version.txt`. No library is loaded. Such a value names its source and carries a `basis` of
 `library-file-name` or `cuda-version-file`, and `partial: true` when the name has fewer parts than NVIDIA's package
@@ -425,6 +429,15 @@ Alternate-root observations are explicitly labelled. Visible links do not prove 
 referenced store objects exist, that their closure is complete, that a generation can boot,
 or that rollback works. No command, network or physical validation is added; strict
 inventory acceptance is unchanged.
+
+**Update-client markers (#268).** The inventory output also has an `update_clients` section, for boards updated by
+RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual files are visible (`observed`,
+`missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
+have a boot name, the most in one slot class, and whether the kernel command line's `rauc.slot=` names one of them. No
+client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
+configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
+outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check.
+File locations are the clients' usual ones, not checked against their documentation or a board; planted files only.
 
 **Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
 JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
