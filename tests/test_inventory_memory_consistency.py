@@ -17,7 +17,7 @@ def synthetic_inventory(meminfo, workspace_free=4096):
     context = {"container": {"value": False}}
     with ExitStack() as mocks:
         for name, value in {
-            "package_version": known, "inspect_device": record,
+            "runtime_version": known, "inspect_device": record,
             "read_os_release": ("", None, "/etc/os-release"), "_opencv_build": (known, known),
             "collect_context": context, "collect_nix_capability": known, "scope_facts": None,
             "environment": {}, "collect_carrier_discovery": {}, "collect_stack_evidence": {},

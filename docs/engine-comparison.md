@@ -4,7 +4,7 @@ Export a target record with `device --inventory --json`. On the machine that bui
 
     egrit-preflight engine --record detector.engine -o build.json
 
-It hashes the engine file (the engine is never loaded or run) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the same readers `device --inventory` uses, each under `facts` with its source. A fact it cannot read is `null` with the reason, and the comparison grades it `UNKNOWN`. The record carries `recorded_at` and a `scope` saying that the facts were read on that machine at that time; it does not prove the engine was built there. It never overwrites an existing file; without `-o` it prints the record. `--strict` exits 3 if any fact is `null`.
+It hashes the engine file (the engine is never loaded or run) and fills `module`, `jetpack`, `l4t` and `tensorrt` from the same readers `device --inventory` uses (TensorRT from the package record only), each under `facts` with its source. A fact it cannot read is `null` with the reason, and the comparison grades it `UNKNOWN`. The record carries `recorded_at` and a `scope` saying that the facts were read on that machine at that time; it does not prove the engine was built there. It never overwrites an existing file; without `-o` it prints the record. `--strict` exits 3 if any fact is `null`.
 
 A record written by hand still works. Its form, with the placeholders replaced:
 

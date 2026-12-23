@@ -75,6 +75,8 @@ RECORD_SCOPE = ("Facts read on the machine that ran engine --record, at recorded
 def record(engine_path, runner=None, root=None, now=None):
     """A build record written on the building machine (#127), from the readers `device --inventory` uses.
 
+    TensorRT comes from the package record only (#265): a library file name can lack the build part `compare` needs.
+
     A fact that cannot be read is null with its reason, and `compare` grades it UNKNOWN. Nothing is installed, loaded
     or executed apart from the read-only package queries `device` already makes.
     """

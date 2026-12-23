@@ -346,6 +346,15 @@ unknown reason where unavailable. Conflicting installed runtime versions stay un
 the visible installation. GPU execution is a separate check.
 
 `device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
+
+**Without dpkg (#265).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device` and
+`device --inventory` read the CUDA, TensorRT, cuDNN and VPI versions from the installed library's file name, or for CUDA
+from its `version.json` or `version.txt`. No library is loaded. Such a value names its source and carries a `basis` of
+`library-file-name` or `cuda-version-file`, and `partial: true` when the name has fewer parts than NVIDIA's package
+version (TensorRT and cuDNN). Several versions, or sources that disagree, stay unknown. JetPack stays unknown. Fixed
+folders are searched, not the Nix store, so NixOS usually still reads unknown. Tested with planted files only; no Yocto
+image or board has been tested.
+
 A local `opencv_version --verbose` query reports `opencv_version` and `opencv_cuda_build`
 for the library used by that executable. The runner waits up to five seconds for the child to exit.
 Draining stdout and stderr can take additional time. Missing or ambiguous CUDA settings stay unknown. The

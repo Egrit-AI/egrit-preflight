@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device` and `device --inventory` where `dpkg-query` is not present, such as on a Yocto image (#265): CUDA, TensorRT,
+  cuDNN and VPI versions are read from the library's file name, or for CUDA from `version.json` or `version.txt`. No
+  library is loaded and no command is run. Additive fields: `basis` and `partial` on those facts and in
+  `runtime_sources`; the stack layer's `basis` says `library-file-name` or `cuda-version-file` in place of
+  `package-database`. Several or disagreeing versions stay unknown, JetPack is never inferred, and `engine --record`
+  still takes TensorRT from the package record only. A missing `dpkg-query` now has its own reason. Output is unchanged
+  where `dpkg-query` exists. Planted files only; no Yocto image or board has been tested.
 - Board kit: a container's deletion is confirmed only on evidence tied to that launch: its init process, recorded by
   `runc run --pid-file`, has ended (so the kernel has ended its whole PID namespace) and runc holds no state for its
   ID. runc 1.5.3 says "container does not exist" for an unknown ID and for incomplete state alike, and `delete

@@ -22,7 +22,7 @@ def synthetic_disk(value):
     record = {"architecture": "aarch64", "software": {"jetpack": None, "jetson_linux": None}}
     known = {"value": None, "source": "synthetic package database", "status": "unknown", "reason": "synthetic"}
     hooks = {
-        "package_version": known, "inspect_device": record, "read_os_release": ("", None, "/etc/os-release"),
+        "runtime_version": known, "inspect_device": record, "read_os_release": ("", None, "/etc/os-release"),
         "_opencv_build": (known, known), "collect_context": {"container": {"value": False}},
         "collect_nix_capability": known, "scope_facts": None, "environment": {},
         "collect_carrier_discovery": {}, "collect_stack_evidence": {},

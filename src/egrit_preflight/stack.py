@@ -97,7 +97,9 @@ def collect_stack_evidence(facts, carrier, root=Path("/")):
     layers = {}
     for name, key, basis, evidence in LAYERS:
         fact = facts.get(key) or {}
-        layers[name] = _layer(fact.get("value"), evidence, basis, fact.get("source"), fact.get("reason"))
+        layers[name] = _layer(fact.get("value"), evidence, fact.get("basis", basis), fact.get("source"), fact.get("reason"))
+        if fact.get("partial"):
+            layers[name]["partial"] = True
     if not live:
         # platform.release() describes the running kernel, not the filesystem under inspection.
         layers["kernel"] = _layer(None, "observed", "running-kernel", "platform.release",
