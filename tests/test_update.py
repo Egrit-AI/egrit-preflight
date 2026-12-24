@@ -155,10 +155,17 @@ class NixUpdateTests(unittest.TestCase):
         for name, layer in (("libnvme-1.16.2", None), ("util-linux-2.42.4-bin", None), ("linux-headers-7.3", None),
                             ("linux-pam-1.7.3-man", None), ("linux-6.18.68-modules", "kernel"),
                             ("initrd-linux-6.18.68", "kernel"), ("grub-2.14", "bootloader"),
-                            ("firmware", "firmware"), ("libnvinfer-10.3.0", "nvidia")):
+                            ("firmware", "firmware")):
             with self.subTest(name=name):
                 layers = update._layers([name])
                 self.assertEqual([key for key, count in layers.items() if count], [layer] if layer else [])
+
+    def test_only_libnvme_is_excluded_from_the_nvidia_library_names(self):
+        for name in ("libnvme", "libnvme-1.16.2", "libnvme1"):
+            self.assertEqual(update._layers([name])["nvidia"], 0, name)
+        for name in ("libnvinfer-10.3.0", "libnvidia-container", "libnvvpi3", "libnvjpeg", "libnvjitlink",
+                     "libnvfatbin", "libnvptxcompiler", "libnvscibuf", "libnvmedia", "libnvmm"):
+            self.assertEqual(update._layers([name])["nvidia"], 1, name)
 
     def test_missing_inventory_wording(self):
         base = next(c for c in update.assess(OLD, NEW)["checks"] if c["id"] == "update.base")

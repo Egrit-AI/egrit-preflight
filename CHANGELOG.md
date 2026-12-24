@@ -5,22 +5,14 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
-Found by running `update` and the inventory readers against real files for the first time (2026-12-24, #268): two
-NixOS system closure exports from the public cache, and RAUC's own reference and test configuration.
-
-- `update` and `device --inventory --nix-closure` read Nix's JSON format 2,
-  `{"info": {...}, "storeDir": "/nix/store", "version": 2}`. Nix 2.34 prints it with `--json-format 2` and warns that
-  `--json` without a format will become an error. Before, such an export was refused. Another store directory or
-  version is still refused.
-- `update`: `libnvme` (an NVMe library in every NixOS system closure) no longer counts as an NVIDIA stack name. The
-  pattern was `libnv`; it is now `libnvinfer`, `libnvvpi` or `libnvidia`.
-- `update`: the summary for a missing inventory reads "No inventory taken before the update was supplied".
-- `device --inventory`: RAUC's `system.conf` is looked for in `/etc/rauc`, `/run/rauc` and `/usr/lib/rauc`, in that
-  order, first file found only, as RAUC's reference states. Before, only `/etc/rauc` was read, so a board with its
-  configuration under `/usr/lib/rauc` showed no RAUC.
-
 ## 0.8.0 (2026-12-24)
 
+- `update` and `device --inventory --nix-closure` read Nix's JSON format 2 (`--json-format 2`) as well as the older
+  forms (#268). Another store directory or version is refused. `update` was run once against real files on 2026-12-24:
+  two NixOS system closure exports and four Yocto image manifests, none for a Jetson, with no board. See
+  `docs/verification.md`.
+- `device --inventory` looks for RAUC's `system.conf` in `/etc/rauc`, `/run/rauc` and `/usr/lib/rauc`, in that order, and
+  reads only the first one found, as RAUC's reference states (#268).
 - `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,
   `/var/lib/opkg/status`, is read before library file names. An installed `cuda-cudart`, `tensorrt`, `cudnn` or
   `libnvvpi<N>` record gives the version, `basis` `opkg-status-file`, `partial` when it is short. No command is run and
@@ -48,7 +40,7 @@ NixOS system closure exports from the public cache, and RAUC's own reference and
   the board's declared trusted key names; whether the board is shown to carry the base, and after the update the
   candidate; and whether a kernel, bootloader, firmware or NVIDIA stack name changes (`REQUIRES_HARDWARE`). Nothing
   is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
-  inventory format and its limits are unchanged. Synthetic files only; no NixOS or Yocto board has been tested.
+  inventory format and its limits are unchanged. No NixOS or Yocto board has been tested.
 - Breaking for consumers of `pipeline` output (#267): the result is now `egrit-preflight.pipeline-assessment/3`
   ([schema](schema/pipeline-assessment-3.schema.json); the `/2` schema stays for 0.7.0 results). A declaration may say
   how each figure the application needs is known, in an optional `provenance` object for `resources` and

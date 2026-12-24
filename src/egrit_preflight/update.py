@@ -39,7 +39,9 @@ PLATFORM_LAYERS = (
     ("bootloader", re.compile(r"u-boot|uefi|edk2|grub|systemd-boot|extlinux|cboot|optee|trusted-firmware|"
                               r"tegra-(boot|flash)")),
     ("firmware", re.compile(r"firmware|device-?tree|(^|-)dtbs?(-|$)")),
-    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(infer|vpi|idia)|nvgpu|jetpack")),
+    # libnvme is an NVMe library in every NixOS system closure; libnvmedia is NVIDIA's.
+    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(?!me(?!dia))|nvgpu|"
+                          r"jetpack")),
 )
 
 LIMITATIONS = (

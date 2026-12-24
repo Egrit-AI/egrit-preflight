@@ -246,7 +246,7 @@ board, not NixOS and not aarch64.
   observed at `/nix/store`; rollback, cache keys and base stayed `UNKNOWN`, as they should on a machine with no
   system generation and no explicit trusted keys.
 - **What the real exports showed.** Three defects, fixed in the same change: JSON format 2 was refused; `libnvme`
-  counted as an NVIDIA name; one summary was badly worded. One limit, not changed: a minimal NixOS system closure has
+  counted as an NVIDIA name (only that library is now excluded); one summary was badly worded. One limit, not changed: a minimal NixOS system closure has
   more paths than the 1,024 that `device --inventory --nix-closure` accepts, so that reader takes workload closures
   only, and a store-name version cannot come from a whole system export.
 - **RAUC.** Its reference (read from the project's repository) confirms `/etc/rauc/system.conf`, the search order
