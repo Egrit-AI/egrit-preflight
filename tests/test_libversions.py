@@ -80,6 +80,28 @@ class LibraryVersionTests(Planted):
                 self.assertTrue(fact["source"].endswith(value))
                 self.assertNotIn(str(self.root), fact["source"])
 
+    def test_cuda_vendor_arm_layout_uses_the_existing_filename_provenance(self):
+        for folder in ("lib", "lib64", "targets/aarch64-linux/lib", "targets/sbsa-linux/lib"):
+            with self.subTest(folder=folder):
+                rel = f"usr/local/cuda-9.8/{folder}/libcudart.so.9.8.765"
+                path = self.plant(rel)
+                fact = runtime_version(MISSING, "cuda", self.root)
+                self.assertEqual((fact.get("value"), fact.get("status"), fact.get("basis"), fact.get("partial")),
+                                 ("9.8.765", "observed", "library-file-name", False))
+                self.assertEqual(fact["source"], f"library file name /{rel}")
+                path.unlink()
+
+    def test_cuda_vendor_arm_layout_conflicts_remain_unknown(self):
+        self.plant("usr/local/cuda-9.8/targets/sbsa-linux/lib/libcudart.so.9.8.765")
+        self.plant("usr/local/cuda-9.8/lib/libcudart.so.9.8.764")
+        self.unknown("cuda", "several different versions")
+
+    def test_cuda_vendor_arm_discovery_does_not_search_other_folders(self):
+        for folder in ("targets/other-linux/lib", "targets/sbsa-linux/lib64", "targets/sbsa-linux/lib/extra"):
+            with self.subTest(folder=folder):
+                self.plant(f"usr/local/cuda-9.8/{folder}/libcudart.so.9.8.765")
+                self.unknown("cuda", "does not show that the software is absent")
+
     def test_cuda_version_files_are_used_without_a_library(self):
         for name, text, value in (
                 ("version.txt", "CUDA Version 12.6.68\n", "12.6.68"),

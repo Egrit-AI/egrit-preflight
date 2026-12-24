@@ -17,7 +17,7 @@ from . import safe
 
 MAX_ENTRIES = 50000
 SYSTEM_DIRS = ("usr/lib/aarch64-linux-gnu", "usr/lib", "usr/lib64")
-CUDA_LIB_DIRS = ("lib", "lib64", "targets/aarch64-linux/lib")
+CUDA_LIB_DIRS = ("lib", "lib64", "targets/aarch64-linux/lib", "targets/sbsa-linux/lib")
 VPI_LIB_DIRS = ("lib/aarch64-linux-gnu", "lib", "lib64")
 CUDA_DIR = re.compile(r"cuda(?:-[0-9]{1,3}\.[0-9]{1,3})?", re.ASCII)
 VPI_DIR = re.compile(r"vpi[0-9]{0,3}", re.ASCII)
