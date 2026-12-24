@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import safe
 from .libversions import ABSENT, library_version
+from .opkg import OpkgStatus, opkg_version
 from .runner import run
 
 
@@ -22,6 +23,15 @@ def jetpack_package_complete(package):
             and getattr(package, "not_found", None) is False
             and getattr(package, "timed_out", None) is False
             and getattr(package, "truncated", None) is False)
+
+
+def command_absent(result):
+    """Only a complete, self-consistent receipt shows that a command is not present. A contradictory one does not."""
+    return (getattr(result, "not_found", None) is True
+            and type(result.returncode) is int and result.returncode == 127
+            and result.stdout == ""
+            and getattr(result, "timed_out", None) is False
+            and getattr(result, "truncated", None) is False)
 
 
 def jetpack_version(package):
@@ -43,7 +53,7 @@ def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
     result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
-    if getattr(result, "not_found", False) is True:
+    if command_absent(result):
         return {"value": None, "source": source, "status": "unknown", "reason": ABSENT}
     if not jetpack_package_complete(result):
         return {"value": None, "source": source, "status": "unknown",
@@ -84,10 +94,15 @@ def package_version(runner, pattern):
             "reason": None if value is not None else "no installed version or multiple installed versions"}
 
 
-def runtime_version(runner, key, root=Path("/")):
-    """The package record's version; only where dpkg-query is not present, what the library or CUDA files state."""
+def runtime_version(runner, key, root=Path("/"), database=None):
+    """The package record's version; only where dpkg-query is not present, an opkg status record, then what the
+    library or CUDA files state."""
     fact = package_version(runner, LIBRARY_PACKAGES[key])
-    return library_version(key, root) if fact["reason"] == ABSENT else fact
+    if fact["reason"] != ABSENT:
+        return fact
+    # An opkg package record (#268) before a library file name. A denied, malformed or conflicting database is an
+    # unknown fact of its own and ends the search.
+    return opkg_version(key, root, database) or library_version(key, root)
 
 
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
@@ -108,7 +123,8 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     # The CUDA runtime and TensorRT library package versions (#123), so `image --target` can compare them. The record
     # stays declared: image grades a target's runtimes as declared values, at major version.
     if runtime_facts is None:
-        runtime_facts = {key: runtime_version(runner, key) for key in RUNTIME_PACKAGES}
+        database = OpkgStatus()
+        runtime_facts = {key: runtime_version(runner, key, database=database) for key in RUNTIME_PACKAGES}
     return {"name": "Local software inventory", "status": "declared",
             "architecture": platform.machine() or None,
             "software": {"jetpack": jetpack, "jetson_linux": l4t},

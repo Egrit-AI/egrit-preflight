@@ -5,6 +5,26 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,
+  `/var/lib/opkg/status`, is read before library file names. An installed `cuda-cudart`, `tensorrt`, `cudnn` or
+  `libnvvpi<N>` record gives the version, `basis` `opkg-status-file`, `partial` when it is short. No command is run and
+  an `rpm` database is not read. A missing or silent database is passed over; a denied, malformed or conflicting one
+  leaves the runtime unknown, so a library file name cannot hide it. A contradictory `dpkg-query` "not found" receipt
+  no longer counts as its absence, and a library folder that cannot be looked at is reported as unreadable, not passed
+  over. Output is unchanged where `dpkg-query`
+  exists, and `engine --record` still takes TensorRT from the dpkg record only. Planted files only.
+- `device --inventory`: additive `update_clients` section (#268), outside `inventory.facts`: which of RAUC, SWUpdate
+  and Mender have their usual files visible, and for RAUC the declared slot counts and whether the kernel command
+  line names a declared slot with a bootable alternative in its own class. No client is run and no slot or artifact name is kept. `update --inventory` now accepts
+  an inventory with image manifests and uses this for `update.rollback`; before, an inventory with manifests was
+  refused. Planted files only; file locations are not checked against a board.
+- `device --inventory --nix-closure`: where `dpkg-query` is not present and no other
+  source names the CUDA or TensorRT stack layer, the one version
+  the supplied closure's store names state is taken as `declared`, `basis` `nix-store-name` (#268). This changes a
+  recorded rule, dated 2026-12-23 in the README: before it, no layer came from a Nix store name. Additive
+  `store_name_versions` on the closure receipt. Only the runtime outputs' names count. A known layer, or one whose own
+  source was denied or conflicting, is never replaced, several versions stay unknown, the
+  live store is never searched, and `inventory.facts` and `--strict` are unchanged. Synthetic names only.
 - New `update` command and `egrit-preflight.update-assessment/1` format (#268): an offline assessment of a NixOS or
   Yocto update before it is delivered. It compares two `nix path-info --json --recursive` exports, or two image
   manifests, and optionally a saved `device --inventory --json` record: paths or packages added, removed and

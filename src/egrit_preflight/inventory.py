@@ -10,6 +10,8 @@ from . import safe
 from .carrier import collect_carrier_discovery
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, runtime_version
+from .opkg import OpkgStatus
+from .update_client import collect_update_clients
 from .envid import environment, scope_facts
 from .nix import collect_nix_capability, read_os_release
 from .runner import run
@@ -85,7 +87,8 @@ def _opencv_build(runner):
 
 def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usage=shutil.disk_usage,
                       check_sudo=False, context_hooks=None, check_network=False, flake_lock_path=None, closure_path=None):
-    runtimes = {key: runtime_version(runner, key, root) for key in RUNTIME_PACKAGES}
+    database = OpkgStatus(root)
+    runtimes = {key: runtime_version(runner, key, root, database) for key in RUNTIME_PACKAGES}
     record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
     facts = {
         "architecture": _fact(record["architecture"], "platform.machine"),
@@ -118,8 +121,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     else:
         facts["workspace_free_bytes"] = _fact(free, "workspace filesystem")
     facts["cuda"], facts["tensorrt"] = runtimes["cuda"], runtimes["tensorrt"]
-    facts["cudnn"] = runtime_version(runner, "cudnn", root)
-    facts["vpi"] = runtime_version(runner, "vpi", root)
+    facts["cudnn"] = runtime_version(runner, "cudnn", root, database)
+    facts["vpi"] = runtime_version(runner, "vpi", root, database)
     facts["opencv_version"], facts["opencv_cuda_build"] = _opencv_build(runner)
     mode = runner(["nvpmodel", "-q"], timeout=5)
     mode_value = None
@@ -144,6 +147,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     record["carrier"] = collect_carrier_discovery(root=root)
     # Declared versus observed stack layers (#197 P1): additive, read only, outside the strict fact set.
     record["software_stack"] = collect_stack_evidence(facts, record["carrier"], root=root)
+    # Update-client markers (#268): additive, read only, outside the strict fact set.
+    record["update_clients"] = collect_update_clients(root)
     container = facts["container"]["value"]
     record["inventory"] = {
         "schema_version": 1,

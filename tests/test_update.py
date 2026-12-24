@@ -171,6 +171,17 @@ class NixUpdateTests(unittest.TestCase):
 OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-image-5.15 jetson_orin 5.15.148-r0\n"
 
 
+def clients(config="observed", largest=2, declared=True, state="observed", slots=2, bootable=2, alternatives=1,
+            version=2, detected=("rauc",), container=False, context="unestablished", **extra):
+    rauc = {"config": config, "slots": slots, "bootable_slots": bootable, "largest_bootable_class": largest,
+            "booted_slot": {"state": state, "declared_in_config": declared, "alternatives": alternatives}, **extra}
+    section = {"schema_version": version, "scope": "fixture", "detected": detected,
+               "clients": {"rauc": rauc, "swupdate": dict.fromkeys(("sw_versions", "hwrevision", "config"), "missing"),
+                           "mender": dict.fromkeys(("artifact_info", "config", "device_type"), "missing")}}
+    return json.dumps({"inventory": {"context": context, "facts": {"container": {"value": container}}},
+                       "update_clients": section}).encode("utf-8")
+
+
 class YoctoUpdateTests(unittest.TestCase):
     def test_application_change(self):
         new = OLD_MANIFEST.replace(b"myapp cortexa57 1.0-r0", b"myapp cortexa57 1.1-r0") + b"extra all 1:2.0-r1\n"
@@ -198,6 +209,50 @@ class YoctoUpdateTests(unittest.TestCase):
                 update.assess(OLD_MANIFEST, bad)
         with self.assertRaises(update.Refused):
             update.assess(OLD_MANIFEST, OLD_MANIFEST, inventory())
+        with self.assertRaises(update.Refused):
+            update.assess(OLD_MANIFEST, OLD_MANIFEST, clients(), clients())
+        with self.assertRaises(update.Refused):
+            update.assess(OLD, NEW, clients())
+
+    def test_rollback_from_rauc_slot_evidence(self):
+        def rollback(record):
+            return outcomes(update.assess(OLD_MANIFEST, OLD_MANIFEST, record))["update.rollback"]
+        self.assertEqual(rollback(clients()), o.PASS)
+        self.assertEqual(rollback(clients(state="declared")), o.PASS)
+        for changed in (dict(config="ambiguous"), dict(config="missing"), dict(largest=1), dict(largest=None),
+                        dict(largest=True), dict(declared=False), dict(declared=None), dict(state="missing"),
+                        dict(state="ambiguous"),
+                        # Another version of the record, or one that does not agree with itself.
+                        dict(version=1), dict(version=3), dict(version=True), dict(version="2"), dict(version=None),
+                        dict(detected=()), dict(detected=None), dict(unexpected=1),
+                        dict(detected=("mender", "rauc")), dict(detected=("rauc", "rauc")),
+                        dict(container=True), dict(container=None), dict(container=0),
+                        dict(context="container"), dict(context=None),
+                        dict(slots=None), dict(slots=1), dict(slots=0), dict(slots=-2), dict(slots=True), dict(slots=2.0),
+                        dict(slots="2"), dict(slots=65, bootable=2), dict(slots=10**30, bootable=10**30, largest=10**30),
+                        dict(bootable=None), dict(bootable=1), dict(bootable=3), dict(largest=3), dict(largest=2, bootable=1),
+                        dict(alternatives=0), dict(alternatives=2), dict(alternatives=True), dict(alternatives=None),
+                        dict(alternatives=-1), dict(alternatives=10**30)):
+            with self.subTest(changed=changed):
+                self.assertEqual(rollback(clients(**changed)), o.UNKNOWN)
+        self.assertEqual(rollback(json.dumps({"update_clients": {"clients": {}}}).encode()), o.UNKNOWN)
+        record = json.loads(clients())
+        section = record["update_clients"]
+        for holder in (record, section, section["clients"], section["clients"]["rauc"],
+                       section["clients"]["rauc"]["booted_slot"], section["clients"]["swupdate"]):
+            for lost in list(holder):
+                if holder is record and lost == "update_clients" or holder is section and lost == "clients":
+                    continue  # Refused as not such a record, tested above.
+                with self.subTest(lost=lost):
+                    kept = holder.pop(lost)
+                    self.assertEqual(rollback(json.dumps(record).encode()), o.UNKNOWN)
+                    holder[lost] = kept
+        self.assertEqual(rollback(json.dumps(record).encode()), o.PASS)
+        section["clients"]["mender"]["config"] = "private"
+        self.assertEqual(rollback(json.dumps(record).encode()), o.UNKNOWN)
+        result = update.assess(OLD_MANIFEST, OLD_MANIFEST, clients())
+        self.assertEqual(validate(result, SCHEMA), [])
+        self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
 
 
 class UpdateCliTests(unittest.TestCase):

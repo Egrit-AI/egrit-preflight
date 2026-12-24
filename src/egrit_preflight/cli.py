@@ -148,7 +148,7 @@ def build_parser():
     up.add_argument("--to", dest="update_to", required=True, metavar="FILE",
                     help="the candidate, in the same form as --from")
     up.add_argument("--inventory", metavar="FILE",
-                    help="a saved 'device --inventory --json' record from the board, taken before the update (Nix)")
+                    help="a saved 'device --inventory --json' record from the board, taken before the update")
     up.add_argument("--after", metavar="FILE",
                     help="a saved 'device --inventory --json' record taken after the update was applied (Nix)")
     up.add_argument("--strict", action="store_true", help="exit 3 if nothing failed but something is UNKNOWN")
@@ -957,7 +957,9 @@ def _run(args, out, err, hooks):
                         value = json.dumps(value)
                     print(safe.clean(f"{name}: {value}"), file=out)
                     if fact.get("basis"):
-                        print(safe.clean(f"    from {fact['source']}, not a package record"
+                        print(safe.clean(f"    from {fact['source']}, "
+                                         + ("not a dpkg record" if fact["basis"] == "opkg-status-file"
+                                            else "not a package record")
                                          + ("; partial version" if fact.get("partial") else "")), file=out)
                     if fact.get("scope_reason"):
                         print(safe.clean(f"    scope: {fact['scope']} ({fact['scope_reason']})"), file=out)

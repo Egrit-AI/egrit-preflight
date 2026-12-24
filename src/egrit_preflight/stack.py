@@ -2,8 +2,10 @@
 
 Grades each layer of the Jetson software stack by what produced its value. A running kernel or a loaded driver's
 own interface is observed. A package database entry, a release file or a device-tree compatible string is declared:
-something states the value, nothing here shows that it is the one in use. Nothing is inferred from another layer, from
-the module identity or from Nix store names, and no command is run: the layer values come from facts the inventory has
+something states the value, nothing here shows that it is the one in use. Nothing is inferred from another layer or
+from the module identity. Where no other source names CUDA or TensorRT and the operator supplied a Nix closure, the one
+version its store names state is taken as declared, basis `nix-store-name` (#268, decided 2026-12-23); the live Nix
+store is never searched. No command is run: the layer values come from facts the inventory has
 already collected, plus one bounded read of the NVIDIA driver version interface.
 """
 
@@ -11,6 +13,7 @@ import re
 from pathlib import Path
 
 from . import catalogue, safe
+from .libversions import LIBRARIES, SILENT
 
 SCHEMA_VERSION = 1
 DRIVER_INTERFACE = "/proc/driver/nvidia/version"
@@ -21,7 +24,8 @@ DRIVER_LINE = re.compile(
 )
 SCOPE = ("Each layer records whether the running system reported its value (observed) or a file, package record or "
          "device tree states it (declared). Declared layers do not show what is loaded or in use. No layer is "
-         "inferred from another, from the module identity or from Nix store paths.")
+         "inferred from another or from the module identity. A Nix store name counts only from a closure the "
+         "operator supplied, as a declared value; the live Nix store is never searched.")
 
 # What produced each inventory fact. A layer is never graded more strongly than its basis allows.
 LAYERS = (
@@ -31,6 +35,9 @@ LAYERS = (
     ("cuda", "cuda", "package-database", "declared"),
     ("tensorrt", "tensorrt", "package-database", "declared"),
 )
+
+
+STORE_NAME_LAYERS = ("cuda", "tensorrt")
 
 
 def _layer(value, evidence, basis, source, reason=None):
@@ -108,6 +115,17 @@ def collect_stack_evidence(facts, carrier, root=Path("/")):
         layers[name] = _layer(fact.get("value"), evidence, fact.get("basis", basis), fact.get("source"), fact.get("reason"))
         if fact.get("partial"):
             layers[name]["partial"] = True
+    supplied = (((facts.get("nix") or {}).get("value") or {}).get("closure") or {}).get("store_name_versions") or {}
+    for name in STORE_NAME_LAYERS:
+        entry = supplied.get(name) or {}
+        # Only where every other source was read and was silent. A denied, malformed or conflicting one stays unknown.
+        if (layers[name]["value"] is None and layers[name]["reason"] == SILENT
+                and entry.get("state") == "single" and isinstance(entry.get("value"), str)):
+            # What the supplied closure carries, not a system-wide installation and not what is loaded.
+            layers[name] = _layer(entry["value"], "declared", "nix-store-name",
+                                  "store names in the supplied Nix closure")
+            if entry["value"].count(".") + 1 < LIBRARIES[name][1]:
+                layers[name]["partial"] = True
     if not live:
         # platform.release() describes the running kernel, not the filesystem under inspection.
         layers["kernel"] = _layer(None, "observed", "running-kernel", "platform.release",
