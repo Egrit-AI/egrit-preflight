@@ -13,6 +13,16 @@ repository; entries after it refer to this repository.
   candidate; and whether a kernel, bootloader, firmware or NVIDIA stack name changes (`REQUIRES_HARDWARE`). Nothing
   is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
   inventory format and its limits are unchanged. Synthetic files only; no NixOS or Yocto board has been tested.
+- Breaking for consumers of `pipeline` output (#267): the result is now `egrit-preflight.pipeline-assessment/3`
+  ([schema](schema/pipeline-assessment-3.schema.json); the `/2` schema stays for 0.7.0 results). A declaration may say
+  how each figure the application needs is known, in an optional `provenance` object for `resources` and
+  `runtime_dependencies`: `declared`, `estimated` (a named, versioned tool predicted it; for a resource, a typical or
+  a worst-case figure) or `observed` (optionally on or off the target, and the instrument). Those two checks report it
+  as `requirement_evidence`, or `ungraded`. `weakest_match_grade` gains `estimated`, between `declared` and
+  `observed`, and now counts the requirement side as well, so it reads `ungraded` for a declaration that grades
+  nothing. A grade never changes an outcome, the decision or the exit status: documents valid under 0.7.0 decide as
+  before. Preflight runs no estimator and does not check what the declaration says. A 0.7.0 reader refuses a
+  declaration that carries `provenance`. Synthetic inputs only.
 - `device` and `device --inventory` where `dpkg-query` is not present, such as on a Yocto image (#265): CUDA, TensorRT,
   cuDNN and VPI versions are read from the library's file name, or for CUDA from `version.json` or `version.txt`. No
   library is loaded and no command is run. Additive fields: `basis` and `partial` on those facts and in
