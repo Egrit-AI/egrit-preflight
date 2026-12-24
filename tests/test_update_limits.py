@@ -88,50 +88,75 @@ class UpdateFileLimitTests(unittest.TestCase):
             code = cli.main(argv + list(extra), out=out, err=err)
         return code, out.getvalue(), err.getvalue()
 
-    def assert_refused(self, files):
+    def assert_refused(self, files, flag, limit):
         code, out, err = self.run_cli(files)
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("no assessment was produced", err)
+        # The refusal names the input and its bound, so another parser error cannot pass for this one.
+        self.assertIn("%s: not a regular file of at most %d bytes; no assessment was produced" % (flag, limit), err)
 
     def test_each_input_file_is_bounded_in_bytes(self):
-        # Bug class: an input file one byte over its limit is read and assessed, on any of the four inputs.
-        nix = {"--from": OLD, "--to": NEW}
-        yocto = {"--from": OLD_MANIFEST, "--to": OLD_MANIFEST}
-        with patch.object(update, "EXPORT_MAX_BYTES", len(NEW)), \
-                patch.object(update, "MANIFEST_MAX_BYTES", len(OLD_MANIFEST)), \
-                patch.object(update, "INVENTORY_MAX_BYTES", len(inventory())):
-            # At the limit, every input is read.
-            self.assertEqual(self.run_cli(dict(nix, **{"--inventory": inventory()}))[0], 0)
-            self.assertEqual(self.run_cli(yocto)[0], 0)
-            for files in (dict(nix, **{"--to": NEW + b" "}),
-                          dict(nix, **{"--from": OLD + b" " * (len(NEW) - len(OLD) + 1)}),
-                          dict(yocto, **{"--to": OLD_MANIFEST + b"\n"}),
-                          dict(yocto, **{"--from": OLD_MANIFEST + b"\n"}),
-                          dict(nix, **{"--inventory": inventory() + b" "}),
-                          dict(nix, **{"--inventory": inventory(), "--after": inventory() + b" "})):
-                with self.subTest(over=sorted(files)):
-                    self.assert_refused(files)
+        # Bug class: an input file one byte over its limit is read and assessed, or one exactly at it is refused,
+        # on any of the four inputs.
+        after = inventory(system=NEW_ROOT)
+        export_limit, record_limit = max(len(OLD), len(NEW)) + 8, max(len(inventory()), len(after)) + 8
+        manifest_limit = len(OLD_MANIFEST) + 8
+
+        def pad(raw, size, fill=b" "):
+            return raw + fill * (size - len(raw))
+
+        nix = {"--from": pad(OLD, export_limit), "--to": pad(NEW, export_limit),
+               "--inventory": pad(inventory(), record_limit), "--after": pad(after, record_limit)}
+        yocto = {"--from": pad(OLD_MANIFEST, manifest_limit, b"\n"), "--to": pad(OLD_MANIFEST, manifest_limit, b"\n"),
+                 "--inventory": pad(clients(), record_limit)}
+        with patch.object(update, "EXPORT_MAX_BYTES", export_limit), \
+                patch.object(update, "MANIFEST_MAX_BYTES", manifest_limit), \
+                patch.object(update, "INVENTORY_MAX_BYTES", record_limit):
+            # Exactly at the limit, every input is read and an assessment is produced.
+            for kind, files in ((update.NIX, nix), (update.YOCTO, yocto)):
+                self.assertEqual({len(raw) for flag, raw in files.items() if flag in ("--from", "--to")},
+                                 {export_limit if kind == update.NIX else manifest_limit})
+                code, out, err = self.run_cli(files)
+                self.assertEqual((code, err), (0, ""))
+                result = json.loads(out)
+                self.assertEqual(result["kind"], kind)
+                self.assertEqual(result["inputs"]["after"] is not None, "--after" in files)
+                self.assertIsNotNone(result["inputs"]["inventory"])
+            # One byte more, on one input at a time, is refused by name.
+            for files, limits in ((nix, {"--from": export_limit, "--to": export_limit,
+                                         "--inventory": record_limit, "--after": record_limit}),
+                                  (yocto, {"--from": manifest_limit, "--to": manifest_limit,
+                                           "--inventory": record_limit})):
+                for flag, limit in limits.items():
+                    with self.subTest(kind=files is nix and "nix" or "yocto", over=flag):
+                        self.assertEqual(len(files[flag]), limit)
+                        self.assert_refused(dict(files, **{flag: files[flag] + b"\n"}), flag, limit)
 
     def test_the_real_manifest_and_inventory_byte_limits_refuse_one_more(self):
         # Bug class: a shipped byte limit is raised or removed without the refusal being noticed.
-        self.assertEqual((update.MANIFEST_MAX_BYTES, update.INVENTORY_MAX_BYTES), (4 * 1024 * 1024, 8 * 1024 * 1024))
+        self.assertEqual((update.EXPORT_MAX_BYTES, update.MANIFEST_MAX_BYTES, update.INVENTORY_MAX_BYTES),
+                         (64 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024))
         padded = OLD_MANIFEST + b"\n" * (update.MANIFEST_MAX_BYTES + 1 - len(OLD_MANIFEST))
-        self.assert_refused({"--from": OLD_MANIFEST, "--to": padded})
+        self.assert_refused({"--from": OLD_MANIFEST, "--to": padded}, "--to", update.MANIFEST_MAX_BYTES)
+        self.assert_refused({"--from": padded, "--to": OLD_MANIFEST}, "--from", update.MANIFEST_MAX_BYTES)
         record = clients()
         self.assert_refused({"--from": OLD_MANIFEST, "--to": OLD_MANIFEST,
-                             "--inventory": record + b" " * (update.INVENTORY_MAX_BYTES + 1 - len(record))})
+                             "--inventory": record + b" " * (update.INVENTORY_MAX_BYTES + 1 - len(record))},
+                            "--inventory", update.INVENTORY_MAX_BYTES)
 
     def test_an_input_that_is_not_a_regular_file_is_refused(self):
         # Bug class: a directory or a named pipe given as an input blocks the command or is read as a file.
         kinds = [("directory", lambda path: path.mkdir())]
         if hasattr(os, "mkfifo"):
             kinds.append(("named pipe", lambda path: os.mkfifo(path)))
+        limits = {"--from": update.EXPORT_MAX_BYTES, "--to": update.EXPORT_MAX_BYTES,
+                  "--inventory": update.INVENTORY_MAX_BYTES, "--after": update.INVENTORY_MAX_BYTES}
         for label, make in kinds:
-            for flag in ("--from", "--to", "--inventory", "--after"):
-                files = {"--from": OLD, "--to": NEW, "--inventory": inventory(), "--after": inventory()}
+            for flag, limit in limits.items():
+                files = {"--from": OLD, "--to": NEW, "--inventory": inventory(),
+                         "--after": inventory(system=NEW_ROOT)}
                 files[flag] = make
                 with self.subTest(kind=label, flag=flag):
-                    self.assert_refused(files)
+                    self.assert_refused(files, flag, limit)
 
 
 if __name__ == "__main__":
