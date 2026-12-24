@@ -150,6 +150,45 @@ class NixUpdateTests(unittest.TestCase):
         value["retained_system_generations"]["generations"][0]["store_path_sha256"] = sha(OLD_ROOT)
         self.assertEqual(outcomes(update.assess(OLD, NEW, json.dumps(record).encode()))["update.base"], o.PASS)
 
+    def test_simultaneous_inventory_references_are_ambiguous(self):
+        for direct in (OLD_ROOT, NEW_ROOT):
+            for derived in (OLD_ROOT, NEW_ROOT):
+                record = json.loads(inventory(system=direct))
+                value = record["inventory"]["facts"]["nix"]["value"]
+                value["nixos"]["referenced_system_generation"] = 1
+                value["retained_system_generations"]["generations"][0]["store_path_sha256"] = sha(derived)
+                both = json.dumps(record).encode()
+                with self.subTest(direct=direct, derived=derived):
+                    assessed = update.assess(OLD, NEW, both, both)
+                    self.assertEqual(outcomes(assessed)["update.base"], o.UNKNOWN)
+                    self.assertEqual(outcomes(assessed)["update.applied"], o.UNKNOWN)
+
+    def test_malformed_generation_identity_is_not_a_reference(self):
+        for number, row_number in ((True, 1), (0, 0), (-1, -1), (10**10, 10**10), (1, True), (1, 1.0)):
+            record = json.loads(inventory(system=None))
+            value = record["inventory"]["facts"]["nix"]["value"]
+            value["nixos"]["referenced_system_generation"] = number
+            generation = value["retained_system_generations"]["generations"][0]
+            generation["generation"] = row_number
+            generation["store_path_sha256"] = sha(OLD_ROOT)
+            with self.subTest(number=number, row_number=row_number):
+                self.assertEqual(outcomes(update.assess(OLD, NEW, json.dumps(record).encode()))["update.base"],
+                                 o.UNKNOWN)
+
+    def test_duplicate_generation_rows_remain_ambiguous(self):
+        record = json.loads(inventory(system=None))
+        value = record["inventory"]["facts"]["nix"]["value"]
+        value["nixos"]["referenced_system_generation"] = 1
+        generations = value["retained_system_generations"]["generations"]
+        generations[0]["store_path_sha256"] = sha(OLD_ROOT)
+        for duplicate in ({"generation": True, "state": "observed", "store_path_sha256": sha(OLD_ROOT)},
+                          {"generation": 1, "state": "ambiguous"}):
+            with self.subTest(duplicate=duplicate):
+                generations.append(duplicate)
+                self.assertEqual(outcomes(update.assess(OLD, NEW, json.dumps(record).encode()))["update.base"],
+                                 o.UNKNOWN)
+                generations.pop()
+
     def test_applied_binding(self):
         self.assertEqual(outcomes(update.assess(OLD, NEW, inventory(), inventory(system=NEW_ROOT)))["update.applied"],
                          o.PASS)
