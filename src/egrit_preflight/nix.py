@@ -340,10 +340,10 @@ def export_items(data):
 
     Three shapes are read: an array of objects with a `path` field, an object keyed by path (JSON format 1), and
     format 2, `{"info": {...}, "storeDir": "/nix/store", "version": 2}`, which Nix 2.34 prints with
-    `--json-format 2` and says will become the default. Another store directory or version is not read, on the wrapper
+    `--json-format 2`. Another store directory or version is not read, on the wrapper
     or on one entry: Nix 2.34 repeats both on every entry, and an entry that disagrees contradicts its own export.
     """
-    versions = (1, 2)
+    version = 1  # What Nix 2.33 and later write on each keyed entry; earlier ones write none.
     if isinstance(data, list):
         items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
     elif not isinstance(data, dict):
@@ -352,13 +352,13 @@ def export_items(data):
         if (type(data["version"]) is not int or data["version"] != 2 or data["storeDir"] != "/nix/store"
                 or not isinstance(data["info"], dict)):
             return None
-        items, versions = list(data["info"].items()), (2,)
+        items, version = list(data["info"].items()), 2
     else:
         items = list(data.items())
     for _key, entry in items:
         if isinstance(entry, dict) and (
                 entry.get("storeDir", "/nix/store") != "/nix/store"
-                or "version" in entry and (type(entry["version"]) is not int or entry["version"] not in versions)):
+                or "version" in entry and (type(entry["version"]) is not int or entry["version"] != version)):
             return None
     return items
 

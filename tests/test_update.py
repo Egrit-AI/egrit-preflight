@@ -165,7 +165,8 @@ class NixUpdateTests(unittest.TestCase):
                              update.assess(OLD, NEW, inventory())["delta"])
         shared = ({"storeDir": "/gnu/store"}, {"storeDir": None}, {"version": 3}, {"version": "x"}, {"version": True},
                   {"version": 2.0}, {"path": OLD_ROOT}, {"path": None})
-        for bad in [wrap(NEW, **c) for c in shared + ({"version": 1},)] + [keyed(**c) for c in shared]:
+        for bad in ([wrap(NEW, **c) for c in shared + ({"version": 1},)]
+                    + [keyed(**c) for c in shared + ({"version": 2},)]):
             with self.subTest(bad=bad[:80]), self.assertRaises(update.Refused):
                 update.assess(OLD, bad, inventory())
 
