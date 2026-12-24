@@ -355,7 +355,7 @@ and `device --inventory` first read an opkg status file, `/var/lib/opkg/status`,
 `cuda-cudart`, `tensorrt`, `cudnn` or `libnvvpi<N>` record (the names OE4T meta-tegra's recipes use, read 2026-12-23)
 gives the version with `basis` `opkg-status-file`, and `partial: true` when it has fewer parts than NVIDIA's package
 version. No command is run and an `rpm` database is not read. Only a database that is missing, or that names no
-installed package for a runtime, is passed over. One that is denied or malformed, or that lists a runtime package twice,
+installed package for a runtime, is passed over. One that is denied, cut off or malformed, or that lists a runtime package twice,
 half installed, in several versions or with a version its own name contradicts, leaves that runtime unknown with the
 reason. Then, still only there, `device` and
 `device --inventory` read the CUDA, TensorRT, cuDNN and VPI versions from the installed library's file name, or for CUDA
@@ -438,10 +438,12 @@ RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual
 `missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
 have a boot name, the most in one slot class, whether the kernel command line's `rauc.slot=` names one of them, and how
 many other slots in that slot's own class have their own boot name and device and may be written. A configuration that
-RAUC would refuse, or that repeats a key or gives two boot names one device, is `ambiguous` and gives no counts. No
+RAUC would refuse, or that repeats a key or gives two slots one device, is `ambiguous` and gives no counts. So is a
+command line whose root file system is another slot's device. No
 client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
 configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
-outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check.
+outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check,
+unless the record was taken in a container or does not show that it was not.
 The RAUC slot rules were read from its reference and source on 2026-12-23; the file locations are the clients' usual
 ones and were not checked against a board. Two device paths that are links to one partition are not recognised as the
 same device. Planted files only.
@@ -452,13 +454,14 @@ JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what pr
 `/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
 states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
 or in use. No layer is inferred from another or from the module identity. One rule changed on 2026-12-23 (#268): where
-no other source names CUDA or TensorRT and you supply `--nix-closure`, the one version its store names state
+`dpkg-query` is not present, the opkg and library sources above were read and name no CUDA or TensorRT, and you supply `--nix-closure`, the one version its store names state
 (`cuda_cudart-<version>` or `tensorrt-<version>`, with nixpkgs' `cuda<release>-` prefix or `-lib` output or without) is
 taken as `declared`, with `basis` `nix-store-name`. Before that date no
 layer came from a Nix store name. The reason is that a NixOS board has no package database, so these layers always
 read unknown. The limits: a store name is what the closure's builder called a path, weaker than a package record; it
 describes the closure you supplied, not a system-wide installation or what is loaded; several different versions
-stay unknown, and a pre-release, another output or language bindings can contradict a version but never supply one; a
+stay unknown, as does a CUDA version that its own `cuda<release>-` prefix contradicts; a pre-release, another output,
+language bindings or a path the export only references can contradict a version but never supply one; a
 layer that already has a value, or whose own source was denied, malformed or conflicting, is never replaced; and the live Nix store is never searched. The
 closure receipt's additive `store_name_versions` field holds the same result. Synthetic names only; not checked
 against a real NixOS closure. With an alternate root,

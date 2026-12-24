@@ -106,7 +106,8 @@ class OpkgTests(unittest.TestCase):
                 self.assertIs(opkg_version(key, self.root)["partial"], partial)
 
     def test_a_prerelease_is_not_the_release(self):
-        for version in ("13.2.86~rc1-r0", "13.2.86-rc1-r0", "13.2.86-rc-r0"):
+        for version in ("13.2.86~rc1-r0", "13.2.86-rc1-r0", "13.2.86-rc-r0", "13.2.86+rc1-r0", "13.2.86-0rc1-r0",
+                        "13.2.86-1beta2"):
             with self.subTest(version=version):
                 self.plant(stanza("cuda-cudart", version))
                 self.assert_unknown(reason="unrecognised version")
@@ -131,6 +132,28 @@ class OpkgTests(unittest.TestCase):
         (self.root / STATUS).unlink()
         os.symlink("nowhere", self.root / STATUS)
         self.assert_unknown(reason="leads nowhere")
+        (self.root / STATUS).unlink()
+        (self.root / STATUS).parent.rmdir()
+        os.symlink("nowhere", (self.root / STATUS).parent)
+        self.assert_unknown(reason="leads nowhere")
+
+    def test_a_database_cut_off_inside_a_line_is_unknown(self):
+        self.plant(stanza("busybox", "1.36.1-r0") + "\nPackage: cuda-cud")
+        self.assert_unknown(reason="cut off")
+
+    def test_other_text_may_be_utf_8(self):
+        self.plant(stanza("cuda-cudart", "13.2.86-1") + "Conffiles:\n /etc/caf\u00e9.conf 0123\n")
+        self.assertEqual(opkg_version("cuda", self.root)["value"], "13.2.86")
+
+    def test_one_inventory_reads_the_database_once(self):
+        from unittest.mock import patch
+        from egrit_preflight import opkg
+        from egrit_preflight.inventory import collect_inventory
+        for text in (META_TEGRA, "malformed\n"):
+            self.plant(text)
+            with patch.object(opkg, "_read", wraps=opkg._read) as read:
+                collect_inventory(MISSING, self.root)
+            self.assertEqual(read.call_count, 1)
 
     def test_an_empty_database_is_silent(self):
         self.plant(b"")
@@ -139,7 +162,8 @@ class OpkgTests(unittest.TestCase):
     def test_a_malformed_entry_anywhere_makes_the_database_unusable(self):
         good = stanza("cuda-cudart", "13.2.86-1")
         for bad in ("no field here\n", " continuation first\n", "Version: 1.0\nStatus: install ok installed\n",
-                    "Package: two words\n", "Package: a\nVersion: 1.0\n 2.0\n", "Package: a\nPackage: b\n"):
+                    "Package: two words\n", "Package: a\nVersion: 1.0\n 2.0\n", "Package: a\nPackage: b\n", "Package: a\n", "Package: a\nVersion: 1.0\n",
+                    "Package: a\nStatus: install ok installed\n"):
             with self.subTest(bad=bad):
                 self.plant(good + "\n" + bad)
                 self.assert_unknown()

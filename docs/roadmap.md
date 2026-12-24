@@ -2,6 +2,7 @@
 
 Last updated: 2026-12-23 (releases to v0.7.0 recorded; M5 added for update assessment, #268) · 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Five milestones, small issues, each with a measurable acceptance criterion. Status is the
 state of the development version, not a promise of dates.
+
 ## M1: Packaging and Developer Experience
 - [x] Installable with `pip install .`, stdlib only, console script `egrit-preflight`. *AC: clean venv install runs `--version` and `doctor` (done locally; CI job `clean-install`).*
 - [x] Consistent commands, `--json`, exit codes 0/1/2/3. *AC: documented in README; covered by `tests/test_cli_report.py`.*

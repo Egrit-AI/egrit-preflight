@@ -38,6 +38,7 @@ VERSION = re.compile(r"(?:[0-9]{1,6}:)?([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})(?:\+[0-
                      r"(?:-[0-9][0-9A-Za-z.+]{0,63}){0,2}(?:-r[0-9]{1,6}(?:\.[0-9]{1,6}){0,2})?")
 FIELD = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,63}):(.*)")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,254}")
+PRERELEASE = re.compile(r"(?<![A-Za-z])(?:rc|alpha|beta|pre|preview|dev)(?![A-Za-z])", re.IGNORECASE)
 EVIDENCE_FIELDS = {"package", "version", "status"}
 
 
@@ -49,9 +50,11 @@ def _read(root):
     """The status file's text, or None when there is no such file."""
     try:
         # A link may not lead out of an alternate root: that would read this machine's database as the target's.
-        text = safe.read_inside(root, STATUS, limit=MAX_STATUS_BYTES).decode("ascii")
+        text = safe.read_inside(root, STATUS, limit=MAX_STATUS_BYTES).decode("utf-8")
     except (FileNotFoundError, NotADirectoryError):
-        if os.path.islink(os.path.join(str(root), STATUS)):
+        parts = STATUS.split("/")
+        paths = [os.path.join(str(root), *parts[:count]) for count in range(1, len(parts) + 1)]
+        if any(os.path.islink(path) and not os.path.exists(path) for path in paths):
             raise _Unusable("the opkg status file is a link that leads nowhere")
         return None
     except PermissionError:
@@ -60,13 +63,15 @@ def _read(root):
         raise _Unusable("the opkg status file could not be read")
     except ValueError:
         raise _Unusable("the opkg status file is malformed")
-    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)", text):
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)", text):
         raise _Unusable("the opkg status file is malformed")
+    if text and not text.endswith("\n"):
+        raise _Unusable("the opkg status file is cut off")
     return text.replace("\r\n", "\n")
 
 
 def _stanzas(text):
-    """The evidence fields of each package entry. Any malformed entry makes the whole database unusable."""
+    """The evidence fields of each runtime package's entry. Any malformed entry makes the whole database unusable."""
     blocks = re.split(r"\n[ \t]*\n", text)
     if len(blocks) > MAX_STANZAS:
         raise _Unusable("the opkg status file has too many entries")
@@ -74,7 +79,7 @@ def _stanzas(text):
     for block in blocks:
         fields, last = {}, None
         for line in block.split("\n"):
-            if not line.strip():
+            if not line.strip(" \t"):
                 continue
             if line[0] in " \t":
                 # A continuation belongs to a field before it, and no evidence field has one.
@@ -88,12 +93,15 @@ def _stanzas(text):
             if last in EVIDENCE_FIELDS:
                 if last in fields:
                     raise _Unusable("an opkg package entry repeats a field")
-                fields[last] = match.group(2).strip()
+                fields[last] = match.group(2).strip(" \t")
         if last is None:
             continue
-        if not NAME.fullmatch(fields.get("package", "")):
+        status = STATUS_LINE.fullmatch(fields.get("status", ""))
+        if (not NAME.fullmatch(fields.get("package", "")) or "status" not in fields
+                or ("version" not in fields and not (status and status.group(1) in NOT_INSTALLED))):
             raise _Unusable("the opkg status file is malformed")
-        entries.append(fields)
+        if any(pattern.fullmatch(fields["package"]) for pattern in PACKAGES.values()):
+            entries.append(fields)
     return entries
 
 
@@ -113,7 +121,7 @@ def _version(key, entries):
         if not status or status.group(1) != "installed":
             raise _Unusable("a runtime package is not recorded as fully installed by opkg")
         match = VERSION.fullmatch(fields.get("version", ""))
-        if not match:
+        if not match or PRERELEASE.search(fields["version"]):
             raise _Unusable("an installed runtime package has an unrecognised version in the opkg status file")
         stated = [int(part) for part in named.groups() if part is not None]
         if [int(part) for part in match.group(1).split(".")][:len(stated)] != stated:
@@ -124,13 +132,30 @@ def _version(key, entries):
     return next(iter(versions), None)
 
 
-def opkg_version(key, root=Path("/")):
+class OpkgStatus:
+    """One root's opkg status file, read and parsed at most once however many runtimes are asked for."""
+
+    def __init__(self, root=Path("/")):
+        self.root, self._entries, self._problem = root, None, None
+
+    def entries(self):
+        if self._entries is None and self._problem is None:
+            try:
+                text = _read(self.root)
+                self._entries = [] if text is None else _stanzas(text)
+            except _Unusable as exc:
+                self._problem = str(exc)
+        if self._problem is not None:
+            raise _Unusable(self._problem)
+        return self._entries
+
+
+def opkg_version(key, root=Path("/"), database=None):
     """One runtime's version as an inventory fact from the opkg status file: known, or unknown with the reason.
 
     None, for the caller to try its next source, only when there is no database or it names no installed package."""
     try:
-        text = _read(root)
-        value = None if text is None else _version(key, _stanzas(text))
+        value = _version(key, (database or OpkgStatus(root)).entries())
     except _Unusable as exc:
         return {"value": None, "source": SOURCE, "status": "unknown", "reason": f"{ABSENT}; {exc}"}
     if value is None:

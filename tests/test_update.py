@@ -172,11 +172,14 @@ OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-ima
 
 
 def clients(config="observed", largest=2, declared=True, state="observed", slots=2, bootable=2, alternatives=1,
-            version=2, detected=("rauc",), **extra):
+            version=2, detected=("rauc",), container=False, **extra):
     rauc = {"config": config, "slots": slots, "bootable_slots": bootable, "largest_bootable_class": largest,
             "booted_slot": {"state": state, "declared_in_config": declared, "alternatives": alternatives}, **extra}
-    return json.dumps({"update_clients": {"schema_version": version, "detected": detected,
-                                          "clients": {"rauc": rauc}}}).encode("utf-8")
+    section = {"schema_version": version, "scope": "fixture", "detected": detected,
+               "clients": {"rauc": rauc, "swupdate": dict.fromkeys(("sw_versions", "hwrevision", "config"), "missing"),
+                           "mender": dict.fromkeys(("artifact_info", "config", "device_type"), "missing")}}
+    return json.dumps({"inventory": {"facts": {"container": {"value": container}}},
+                       "update_clients": section}).encode("utf-8")
 
 
 class YoctoUpdateTests(unittest.TestCase):
@@ -222,6 +225,8 @@ class YoctoUpdateTests(unittest.TestCase):
                         # Another version of the record, or one that does not agree with itself.
                         dict(version=1), dict(version=3), dict(version=True), dict(version="2"), dict(version=None),
                         dict(detected=()), dict(detected=None), dict(unexpected=1),
+                        dict(detected=("mender", "rauc")), dict(detected=("rauc", "rauc")),
+                        dict(container=True), dict(container=None), dict(container=0),
                         dict(slots=None), dict(slots=1), dict(slots=0), dict(slots=-2), dict(slots=True), dict(slots=2.0),
                         dict(slots="2"), dict(slots=65, bootable=2), dict(slots=10**30, bootable=10**30, largest=10**30),
                         dict(bootable=None), dict(bootable=1), dict(bootable=3), dict(largest=3), dict(largest=2, bootable=1),
@@ -231,15 +236,19 @@ class YoctoUpdateTests(unittest.TestCase):
                 self.assertEqual(rollback(clients(**changed)), o.UNKNOWN)
         self.assertEqual(rollback(json.dumps({"update_clients": {"clients": {}}}).encode()), o.UNKNOWN)
         record = json.loads(clients())
-        for lost in ("schema_version", "detected"):
-            with self.subTest(lost=lost):
-                partial = {k: v for k, v in record["update_clients"].items() if k != lost}
-                self.assertEqual(rollback(json.dumps({"update_clients": partial}).encode()), o.UNKNOWN)
-        rauc = record["update_clients"]["clients"]["rauc"]
-        for lost in list(rauc):
-            with self.subTest(lost=lost):
-                partial = dict(record["update_clients"], clients={"rauc": {k: v for k, v in rauc.items() if k != lost}})
-                self.assertEqual(rollback(json.dumps({"update_clients": partial}).encode()), o.UNKNOWN)
+        section = record["update_clients"]
+        for holder in (record, section, section["clients"], section["clients"]["rauc"],
+                       section["clients"]["rauc"]["booted_slot"], section["clients"]["swupdate"]):
+            for lost in list(holder):
+                if holder is record and lost == "update_clients" or holder is section and lost == "clients":
+                    continue  # Refused as not such a record, tested above.
+                with self.subTest(lost=lost):
+                    kept = holder.pop(lost)
+                    self.assertEqual(rollback(json.dumps(record).encode()), o.UNKNOWN)
+                    holder[lost] = kept
+        self.assertEqual(rollback(json.dumps(record).encode()), o.PASS)
+        section["clients"]["mender"]["config"] = "private"
+        self.assertEqual(rollback(json.dumps(record).encode()), o.UNKNOWN)
         result = update.assess(OLD_MANIFEST, OLD_MANIFEST, clients())
         self.assertEqual(validate(result, SCHEMA), [])
         self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)

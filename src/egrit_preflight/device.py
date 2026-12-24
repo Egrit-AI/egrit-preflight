@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import safe
 from .libversions import ABSENT, library_version
-from .opkg import opkg_version
+from .opkg import OpkgStatus, opkg_version
 from .runner import run
 
 
@@ -94,7 +94,7 @@ def package_version(runner, pattern):
             "reason": None if value is not None else "no installed version or multiple installed versions"}
 
 
-def runtime_version(runner, key, root=Path("/")):
+def runtime_version(runner, key, root=Path("/"), database=None):
     """The package record's version; only where dpkg-query is not present, an opkg status record, then what the
     library or CUDA files state."""
     fact = package_version(runner, LIBRARY_PACKAGES[key])
@@ -102,7 +102,7 @@ def runtime_version(runner, key, root=Path("/")):
         return fact
     # An opkg package record (#268) before a library file name. A denied, malformed or conflicting database is an
     # unknown fact of its own and ends the search.
-    return opkg_version(key, root) or library_version(key, root)
+    return opkg_version(key, root, database) or library_version(key, root)
 
 
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
@@ -123,7 +123,8 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     # The CUDA runtime and TensorRT library package versions (#123), so `image --target` can compare them. The record
     # stays declared: image grades a target's runtimes as declared values, at major version.
     if runtime_facts is None:
-        runtime_facts = {key: runtime_version(runner, key) for key in RUNTIME_PACKAGES}
+        database = OpkgStatus()
+        runtime_facts = {key: runtime_version(runner, key, database=database) for key in RUNTIME_PACKAGES}
     return {"name": "Local software inventory", "status": "declared",
             "architecture": platform.machine() or None,
             "software": {"jetpack": jetpack, "jetson_linux": l4t},

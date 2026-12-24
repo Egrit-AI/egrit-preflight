@@ -10,6 +10,7 @@ nothing is installed: other folders, such as the Nix store, are not searched.
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 from . import safe
@@ -36,12 +37,18 @@ class _Unreadable(Exception):
 
 
 def _inside(root, path):
-    """The real folder, or None when it is missing or a link leads out of an alternate root."""
+    """The real folder, or None when it is missing or a link leads out of an alternate root. One that cannot be
+    looked at is not missing."""
     real = os.path.realpath(path)
     base = os.path.realpath(root)
     if base != "/" and os.path.commonpath([base, real]) != base:
         return None
-    return real if os.path.isdir(real) else None
+    try:
+        return real if stat.S_ISDIR(os.stat(real).st_mode) else None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        raise _Unreadable("a searched folder could not be read") from exc
 
 
 def _entries(folder):

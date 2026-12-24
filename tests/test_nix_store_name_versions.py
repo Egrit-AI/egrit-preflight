@@ -59,6 +59,26 @@ class StoreNameVersionTests(unittest.TestCase):
                 got = store_name_versions([runtime, store(name, "b")])["tensorrt"]
                 self.assertEqual(got, {"state": state, "value": "10.3.0.30" if state == "single" else None})
 
+    def test_a_cuda_release_prefix_must_agree_with_the_cudart_version(self):
+        for name, value in (("cuda12.6-cuda_cudart-13.2.86", None), ("cuda12.6-cuda_cudart-12.60.1", None),
+                            ("cuda12.6-cuda_cudart-12.6.77", "12.6.77"), ("cuda12.6-cuda_cudart-12.6.77-lib", "12.6.77")):
+            with self.subTest(name=name):
+                self.assertEqual(store_name_versions([store(name)])["cuda"]["value"], value)
+        got = store_name_versions([store("cuda_cudart-13.2.86"), store("cuda12.6-cuda_cudart-13.2.86", "b")])
+        self.assertEqual(got["cuda"], {"state": "conflicting", "value": None})
+
+    def test_a_referenced_path_can_contradict_but_not_supply_a_version(self):
+        listed, other = store("tensorrt-10.3.0.30-lib"), store("tensorrt-11.0.0.1-lib", "b")
+        for path, reference, expected in (
+                (listed, other, {"state": "conflicting", "value": None}),
+                (listed, store("tensorrt-10.3.0.30", "b"), {"state": "single", "value": "10.3.0.30"}),
+                (store("glibc-2.40"), other, {"state": "none", "value": None})):
+            with self.subTest(path=path, reference=reference), tempfile.TemporaryDirectory() as directory:
+                export = Path(directory) / "closure.json"
+                export.write_text(json.dumps({path: {"references": [reference], "narSize": 1}}))
+                receipt = inspect_closure_paths(str(export), root=Path(directory))
+                self.assertEqual(receipt["store_name_versions"]["tensorrt"], expected)
+
     def test_receipt_carries_versions_for_both_formats_and_none_on_refusal(self):
         paths = [store("cuda_cudart-12.6.68"), store("tensorrt-10.3.0.30", "b")]
         with tempfile.TemporaryDirectory() as directory:

@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from egrit_preflight import outcomes as o, update
 from egrit_preflight.inventory import collect_inventory
-from egrit_preflight.update_client import collect_update_clients, shows_second_slot
+from egrit_preflight.update_client import collect_update_clients
 from tests.fakes import FakeRunner
 from egrit_preflight.runner import CmdResult
 
@@ -33,6 +34,7 @@ parent=rootfs.0
 """
 
 
+REGION = "type=boot-gpt-switch\nregion-start=0\nregion-size=4M\n"
 SYSTEM = "[system]\ncompatible=x\nbootloader=uboot\n"
 
 
@@ -115,13 +117,26 @@ class UpdateClientTests(unittest.TestCase):
     def second_slot(self, config, booted="A"):
         self.plant("/etc/rauc/system.conf", config)
         self.plant("/proc/cmdline", f"rauc.slot={booted}\n")
-        return shows_second_slot(collect_update_clients(self.root))
+        # The whole path: planted files, a collected inventory, its JSON, the assessment.
+        runner = FakeRunner([((), CmdResult([], 127, not_found=True))])
+        record = json.dumps(collect_inventory(runner=runner, root=self.root)).encode()
+        checks = update.assess(b"a b 1\n", b"a b 1\n", record)["checks"]
+        outcome, = [check["outcome"] for check in checks if check["id"] == "update.rollback"]
+        self.assertIn(outcome, (o.PASS, o.UNKNOWN))
+        return outcome == o.PASS
 
     def test_second_slot_in_the_booted_class(self):
         a, b = slot("rootfs.0", "A"), slot("rootfs.1", "B")
         self.assertTrue(self.second_slot(AB))
         self.assertTrue(self.second_slot(SYSTEM + a + b), "type may be omitted: RAUC's default is raw")
         self.assertTrue(self.second_slot(SYSTEM + slot("rootfs.0", "A", extra="readonly=true\n") + b))
+        for bootloader in ("barebox", "grub", "efi"):
+            self.assertTrue(self.second_slot((SYSTEM + a + b).replace("uboot", bootloader)), bootloader)
+        self.assertTrue(self.second_slot((SYSTEM + a + b).replace("uboot", "custom")
+                                         + "[handlers]\nbootloader-custom-backend=/usr/lib/backend.sh\n"))
+        self.assertTrue(self.second_slot(SYSTEM + a + b + slot("boot.0", device="/dev/d", extra=REGION)
+                                         + slot("boot.1", device="/dev/d", extra=REGION.replace("start=0", "start=8M"))))
+        self.assertTrue(self.second_slot("# caf\u00e9\n" + SYSTEM + a + b + "description=caf\u00e9\n"))
         for name, config, booted in (
                 ("booted recovery slot stands alone", AB + slot("recovery.0", "R"), "R"),
                 ("the other slot is read-only", SYSTEM + a + slot("rootfs.1", "B", extra="readonly=true\n"), "A"),
@@ -139,6 +154,16 @@ class UpdateClientTests(unittest.TestCase):
                 ("same device", SYSTEM + a + slot("rootfs.1", "B", "/dev/rootfs.0")),
                 ("same device, other spelling", SYSTEM + a + slot("rootfs.1", "B", "//dev/x/../rootfs.0")),
                 ("missing device", SYSTEM + a + "[slot.rootfs.1]\nbootname=B\n"),
+                ("device shared with a child of the booted slot",
+                 SYSTEM + a + b + slot("app.0", device="/dev/rootfs.1", extra="parent=rootfs.0\n")),
+                ("device shared with a data slot", SYSTEM + a + b + slot("data.0", device="/dev/rootfs.1")),
+                ("device shared with a region", SYSTEM + a + b + slot("boot.0", device="/dev/rootfs.1", extra=REGION)),
+                ("one region twice", SYSTEM + a + b + slot("boot.0", device="/dev/d", extra=REGION)
+                 + slot("boot.1", device="/dev/d", extra=REGION)),
+                ("region without its bounds", SYSTEM + a + b + slot("boot.0", extra="type=boot-gpt-switch\n")),
+                ("unknown bootloader", (SYSTEM + a + b).replace("uboot", "nonsense")),
+                ("custom bootloader without a handler", (SYSTEM + a + b).replace("uboot", "custom")),
+                ("misspelt key", SYSTEM + a + b + "raedonly=true\n"),
                 ("empty device", SYSTEM + a + b.replace("/dev/rootfs.1", "")),
                 ("relative device", SYSTEM + a + slot("rootfs.1", "B", "sda2")),
                 ("device twice", SYSTEM + a + b + "device=/dev/other\n"),
@@ -162,6 +187,24 @@ class UpdateClientTests(unittest.TestCase):
                 self.assertEqual((got["config"], got["slots"], got["booted_slot"]["alternatives"]),
                                  ("ambiguous", None, None))
 
+    def test_root_device_may_not_contradict_the_booted_slot(self):
+        config = (SYSTEM + slot("rootfs.0", "A", "/dev/disk/by-partlabel/a")
+                  + slot("rootfs.1", "B", "/dev/disk/by-partlabel/b"))
+        for root in ("root=/dev/disk/by-partlabel/b", "root=PARTLABEL=b", "root=//dev/disk/by-partlabel/./b",
+                     "systemd.verity_root_data=PARTLABEL=b"):
+            with self.subTest(root=root):
+                self.assertFalse(self.second_slot(config, "A " + root))
+                self.assertEqual(self.rauc()["booted_slot"],
+                                 {"state": "ambiguous", "declared_in_config": None, "alternatives": None})
+        for root in ("root=PARTLABEL=a", "root=/dev/disk/by-partlabel/a", "root=/dev/dm-0", "root=UUID=b", "root=b"):
+            with self.subTest(root=root):
+                self.assertTrue(self.second_slot(config, "A " + root))
+
+    def test_container_evidence_is_not_the_boards(self):
+        self.assertTrue(self.second_slot(AB))
+        self.plant("/.dockerenv", "")
+        self.assertFalse(self.second_slot(AB))
+
     def test_a_system_booted_from_outside_its_slots(self):
         for extra in ("rauc.external", "root=/dev/nfs"):
             self.assertFalse(self.second_slot(AB, "A " + extra))
@@ -170,6 +213,7 @@ class UpdateClientTests(unittest.TestCase):
     def test_malformed_and_non_regular_files(self):
         self.plant("/etc/rauc/system.conf", b"[slot.rootfs.0]\n\x1b[31m\n")
         self.assertEqual(self.rauc()["config"], "malformed")
+        self.assertEqual(collect_update_clients(self.root)["detected"], ["rauc"])
         (self.root / "etc/sw-versions").mkdir(parents=True)
         self.assertEqual(collect_update_clients(self.root)["clients"]["swupdate"]["sw_versions"], "error")
 

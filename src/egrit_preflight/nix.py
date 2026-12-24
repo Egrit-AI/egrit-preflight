@@ -46,7 +46,7 @@ STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0
 _STORE_VERSION = r"([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})"
 _STORE_PACKAGES = {"cuda": "cuda_cudart", "tensorrt": "tensorrt"}
 STORE_RUNTIME_NAMES = {
-    key: re.compile(r"(?:cuda[0-9]{1,3}\.[0-9]{1,3}-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
+    key: re.compile(r"(?:cuda([0-9]{1,3}\.[0-9]{1,3})-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
     for key, pname in _STORE_PACKAGES.items()}
 # Anything else that ends in the package's name and a number never gives a version, but can contradict one:
 # another output, bindings under another prefix, or a pre-release.
@@ -403,16 +403,23 @@ def _reference_receipt(infos):
     return receipt
 
 
-def store_name_versions(paths):
-    """Per runtime, the one version the listed runtime outputs' names state, or why there is not exactly one."""
+def store_name_versions(paths, referenced=()):
+    """Per runtime, the one version the listed runtime outputs' names state, or why there is not exactly one.
+
+    A path that is only `referenced` is not in the export: it can contradict a version but not supply one."""
+    listed = set(paths)
     result = {}
     for key, runtime in STORE_RUNTIME_NAMES.items():
         stated, related = set(), set()
-        for path in paths:
+        for path in listed.union(referenced):
             name = path[len("/nix/store/") + 33:]
             match = runtime.fullmatch(name)
             if match:
-                stated.add(match.group(1))
+                release, version = match.groups()
+                # The cudart version starts with the CUDA release in its own prefix. TensorRT's is unrelated to it.
+                if key == "cuda" and release is not None and release.split(".") != version.split(".")[:2]:
+                    version = None
+                (stated if version is not None and path in listed else related).add(version)
                 continue
             match = STORE_RELATED_NAMES[key].fullmatch(name)
             if match:
@@ -444,7 +451,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     except (OSError, ValueError):
         return dict(receipt, state="error", reason="cannot read bounded local regular file")
     receipt["sha256"] = hashlib.sha256(raw).hexdigest()
-    references = None
+    references, referenced = None, set()
     if raw.lstrip(b" \t\r\n")[:1] in (b"[", b"{"):
         receipt.update(scope="declared-path-info-export-static-presence", format="nix-path-info-json")
         infos = _parse_path_info(raw)
@@ -452,6 +459,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
             return dict(receipt, state="error", reason="unrecognised, invalid or over-limit path-info export")
         lines = list(infos)
         references = _reference_receipt(infos)
+        referenced.update(ref for info in infos.values() for ref in info["references"])
     else:
         receipt["format"] = "path-list"
         try:
@@ -503,7 +511,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
         state = "unknown"
         reason = "declared closure sizes disagree with the listed path sizes"
     return dict(receipt, state=state, entries=entries, references=references, reason=reason,
-                store_name_versions=store_name_versions(lines))
+                store_name_versions=store_name_versions(lines, referenced))
 
 
 def _filesystem_space(fd):

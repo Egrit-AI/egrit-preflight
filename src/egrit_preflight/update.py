@@ -161,11 +161,17 @@ def parse_inventory(raw, what):
 
 
 def parse_update_clients(raw, what):
-    """The update-client evidence of a saved `device --inventory --json` record."""
-    section = _get(_load_record(raw, what), "update_clients")
+    """The update-client evidence of a saved `device --inventory --json` record, and whether it was not a container.
+
+    In a container the configuration can be the container's while the kernel command line is the host's."""
+    record = _load_record(raw, what)
+    section = _get(record, "update_clients")
     if not isinstance(_get(section, "clients"), dict):
         raise Refused(f"{what}: not a 'device --inventory --json' record with update-client evidence")
-    return section
+    # The two fields are written together; a record in which they disagree does not show where it was taken.
+    outside = (_get(record, "inventory", "facts", "container", "value") is False
+               and _get(record, "inventory", "context") == "unestablished")
+    return section, outside
 
 
 def _layers(names):
@@ -323,7 +329,7 @@ def _yocto_checks(clients):
     if clients is None:
         checks.append(o.check("update.rollback", o.UNKNOWN, "No inventory was supplied.",
                               remediation=NEEDS_INVENTORY))
-    elif update_client.shows_second_slot(clients):
+    elif clients[1] and update_client.shows_second_slot(clients[0]):
         checks.append(o.check("update.rollback", o.PASS,
                               "The inventory shows a RAUC configuration with a second bootable slot in the "
                               "booted slot's class.", evidence=o.DECLARED,
@@ -332,7 +338,8 @@ def _yocto_checks(clients):
     else:
         checks.append(o.check("update.rollback", o.UNKNOWN,
                               "The inventory does not show a RAUC configuration with a second bootable slot "
-                              "in the booted slot's class, or its evidence is incomplete or inconsistent.",
+                              "in the booted slot's class, or its evidence is incomplete, "
+                              "inconsistent or not shown to be from outside a container.",
                               detail="SWUpdate and Mender markers are recorded in the inventory, but their slot "
                                      "layout is not read."))
     return checks

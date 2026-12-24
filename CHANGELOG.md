@@ -17,7 +17,8 @@ repository; entries after it refer to this repository.
   line names a declared slot with a bootable alternative in its own class. No client is run and no slot or artifact name is kept. `update --inventory` now accepts
   an inventory with image manifests and uses this for `update.rollback`; before, an inventory with manifests was
   refused. Planted files only; file locations are not checked against a board.
-- `device --inventory --nix-closure`: where no other source names the CUDA or TensorRT stack layer, the one version
+- `device --inventory --nix-closure`: where `dpkg-query` is not present and no other
+  source names the CUDA or TensorRT stack layer, the one version
   the supplied closure's store names state is taken as `declared`, `basis` `nix-store-name` (#268). This changes a
   recorded rule, dated 2026-12-23 in the README: before it, no layer came from a Nix store name. Additive
   `store_name_versions` on the closure receipt. Only the runtime outputs' names count. A known layer, or one whose own
