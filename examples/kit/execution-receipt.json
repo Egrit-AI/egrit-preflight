@@ -1,0 +1,20 @@
+{
+  "format": "egrit-preflight.execution-receipt/1",
+  "recorded_at": "2026-12-24T09:00:00Z",
+  "architecture": "x86_64",
+  "workload": {
+    "kind": "nix-path-info",
+    "sha256": "5c0b3e7fff61917fbb49a9a7b4400bdea09ddc80dd76a897531b02106a291661"
+  },
+  "isolation": {
+    "separate_network_namespace": true,
+    "non_loopback_interfaces": 0,
+    "ipv4_routes": 0,
+    "ipv6_routes": null,
+    "outbound_probe": "network-unreachable"
+  },
+  "execution": {
+    "started_after_isolation_recorded": true,
+    "exit_code": 0
+  }
+}

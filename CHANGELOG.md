@@ -5,6 +5,13 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- New `receipt` command (#268): an offline assessment of a record that somebody made when they ran a workload with
+  networking denied. It reads Preflight's own `egrit-preflight.execution-receipt/1` and gives
+  `egrit-preflight.execution-receipt-assessment/1`: whether the receipt records network denial, whether it records
+  exit code 0, and whether a supplied file has the SHA-256 it names. A fact that is not recorded is `UNKNOWN`. Every
+  met check is `declared`, `execution_verified` stays false, and nothing is run. The board kit has a `receipt` block.
+  Synthetic receipts only.
+
 ## 0.8.0 (2026-12-24)
 
 - `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,

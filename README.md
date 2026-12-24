@@ -233,6 +233,8 @@ what each outcome and exit code means (0.8.0 produces `pipeline-assessment/3`; 0
 How `update` assesses a NixOS or Yocto update offline before it is delivered, from two Nix path-info exports or two
 image manifests and an optional saved inventory, and what each check does not establish (from 0.8.0; not
 in the 0.7.0 wheel): [docs/update.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/update.md).
+How `receipt` assesses a record of a workload that somebody ran with networking denied, offline and as a declaration
+only (not in the 0.8.0 wheel): [docs/receipt.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/receipt.md).
 What `image` establishes about an NVIDIA L4T image from its registry, and what it does not, with a real run:
 [docs/l4t-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/l4t-example.md).
 The same kind of run with `--target` set, showing what a target record adds: [docs/target-example.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/target-example.md).

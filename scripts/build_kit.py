@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ("workload.json", "sample-pack.json", "test-trust-roots.json", "build-record.template.json",
           "pinned-references.json", "update-current.json", "update-candidate.json", "update-inventory-before.json",
+          "execution-receipt.json",
           "README.md")
 
 

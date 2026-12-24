@@ -41,6 +41,8 @@ class UpdateSamples(unittest.TestCase):
         for kit_name, source in (("update-current.json", "current.json"), ("update-candidate.json", "candidate.json"),
                                  ("update-inventory-before.json", "inventory-before.json")):
             self.assertEqual((KIT / kit_name).read_bytes(), (ROOT / "examples/update" / source).read_bytes(), kit_name)
+        self.assertEqual((KIT / "execution-receipt.json").read_bytes(),
+                         (ROOT / "examples/receipt/receipt.json").read_bytes())
 
 
 class EveryCommandHasABlock(unittest.TestCase):

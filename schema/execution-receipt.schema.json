@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "egrit-preflight.execution-receipt/1",
+  "type": "object",
+  "required": [
+    "format",
+    "recorded_at",
+    "architecture",
+    "workload",
+    "isolation",
+    "execution"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "egrit-preflight.execution-receipt/1"
+    },
+    "recorded_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$(?![\\s\\S])"
+    },
+    "architecture": {
+      "enum": [
+        "aarch64",
+        "x86_64"
+      ]
+    },
+    "workload": {
+      "type": "object",
+      "required": [
+        "kind",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "nix-path-info",
+            "oci-image-archive",
+            "source-archive"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+        }
+      }
+    },
+    "isolation": {
+      "type": "object",
+      "required": [
+        "separate_network_namespace",
+        "non_loopback_interfaces",
+        "ipv4_routes",
+        "ipv6_routes",
+        "outbound_probe"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "separate_network_namespace": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "non_loopback_interfaces": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "ipv4_routes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "ipv6_routes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "outbound_probe": {
+          "enum": [
+            "network-unreachable",
+            "timed-out",
+            "refused",
+            "connected",
+            null
+          ]
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": [
+        "started_after_isolation_recorded",
+        "exit_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "started_after_isolation_recorded": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    }
+  }
+}

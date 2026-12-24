@@ -392,6 +392,9 @@ block pipeline 30 help:pipeline:--allow-unresolved -- "${P[@]}" pipeline --workl
 block update 30 help:update:--from,file:"$INPUTS/update-current.json" -- "${P[@]}" update \
   --from "$INPUTS/update-current.json" --to "$INPUTS/update-candidate.json" \
   --inventory "$INPUTS/update-inventory-before.json"
+# `receipt` assesses a synthetic record of a network-denied run. It runs no workload.
+block receipt 10 help:receipt:--workload,file:"$INPUTS/execution-receipt.json" -- "${P[@]}" receipt \
+  "$INPUTS/execution-receipt.json" --workload "$INPUTS/update-candidate.json"
 # `report` runs doctor and writes one report; with no Docker daemon its overall result is UNKNOWN, which is recorded.
 note_created "$OUT/report.json"
 block report 120 any -- "${P[@]}" report -o "$OUT/report.json"

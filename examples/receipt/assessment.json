@@ -1,0 +1,42 @@
+{
+  "format": "egrit-preflight.execution-receipt-assessment/1",
+  "receipt": {
+    "sha256": "f12e80aa7d868a697e1106346e2bb84f6f791536b4bfc79b7d46ff143a2cbd0c",
+    "recorded_at": "2026-12-24T09:00:00Z",
+    "architecture": "x86_64",
+    "workload_kind": "nix-path-info"
+  },
+  "workload_file_sha256": "5c0b3e7fff61917fbb49a9a7b4400bdea09ddc80dd76a897531b02106a291661",
+  "checks": [
+    {
+      "id": "receipt.network_denied",
+      "outcome": "UNKNOWN",
+      "summary": "The receipt does not record ipv6_routes.",
+      "evidence": "none"
+    },
+    {
+      "id": "receipt.completed",
+      "outcome": "PASS",
+      "summary": "The receipt records exit code 0.",
+      "evidence": "declared",
+      "detail": "It does not show that the output was correct."
+    },
+    {
+      "id": "receipt.workload",
+      "outcome": "PASS",
+      "summary": "The supplied file's SHA-256 is the one the receipt names.",
+      "evidence": "declared",
+      "detail": "It does not show that this file is what ran."
+    }
+  ],
+  "overall": "UNKNOWN",
+  "execution_verified": false,
+  "hardware_verified": false,
+  "limitations": [
+    "The receipt is a declaration by whoever ran the workload. It is not signed or authenticated, and nothing in it was observed by this tool.",
+    "A network namespace shares the machine's kernel and disk. It is not a separate host or a physical air gap.",
+    "The isolation is what was recorded before the workload started; it does not show what the workload did.",
+    "An exit code of 0 does not show that the workload's output was correct.",
+    "An aarch64 run is not a Jetson result, and no GPU was checked."
+  ]
+}

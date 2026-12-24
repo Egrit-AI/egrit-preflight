@@ -191,6 +191,7 @@ output. A test runs every command where nothing can run and fails if a command s
 | `validate` | none: [offline evidence validation](evidence-validation.md) returns a validity verdict, not the outcomes in the retained evidence | 0 for valid evidence structure; 1 for invalid evidence; 2 for unreadable input or usage |
 | `pipeline` | none: the JSON report gives a static comparison decision | 0 for a static match, 1 for reject, 2 for input or usage errors and for a document refused for a broken pin or binding (no assessment), 3 for unresolved (0 with `--allow-unresolved`, unless `--strict` is also given) |
 | `update` | `PASS`, `FAIL`, `UNKNOWN`, `REQUIRES_HARDWARE` (in its own format, [update assessment](update.md), not report version 1) | 0, 1; 3 with `--strict`; 2 for a refused input (no assessment) |
+| `receipt` | `PASS`, `FAIL`, `UNKNOWN` (in its own format, [execution receipt](receipt.md), not report version 1) | 0, 1; 3 with `--strict`; 2 for a refused input (no assessment) |
 | `assess` | none: its own format has a decision and lower-case comparison words (`match`, `mismatch`, `unknown`); they are not these outcomes and are not renamed here | 0; 1 for `reject` |
 
 Among commands that run checks, `gpu-probe` has a special exit rule: it exits 0 only when the probe

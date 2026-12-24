@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, report as reportmod, safe, smoke as smokemod
-from . import assessment, engine, pipeline, update
+from . import assessment, engine, pipeline, receipt, update
 from . import capture as capturemod
 from . import catalogue
 from . import envid
@@ -101,7 +101,7 @@ def build_parser():
         description="Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development. "
                     "Local only: no account, no telemetry. A pass here is not Jetson, CUDA or TensorRT compatibility.")
     p.add_argument("--version", action="version", version=f"egrit-preflight {__version__}")
-    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline,update}")
+    sub = p.add_subparsers(dest="command", required=True, metavar="{doctor,device,gpu-probe,engine,target,pack,verify,validate,image,smoke,report,capture,assess,pipeline,update,receipt}")
 
     def common(sp, image_required=False):
         sp.add_argument("--json", action="store_true", help="print the machine-readable report")
@@ -152,6 +152,13 @@ def build_parser():
     up.add_argument("--after", metavar="FILE",
                     help="a saved 'device --inventory --json' record taken after the update was applied (Nix)")
     up.add_argument("--strict", action="store_true", help="exit 3 if nothing failed but something is UNKNOWN")
+
+    rc = sub.add_parser("receipt", help="assess offline a receipt for a workload run with networking denied "
+                                        "(JSON output; nothing is run)")
+    rc.add_argument("receipt", metavar="FILE", help="the receipt (egrit-preflight.execution-receipt/1)")
+    rc.add_argument("--workload", metavar="FILE",
+                    help="the exact workload file the receipt is about; it is only hashed")
+    rc.add_argument("--strict", action="store_true", help="exit 3 if nothing failed but something is UNKNOWN")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
     device.add_argument("--container-readiness", action="store_true", help="inspect NVIDIA container prerequisites without executing a container")
@@ -842,6 +849,19 @@ def _run(args, out, err, hooks):
             result = update.assess_files(args.update_from, args.update_to, args.inventory, args.after)
         except update.Refused as exc:
             print(safe.clean(f"egrit-preflight update: {exc}; no assessment was produced."), file=err)
+            return 2
+        print(json.dumps(result, indent=2), file=out)
+        return _exit(result["checks"], args.strict)
+
+    if args.command == "receipt":
+        try:
+            raw = safe.read_small_file(args.receipt, limit=receipt.MAX_BYTES)
+            digest = (pipeline.digest_file(args.workload, max_bytes=receipt.WORKLOAD_MAX_BYTES)
+                      if args.workload else None)
+            result = receipt.assess(raw, digest and digest.partition(":")[2])
+        except (ValueError, OSError) as exc:
+            problem = _file_problem(exc) if isinstance(exc, OSError) else safe.clean(exc)
+            print(f"egrit-preflight receipt: {problem}; no assessment was produced.", file=err)
             return 2
         print(json.dumps(result, indent=2), file=out)
         return _exit(result["checks"], args.strict)

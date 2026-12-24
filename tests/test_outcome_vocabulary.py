@@ -53,6 +53,7 @@ def commands(scratch):
     manifest.write_bytes(b"busybox cortexa57 1.36.1-r0\n")
     return {
         "update": [["update", "--from", str(manifest), "--to", str(manifest)]],
+        "receipt": [["receipt", str(REPO / "examples" / "receipt" / "receipt.json")]],
         "pipeline": [["pipeline", "--workload", str(engine_file), "--config", str(config)]],
         "doctor": [["doctor"], ["doctor", "--json"]],
         "device": [["device"], ["device", "--inventory"], ["device", "--container-readiness"],
