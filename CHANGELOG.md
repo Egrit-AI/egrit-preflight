@@ -23,6 +23,11 @@ repository; entries after it refer to this repository.
   nothing. A grade never changes an outcome, the decision or the exit status: documents valid under 0.7.0 decide as
   before. Preflight runs no estimator and does not check what the declaration says. A 0.7.0 reader refuses a
   declaration that carries `provenance`. Synthetic inputs only.
+- `examples/public-accuracy/`: five scripts for an accuracy and repeat-build check of one public model on a board you
+  do not control, using public material only. An example, not part of the wheel or the board kit; it needs numpy and
+  the board's TensorRT bindings. Rehearsed off a Jetson; not run on a board.
+- `examples/public-accuracy/session/`: a prepared session for that check (the two policy files and the CPU reference
+  outputs), with `session.SHA256SUMS`. Nothing has been run against it.
 - Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
   paths), `version`, `target-list`, `pipeline`, `update`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
   fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.

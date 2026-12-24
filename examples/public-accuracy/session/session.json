@@ -1,0 +1,25 @@
+{
+  "builds": [],
+  "created": "2026-12-23T17:49:22.464178+00:00",
+  "inputs": {
+    "a6": {
+      "count": 100,
+      "sha256": "16cdfa5006482ba118e82a29971b2b59b2dc10bfa4ea9972aa107c3bb51f70c7"
+    },
+    "a7": {
+      "count": 20,
+      "sha256": "c1c18f79fa01eaadb961b1d62060ff9d98d0e3c9a862fcca08c0115a165e1e34"
+    }
+  },
+  "kind": "native-output-session",
+  "policies": {
+    "a6": "policies/a6-policy.json",
+    "a7": "policies/a7-policy.json"
+  },
+  "reference": {
+    "outputs_sha256": "c3773d94350e7ba38eeb0b810f9c76e7338c9cf41274ceccae00f96593818b92",
+    "path": "reference"
+  },
+  "runs": [],
+  "schema_version": 1
+}
