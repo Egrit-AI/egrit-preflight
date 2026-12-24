@@ -58,6 +58,18 @@ class LibraryVersionTests(Planted):
         self.assertIn(ABSENT, fact["reason"])
         self.assertNotIn("basis", fact)
 
+    def test_a_folder_that_cannot_be_looked_at_is_not_missing(self):
+        real = os.stat
+
+        def denied(path, *args, **kwargs):
+            if str(path).endswith("/usr/lib"):
+                raise PermissionError(path)
+            return real(path, *args, **kwargs)
+        with patch("egrit_preflight.libversions.os.stat", side_effect=denied):
+            fact = library_version("cuda", self.root)
+        self.assertIsNone(fact["value"])
+        self.assertIn("could not be read", fact["reason"])
+
     def test_yocto_layout_is_read_from_file_names_with_partial_versions_marked(self):
         self.yocto()
         for key, value, partial in (("cuda", "13.2.86", False), ("tensorrt", "11.4.1", True),

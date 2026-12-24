@@ -39,6 +39,24 @@ SYSTEM_GENERATION_RE = re.compile(r"system-([1-9][0-9]{0,9})-link")
 STORE_NAME_RE = re.compile(r"[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]{1,211}")
 
+# Runtime versions a supplied closure declares through its store names (#268). A name is a declaration by
+# whoever built the closure: nothing is opened, loaded or asked. nixpkgs names these packages
+# cuda<release>-<pname>-<version>, then -<output> for any output but the first (its buildRedist, read 2026-12-23).
+# Only the outputs that can hold the runtime library give a version: the first, and -lib.
+_STORE_VERSION = r"([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})"
+_STORE_PACKAGES = {"cuda": "cuda_cudart", "tensorrt": "tensorrt"}
+STORE_RUNTIME_NAMES = {
+    key: re.compile(r"(?:cuda[0-9]{1,3}\.[0-9]{1,3}-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
+    for key, pname in _STORE_PACKAGES.items()}
+CUDART_PREFIX = re.compile(r"cuda([0-9]{1,3}\.[0-9]{1,3})-cuda_cudart-")
+# Anything else that ends in the package's name and a number never gives a version, but can contradict one:
+# another output, bindings under another prefix, or a pre-release.
+_OTHER_OUTPUTS = r"(?:-(?:lib|bin|dev|include|static|stubs|samples|python|doc))?"
+STORE_RELATED_NAMES = {
+    key: re.compile(r"(?:[A-Za-z0-9+._]+-)*" + pname.replace("_", "[_-]") + r"-(?=[0-9])(?:" + _STORE_VERSION
+                    + _OTHER_OUTPUTS + r"|.*)")
+    for key, pname in _STORE_PACKAGES.items()}
+
 NIX_SEARCH_PATHS = (
     "/run/current-system/sw/bin/nix",
     "/nix/var/nix/profiles/default/bin/nix",
@@ -386,6 +404,33 @@ def _reference_receipt(infos):
     return receipt
 
 
+def store_name_versions(paths, referenced=()):
+    """Per runtime, the one version the listed runtime outputs' names state, or why there is not exactly one.
+
+    A path that is only `referenced` is not in the export: it can contradict a version but not supply one."""
+    listed = set(paths)
+    result = {}
+    for key, runtime in STORE_RUNTIME_NAMES.items():
+        stated, related = set(), set()
+        for path in listed.union(referenced):
+            name = path[len("/nix/store/") + 33:]
+            match = runtime.fullmatch(name)
+            supplies = match is not None and path in listed
+            match = match or STORE_RELATED_NAMES[key].fullmatch(name)
+            if not match:
+                continue
+            version = match.group(1)  # None where it is not a plain release.
+            prefix = CUDART_PREFIX.match(name)
+            # The cudart version starts with the CUDA release in its own prefix. TensorRT's is unrelated to it.
+            if prefix and version is not None and prefix.group(1).split(".") != version.split(".")[:2]:
+                version = None
+            (stated if supplies and version is not None else related).add(version)
+        single = len(stated) == 1 and related <= stated
+        result[key] = {"state": "single" if single else "conflicting" if stated else "none",
+                       "value": next(iter(stated)) if single else None}
+    return result
+
+
 def inspect_closure_paths(closure_path, root=Path("/")):
     """Compare a supplied list or path-info export of store identities with visible filesystem entries.
 
@@ -396,7 +441,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
         return None
     receipt = {"scope": "declared-path-list-static-presence", "format": None, "sha256": None,
                "state": "unknown", "reason": None, "entries": [], "references": None,
-               "closure_complete": None, "byte_identity_verified": False,
+               "store_name_versions": None, "closure_complete": None, "byte_identity_verified": False,
                "execution_verified": False}
     try:
         raw = safe.read_small_file(_local_input(closure_path), limit=EXPORT_MAX_BYTES)
@@ -407,7 +452,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     except (OSError, ValueError):
         return dict(receipt, state="error", reason="cannot read bounded local regular file")
     receipt["sha256"] = hashlib.sha256(raw).hexdigest()
-    references = None
+    references, referenced = None, set()
     if raw.lstrip(b" \t\r\n")[:1] in (b"[", b"{"):
         receipt.update(scope="declared-path-info-export-static-presence", format="nix-path-info-json")
         infos = _parse_path_info(raw)
@@ -415,6 +460,7 @@ def inspect_closure_paths(closure_path, root=Path("/")):
             return dict(receipt, state="error", reason="unrecognised, invalid or over-limit path-info export")
         lines = list(infos)
         references = _reference_receipt(infos)
+        referenced.update(ref for info in infos.values() for ref in info["references"])
     else:
         receipt["format"] = "path-list"
         try:
@@ -465,7 +511,8 @@ def inspect_closure_paths(closure_path, root=Path("/")):
     elif references is not None and references["closure_size_check"] == "inconsistent" and state == "observed":
         state = "unknown"
         reason = "declared closure sizes disagree with the listed path sizes"
-    return dict(receipt, state=state, entries=entries, references=references, reason=reason)
+    return dict(receipt, state=state, entries=entries, references=references, reason=reason,
+                store_name_versions=store_name_versions(lines, referenced))
 
 
 def _filesystem_space(fd):

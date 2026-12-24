@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Four milestones, small issues, each with a measurable acceptance criterion. Status is the
+Last updated: 2026-12-23 (releases to v0.7.0 recorded; M5 added for update assessment, #268) · 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Five milestones, small issues, each with a measurable acceptance criterion. Status is the
 state of the development version, not a promise of dates.
 
 ## M1: Packaging and Developer Experience
@@ -32,6 +32,17 @@ state of the development version, not a promise of dates.
 - [x] Release artifacts: wheel and sdist built in CI, tag `v0.1.0`, release notes stating the limitations. *AC: artifacts attached; verification.md updated from CI (done: `v0.1.0` tagged 2026-11-13 with its wheel and sdist attached, notes in [releases/v0.1.0.md](releases/v0.1.0.md); later `v0.2.0` and `v0.2.1`).*
 - [x] Branch protection on `main`: required CI checks, reviews. *AC: ruleset enabled.*
 
+## M5: Updates on NixOS and Yocto
+Tracked in #268. Preflight reports evidence about an update; it never fetches, stages or applies one.
+- [x] Offline `update` assessment from two Nix path-info exports and an optional saved inventory. *AC: [docs/update.md](update.md); own format `update-assessment/1` with a schema; synthetic exports tested in `tests/test_update.py` (merged 2026-12-23, #273).*
+- [x] Yocto image manifest delta with the same platform-layer check. *AC: space and rollback stay `UNKNOWN`; tested with synthetic manifests.*
+- [x] Stack versions on a board without a dpkg database, from a supplied Nix closure's store names or an opkg status file. *AC: each value names its basis; several versions stay unknown; planted files tested in `tests/test_nix_store_name_versions.py` and `tests/test_opkg.py`. An `rpm` database is not read.*
+- [x] Read-only update-client evidence on a Yocto board (RAUC, SWUpdate, Mender). *AC: markers and declared RAUC slots only; no client is run; `tests/test_update_client.py`. SWUpdate and Mender slot layouts are not read.*
+- [ ] Validate a network-denied execution receipt offline. *AC: needs the lab's receipt format; nothing is run.*
+- [ ] One `update` assessment against exports from a real NixOS Jetson, and one against real Yocto manifests. *AC: recorded in verification.md; needs hardware (#3).*
+
 The three gates in M4 (CI green, real ARM64 execution in CI, clean install in CI) passed before `v0.1.0` was tagged on
-2026-11-13. Releases since: `v0.2.0` (2026-11-29) and `v0.2.1` (2026-11-30), each with notes in [releases/](releases/)
-and on PyPI. The security review item above is still open: neither review so far was a human's.
+2026-11-13. Releases since, each with notes in [releases/](releases/): `v0.2.0` (2026-11-29), `v0.2.1` (2026-11-30),
+`v0.3.0` and `v0.4.0` (2026-12-04), `v0.5.0`, `v0.5.1` and `v0.5.2` (2026-12-06), `v0.6.0` (2026-12-17) and `v0.7.0`
+(2026-12-19). Dates are the changelog's. The security review item in M4 is still open: neither review so far was a
+human's. The physical Jetson item in M3 is still open (#3).

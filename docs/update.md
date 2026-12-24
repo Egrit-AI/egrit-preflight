@@ -1,6 +1,6 @@
 # Update assessment
 
-Last updated: 2026-12-23 (first version, #268)
+Last updated: 2026-12-23 (a manifest's rollback check reads RAUC slot evidence from `--inventory`, #268) · 2026-12-23 (first version, #268)
 
 `egrit-preflight update` answers one question before an update is delivered to a board that is already running:
 what would change, and what can be settled about it without touching the board? It compares two declarations of
@@ -16,7 +16,7 @@ No NixOS or Yocto board has been tested with this command. Every test uses synth
 |---|---|
 | `--from` | What the board carries now. |
 | `--to` | The candidate. The same kind of file as `--from`. |
-| `--inventory` | Optional, Nix only. A saved `device --inventory --json` record from the board, taken before the update. |
+| `--inventory` | Optional. A saved `device --inventory --json` record from the board, taken before the update. With Nix exports its Nix facts are read; with manifests, its `update_clients` section. |
 | `--after` | Optional, Nix only. A second inventory record, taken after the update was applied. |
 
 Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix export; anything else is a manifest.
@@ -61,7 +61,7 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 |---|---|---|---|
 | `update.candidate_closure` | Nix | Every reference in the candidate export is listed in it. | `UNKNOWN` if it references an unlisted path. |
 | `update.staging_space` | both | The added paths' declared unpacked bytes are no more than the available bytes the inventory observed at `/nix/store`. | `FAIL` if they are more. `UNKNOWN` without an inventory, without an observed value, without complete sizes, and always for Yocto. |
-| `update.rollback` | both | The inventory observed at least one system generation link, all readable. | `UNKNOWN` without one, and always for Yocto: update slots are not observed. |
+| `update.rollback` | both | The inventory observed at least one system generation link, all readable. | `UNKNOWN` without one. For Yocto, `PASS` means the inventory shows a coherent RAUC configuration, a kernel command line that names one of its bootable slots, and at least one other slot in that slot's own class with its own boot name and device that an update may write. Anything else is `UNKNOWN`, including a command line whose root file system is on a slot outside the booted one's group, a record taken in a container, and a record of another version or with missing, out-of-range or inconsistent counts. SWUpdate and Mender slot layouts are not read. |
 | `update.cache_keys` | Nix | Every added path declares a signature under a key name that the board's `nix.conf` explicitly names, or nothing is added. | `UNKNOWN` if any does not, or if the inventory holds no explicit key names. Never `FAIL`: such a path may still arrive another way. |
 | `update.base` | Nix | The inventory's current-system link names the root of the `--from` export, so the delta was worked out against what the board is shown to carry. | `FAIL` if it names another path. `UNKNOWN` if the export has no single root or the link was not read. |
 | `update.applied` | Nix, with `--after` | The later inventory's current-system link names the root of the candidate. | `FAIL` if it names another path; `UNKNOWN` as for `update.base`. |
@@ -75,8 +75,8 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 `0` no `FAIL`; `1` at least one `FAIL`; `3` with `--strict` when nothing failed but something is `UNKNOWN`; `2`
 when an input is refused, with the reason on standard error and no assessment. Refused inputs include a missing,
 oversized or non-regular file; JSON with a repeated field; an entry that is not a canonical store path; a repeated
-path, reference or package; a malformed signature or manifest line; `--from` and `--to` of different kinds; and an
-inventory supplied with manifests.
+path, reference or package; a malformed signature or manifest line; `--from` and `--to` of different kinds; `--after`
+supplied with manifests; and an inventory record without the section its kind of input needs.
 
 ## What it does not establish
 
@@ -90,4 +90,5 @@ inventory supplied with manifests.
 - That an update without a platform-layer name is safe. Layers are recognised by name; a renamed kernel or driver
   is not. A CUDA or TensorRT change in a workload is flagged on purpose.
 - That the update was applied correctly. `update.applied` compares one link with one path digest.
-- Anything about a Yocto board's space, slots or update client (RAUC, SWUpdate, Mender, OSTree).
+- Anything about a Yocto board's space, or that a second RAUC slot holds a bootable system. The rollback check for
+  manifests reads configuration entries and a kernel command line; SWUpdate, Mender and OSTree layouts are not read.
