@@ -6,6 +6,7 @@ and the schema cannot refuse provenance for a fact that is null or a requirement
 installs it and fails if this module is skipped.
 """
 import copy
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -231,6 +232,34 @@ class PipelineSchemaParity(unittest.TestCase):
         old = Draft202012Validator(json.loads(
             (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
         self.assertFalse(old.is_valid(result))
+
+    def test_released_result_schemas_keep_their_bytes(self):
+        # Bug class: a released result schema is edited in place, so old results are judged by new rules (#282).
+        released = {
+            "pipeline-assessment.schema.json": "93b51672e9f86f70e14e5125272669e0c399263a017076e528ab53d835dd04be",
+            "pipeline-assessment-2.schema.json": "62cf622b49bd56e96902f3da7ad92323711e2d78082017233575ea12aff3e787",
+            "pipeline-assessment-3.schema.json": "9d16f9fc752266663c25052818b47183d249da5903ce351d10c7b6d8be8908ed",
+        }
+        for name, expected in released.items():
+            with self.subTest(schema=name):
+                text = (ROOT / "schema" / name).read_bytes().replace(b"\r\n", b"\n")
+                self.assertEqual(hashlib.sha256(text).hexdigest(), expected)
+
+    def test_version_3_schema_takes_an_observation_with_or_without_a_place(self):
+        # Bug class: the version 3 schema starts to require, default or rank the observation place (#282).
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
+        for place in (None, "off-target", "target"):
+            with self.subTest(place=place):
+                fixture = test_pipeline.PipelineTest()
+                fixture.setUp()
+                entry = dict(OBSERVED) if place is None else dict(OBSERVED, observed_on=place)
+                fixture.declaration["provenance"] = {key: dict(entry) for key in pipeline.REQUIRED}
+                result = fixture.run_assessment()
+                self.assertTrue(validator.is_valid(result))
+                # A place the declaration did not give cannot be added afterwards as a ranked grade.
+                self.assertFalse(validator.is_valid(dict(result, weakest_match_grade="observed-on-target")))
+        self.assertFalse(validator.is_valid(dict(result, format="egrit-preflight.pipeline-assessment/4")))
 
     def test_result_schema_requires_exact_end_of_identity_tokens(self):
         schema = json.loads((ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8"))
