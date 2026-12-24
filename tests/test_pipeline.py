@@ -412,6 +412,120 @@ class PipelineTest(unittest.TestCase):
         self.declaration["provenance"]["resources"] = dict(self.ESTIMATE)
         self.assertEqual(self.run_assessment()["weakest_match_grade"], "estimated")
 
+    def run_version_4(self):
+        d, f = raw(self.declaration), raw(self.facts)
+        return pipeline.assess(self.workload, self.config, d, f,
+                               declaration_pin=pipeline.digest(d), facts_pin=pipeline.digest(f),
+                               expected_manifest=self.declaration["manifest_digest"],
+                               expected_platform=self.declaration["platform"],
+                               expected_target=self.facts["target_id"], result_format=pipeline.RESULT_4)
+
+    OBSERVED = {"grade": "observed", "supplier": "isv", "reference": "run log", "as_of": "2026-12-22"}
+    DECLARED = {"grade": "declared", "supplier": "isv", "reference": "release notes", "as_of": "2026-12-01"}
+
+    def test_version_4_tells_the_observation_places_apart(self):
+        # Bug class: an observation off the target, or one that names no place, is graded as one made on it (#282).
+        self.facts["provenance"] = {key: {"grade": "observed", "supplier": "tool", "reference": "read on the device",
+                                          "as_of": "2026-12-16"} for key in pipeline.GRADED}
+        entries = {
+            "ungraded": None,
+            "declared": self.DECLARED,
+            "estimated": self.ESTIMATE,
+            "observed-place-unknown": self.OBSERVED,
+            "observed-off-target": dict(self.OBSERVED, observed_on="off-target"),
+            "observed-on-target": dict(self.OBSERVED, observed_on="target", instrument="tegrastats RAM"),
+        }
+        self.assertEqual(tuple(reversed(pipeline.REQUIREMENT_ORDER)), tuple(entries))
+        names = list(entries)
+        for index, name in enumerate(names):
+            # The other requirement is always at least as strong, so the one under test is the weakest.
+            for other in names[index:]:
+                with self.subTest(weakest=name, other=other):
+                    self.declaration.pop("provenance", None)
+                    # Only an estimated resource says what it measures.
+                    given = {key: {k: v for k, v in entry.items() if key == "resources" or k != "measures"}
+                             for key, entry in
+                             (("runtime_dependencies", entries[name]), ("resources", entries[other])) if entry}
+                    if given:
+                        self.declaration["provenance"] = given
+                    result = self.run_version_4()
+                    self.assertEqual(result["format"], "egrit-preflight.pipeline-assessment/4")
+                    self.assertEqual(result["weakest_requirement_grade"], name)
+                    self.assertEqual(result["weakest_fact_grade"], "observed")
+                    self.assertNotIn("weakest_match_grade", result)
+                    # A claimed place is never hardware evidence, and never decides anything by itself.
+                    self.assertFalse(result["hardware_verified"])
+                    self.assertFalse(result["execution_authorised"])
+                    legacy = self.run_assessment()
+                    self.assertEqual(result["checks"], legacy["checks"])
+                    checks = {c["id"]: c for c in result["checks"]}
+                    if name == "observed-place-unknown":
+                        self.assertNotIn("observed_on", checks["runtime_dependencies"]["requirement_evidence"])
+
+    def test_version_4_grades_each_side_on_its_own_scale(self):
+        # Bug class: a strong grade on one side hides a weak one on the other, as one combined grade did.
+        self.declaration["provenance"] = {key: dict(self.OBSERVED, observed_on="target") for key in pipeline.REQUIRED}
+        plain = self.run_version_4()
+        self.assertEqual((plain["weakest_requirement_grade"], plain["weakest_fact_grade"]),
+                         ("observed-on-target", "ungraded"))
+        self.facts["provenance"] = {"resources": {"grade": "declared", "supplier": "vendor",
+                                                  "reference": "datasheet", "as_of": "2026-12-01"}}
+        self.assertEqual(self.run_version_4()["weakest_fact_grade"], "ungraded")
+        self.facts["provenance"] = {key: dict(self.facts["provenance"]["resources"]) for key in pipeline.GRADED}
+        self.assertEqual(self.run_version_4()["weakest_fact_grade"], "declared")
+        # Nothing matched that compared a fact or a requirement: nothing to grade.
+        empty = pipeline.assess(self.workload, self.config, result_format=pipeline.RESULT_4)
+        self.assertEqual((empty["weakest_requirement_grade"], empty["weakest_fact_grade"],
+                          empty["estimate_only_matches"], empty["decision"]), (None, None, [], "unresolved"))
+
+    def test_version_4_an_estimate_alone_does_not_establish_a_match(self):
+        # Bug class: a figure a tool predicted is enough for a static match and a zero exit status (#282).
+        self.declaration["provenance"] = {"resources": dict(self.ESTIMATE)}
+        result = self.run_version_4()
+        outcomes = {c["id"]: c["outcome"] for c in result["checks"]}
+        self.assertEqual(set(outcomes.values()), {"match"})
+        self.assertEqual((result["decision"], result["estimate_only_matches"]), ("unresolved", ["resources"]))
+        # Version 3 keeps its rule for the same documents: the grade is reported and decides nothing.
+        self.assertEqual(self.run_assessment()["decision"], "static-match")
+        # Both requirements estimated: both are named, in order.
+        self.declaration["provenance"]["runtime_dependencies"] = {
+            k: v for k, v in self.ESTIMATE.items() if k != "measures"}
+        both = self.run_version_4()
+        self.assertEqual((both["decision"], both["estimate_only_matches"]),
+                         ("unresolved", ["resources", "runtime_dependencies"]))
+        # Any stronger or weaker statement in the estimate's place gives a static match again.
+        for entry in (self.DECLARED, self.OBSERVED, dict(self.OBSERVED, observed_on="off-target")):
+            self.declaration["provenance"] = {key: dict(entry) for key in pipeline.REQUIRED}
+            supported = self.run_version_4()
+            self.assertEqual((supported["decision"], supported["estimate_only_matches"]), ("static-match", []))
+        del self.declaration["provenance"]
+        self.assertEqual(self.run_version_4()["decision"], "static-match")
+        # An estimate behind a check that did not match is not listed, and a mismatch still rejects.
+        self.declaration["provenance"] = {"resources": dict(self.ESTIMATE)}
+        available = self.facts["resources"].pop("memory_bytes")
+        unknown = self.run_version_4()
+        self.assertEqual((unknown["decision"], unknown["estimate_only_matches"]), ("unresolved", []))
+        self.facts["resources"]["memory_bytes"] = self.declaration["resources"]["memory_bytes"] - 1
+        rejected = self.run_version_4()
+        self.assertEqual((rejected["decision"], rejected["estimate_only_matches"]), ("reject", []))
+        self.facts["resources"]["memory_bytes"] = available
+        self.facts["platform"] = "linux/amd64"
+        mixed = self.run_version_4()
+        self.assertEqual((mixed["decision"], mixed["estimate_only_matches"]), ("reject", ["resources"]))
+
+    def test_result_format_is_chosen_by_name_and_version_3_is_the_default(self):
+        # Bug class: a caller that asks for nothing starts to receive the new format, or a typo picks one silently.
+        default = self.run_assessment()
+        self.assertEqual(default["format"], pipeline.RESULT)
+        self.assertEqual(pipeline.RESULT, "egrit-preflight.pipeline-assessment/3")
+        d, f = raw(self.declaration), raw(self.facts)
+        for bad in ("egrit-preflight.pipeline-assessment/2", "4", None, "egrit-preflight.pipeline-assessment/5"):
+            with self.subTest(result_format=bad), self.assertRaisesRegex(ValueError, "unsupported result format"):
+                pipeline.assess(self.workload, self.config, d, f, result_format=bad)
+        self.assertEqual(self.run_version_4(), self.run_version_4())
+        self.assertEqual(list(self.run_version_4())[-5:], ["checks", "weakest_requirement_grade", "weakest_fact_grade",
+                                                           "estimate_only_matches", "decision"])
+
     def test_requirement_provenance_is_validated(self):
         # Bug class: an estimate with no named, versioned tool, or a grade's fields on the wrong grade, is accepted.
         declared = {"grade": "declared", "supplier": "isv", "reference": "release notes", "as_of": "2026-12-01"}
