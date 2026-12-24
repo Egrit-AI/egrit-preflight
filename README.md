@@ -2,11 +2,11 @@
 
 Free, open-source ARM64 container preflight checks for NVIDIA Jetson and edge AI development.
 
-**Version 0.8.0.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
+**Version 0.8.1.** Every command says the same thing when it cannot tell (`NOT_AVAILABLE_HERE`, with what would
 change it), `capture` writes one bundle of results that can leave a machine with no export path, `engine --record`
 writes the build record where the engine is built, and a board kit that assumes no Docker is published beside the
 wheel. The
-[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.8.0.md) name the qualified wheel and kit.
+[release notes](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/releases/v0.8.1.md) name the qualified wheel and kit.
 
 The CLI works and is tested, including real linux/arm64 container runs in CI. **It has now run on Jetson hardware**:
 on 2026-12-04, the published 0.3.0 and 0.4.0 wheels ran on a hosted Jetson Orin Nano developer kit (Jetson Linux
@@ -92,13 +92,13 @@ neither. Signature verification needs the optional `verify` extra.
 On a machine that can reach PyPI, pipx or uv installs the command in its own environment. Pin the version:
 
 ```sh
-pipx install "egrit-preflight==0.8.0"
-uv tool install "egrit-preflight==0.8.0"
+pipx install "egrit-preflight==0.8.1"
+uv tool install "egrit-preflight==0.8.1"
 ```
 
-To run it once without installing, use `uvx --from "egrit-preflight==0.8.0" egrit-preflight doctor`.
+To run it once without installing, use `uvx --from "egrit-preflight==0.8.1" egrit-preflight doctor`.
 
-These routes trust PyPI's copy. To check the wheel's digest yourself, or to carry it to a machine with no network, use the steps below. With the 0.6.0 pin, all three commands printed `egrit-preflight 0.6.0` on 2026-12-18, on x86_64 Linux with pipx 1.21.8 and uv 0.14.0. They have not been run again with the 0.7.0 or 0.8.0 pin, and have not been run on a Jetson.
+These routes trust PyPI's copy. To check the wheel's digest yourself, or to carry it to a machine with no network, use the steps below. With the 0.6.0 pin, all three commands printed `egrit-preflight 0.6.0` on 2026-12-18, on x86_64 Linux with pipx 1.21.8 and uv 0.14.0. They have not been run again with the 0.7.0, 0.8.0 or 0.8.1 pin, and have not been run on a Jetson.
 
 ### Verify the wheel
 
@@ -446,7 +446,8 @@ too. Device mapper tables (`dm-mod.create=`) are not read. No
 client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
 configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
 outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check,
-unless the record was taken in a container or does not show that it was not.
+unless the record shows a sign of a
+container or lacks the fields that would show one.
 The RAUC slot rules were read from its reference and source on 2026-12-23; the file locations are the clients' usual
 ones and were not checked against a board. Two device paths that are links to one partition are not recognised as the
 same device. Planted files only.

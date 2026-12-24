@@ -25,11 +25,16 @@ Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix e
 
 - **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form, the
   object form keyed by path, or JSON format 2 (`--json-format 2`, an object with `info`, `storeDir` and `version`), up to 64 MiB, 65,536 paths and 2,097,152 references. An entry
-  whose `storeDir`, `version` or `path` contradicts its export is refused. These bounds are separate from those of the
+  whose `storeDir`, `version` or `path` contradicts its export is refused. So are an entry
+  marked not valid, a malformed `narHash`, two paths with one store hash, paths that reference each other in a circle,
+  and two exports that give different references, sizes or `narHash` values for a path they both list; take both from
+  one store. A `narSize` of 0 is unknown, as in Nix itself. These bounds are separate from those of the
   inventory's `--nix-closure` reader. Nix 2.34 warns that `--json` without `--json-format` will become an error; there,
   add `--json-format 1` or `--json-format 2`.
 - **Yocto.** An image manifest as BitBake writes it beside an image: one `name architecture version` line per
-  package, ASCII, up to 4 MiB and 32,768 packages.
+  package, ASCII, up to 4 MiB and 32,768 packages. A control character other than a tab or line
+  ending is refused, and so is a file with no line ending after its last line, which may be cut short. A file cut exactly
+  at a line ending cannot be told from a whole one.
 
 You make the files on your own machine. For example, for a NixOS configuration you have already built:
 
@@ -64,6 +69,12 @@ SHA-256 digests of the input files only.
 
 ## Checks
 
+An inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman, Kubernetes or LXC
+control-group path), or lacks those fields, is not taken to describe the board: every check that reads it is then
+`UNKNOWN`. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use,
+or Kubernetes or LXC with a private control-group namespace, is not recognised.
+Take the inventory on the board itself.
+
 Each check has the usual outcome and evidence grade. Exports, manifests and a saved inventory are all files
 somebody supplied, so a met check is graded `declared`, never `observed`.
 
@@ -71,7 +82,7 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 |---|---|---|---|
 | `update.candidate_closure` | Nix | Every reference in the candidate export is listed in it. | `UNKNOWN` if it references an unlisted path. |
 | `update.staging_space` | both | The added paths' declared unpacked bytes are no more than the available bytes the inventory observed at `/nix/store`. | `FAIL` if they are more. `UNKNOWN` without an inventory, without an observed value, without complete sizes, and always for Yocto. |
-| `update.rollback` | both | The inventory observed at least one system generation link, all readable. | `UNKNOWN` without one. For Yocto, `PASS` means the inventory shows a coherent RAUC configuration, a kernel command line that names one of its bootable slots, and at least one other slot in that slot's own class with its own boot name and device that an update may write. Anything else is `UNKNOWN`, including a command line whose root file system is on a slot outside the booted one's group, a record taken in a container, and a record of another version or with missing, out-of-range or inconsistent counts. SWUpdate and Mender slot layouts are not read. |
+| `update.rollback` | both | The inventory observed at least one system generation link, all readable, whole and listed once. | `UNKNOWN` without one. For Yocto, `PASS` means the inventory shows a coherent RAUC configuration, a kernel command line that names one of its bootable slots, and at least one other slot in that slot's own class with its own boot name and device that an update may write. Anything else is `UNKNOWN`, including a command line whose root file system is on a slot outside the booted one's group, a record that shows a sign of a container, and a record of another version or with missing, out-of-range or inconsistent counts. SWUpdate and Mender slot layouts are not read. |
 | `update.cache_keys` | Nix | Every added path declares a signature under a key name that the board's `nix.conf` explicitly names, or nothing is added. | `UNKNOWN` if any does not, or if the inventory holds no explicit key names. Never `FAIL`: such a path may still arrive another way. |
 | `update.base` | Nix | The inventory's current-system link names the root of the `--from` export, so the delta was worked out against what the board is shown to carry. | `FAIL` if it names another path. `UNKNOWN` if the export has no single root or the link was not read. |
 | `update.applied` | Nix, with `--after` | The later inventory's current-system link names the root of the candidate. | `FAIL` if it names another path; `UNKNOWN` as for `update.base`. |
@@ -85,13 +96,13 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 `0` no `FAIL`; `1` at least one `FAIL`; `3` with `--strict` when nothing failed but something is `UNKNOWN`; `2`
 when an input is refused, with the reason on standard error and no assessment. Refused inputs include a missing,
 oversized or non-regular file; JSON with a repeated field; an entry that is not a canonical store path; a repeated
-path, reference or package; a malformed signature or manifest line; `--from` and `--to` of different kinds; `--after`
+path, reference or package; a malformed signature, `narHash` or manifest line; `--from` and `--to` of different kinds; `--after`
 supplied with manifests; and an inventory record without the section its kind of input needs.
 
 ## What it does not establish
 
 - That the exports or manifests describe the real board or the real candidate. They are declarations. No
-  `narHash`, signature or store database is checked.
+  `narHash` is checked against contents, and no signature or store database is checked.
 - Download size. Declared bytes are unpacked sizes; a compressed download is smaller and temporary space is not
   counted. Space is one observation at the time of the inventory, not a reservation.
 - That a rollback works. A generation link does not show that its closure is complete or that it boots.

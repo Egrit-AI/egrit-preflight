@@ -332,7 +332,8 @@ def _canonical_store_path(value):
 
 
 def _size(value):
-    return value if type(value) is int and 0 <= value < 2 ** 63 else None
+    # Nix's own path-info.hh says of narSize "0 = unknown"; no archive is empty.
+    return value if type(value) is int and 0 < value < 2 ** 63 else None
 
 
 def export_items(data):

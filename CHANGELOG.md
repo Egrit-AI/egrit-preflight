@@ -5,6 +5,36 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.8.1 (2026-12-24)
+
+Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted
+themselves, from which 0.8.0 could report `PASS`. Synthetic files only; no board.
+
+- `update`: two exports that disagree about a path they both list, in its references, declared size (#288) or
+  `narHash` (#292), are refused. The hash is compared as a value, whichever way Nix spelled it.
+- `update`: an inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman,
+  Kubernetes or LXC control-group path) leaves every check that reads it `UNKNOWN`. Before, a container's own `/nix`
+  could stand for the board's, and for RAUC the control-group path was not looked at. A container that leaves neither
+  sign, such as systemd-nspawn,
+  or Kubernetes or LXC with a private control-group namespace, is still not recognised (#292).
+- `update` and `device --inventory --nix-closure`: a `narSize` or `closureSize` of 0 is unknown, as Nix means it, and no
+  longer counts as nothing to store (#292).
+- `update`: `update.rollback` is `PASS` only if every listed generation link is whole, readable and listed once (#292).
+- `update`: refused where 0.8.0 accepted them: a manifest with no line ending after its last line, which may be cut short;
+  and an export with a malformed `narHash`, a signature that is not base64, an entry marked not valid, two paths with
+  one store hash, or paths that reference each other in a circle (#292).
+- `update`: an inventory whose fields disagree about whether the system link or `/nix` was observed leaves that check
+  `UNKNOWN` (#292).
+- `update`: an inventory that names the current system both directly and through a generation, that gives a malformed
+  generation number, or that lists that generation twice, leaves `update.base` or `update.applied` `UNKNOWN` (#289).
+- `update`: a Yocto manifest holding a control character other than a tab or a line ending is refused (#287).
+- `device` and `device --inventory`: an opkg status line is read only if its words are ones opkg 0.6.0 writes. Another
+  word anywhere in the file makes the whole database unusable, so a runtime version is not taken from it (#286).
+- `device` and `device --inventory`: CUDA library names are also looked for in `targets/sbsa-linux/lib`, the layout
+  NVIDIA uses for Arm servers (#280, #284). Before, a runtime found only there was not reported.
+- `docs/update.md` states the ranges of the counts in an `update` result. The schema is unchanged (#290).
+- The release rehearsal returns and checks the results archive the board kit really wrote (#281, #285). Not in the wheel.
+
 ## 0.8.0 (2026-12-24)
 
 - `update` and `device --inventory --nix-closure` read Nix's JSON format 2 (`--json-format 2`) as well as the older
