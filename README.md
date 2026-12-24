@@ -435,7 +435,8 @@ inventory acceptance is unchanged.
 
 **Update-client markers (#268).** The inventory output also has an `update_clients` section, for boards updated by
 RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual files are visible (`observed`,
-`missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
+`missing`, `denied`, `malformed` or `error`), and for RAUC how many slots its `system.conf` declares (the first one found in
+`/etc/rauc`, `/run/rauc` and `/usr/lib/rauc`), how many
 have a boot name, the most in one slot class, whether the kernel command line's `rauc.slot=` names one of them, and how
 many other slots in that slot's own class have their own boot name and device, may be written and do not hold a
 bootloader. A configuration that repeats a key, gives two system slots one device, names a bootloader RAUC does not

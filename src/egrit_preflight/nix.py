@@ -340,24 +340,33 @@ def export_items(data):
 
     Three shapes are read: an array of objects with a `path` field, an object keyed by path (JSON format 1), and
     format 2, `{"info": {...}, "storeDir": "/nix/store", "version": 2}`, which Nix 2.34 prints with
-    `--json-format 2` and says will become the default. Another store directory or version is not read.
+    `--json-format 2` and says will become the default. Another store directory or version is not read, on the wrapper
+    or on one entry: Nix 2.34 repeats both on every entry, and an entry that disagrees contradicts its own export.
     """
+    versions = (1, 2)
     if isinstance(data, list):
-        return [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
-    if not isinstance(data, dict):
+        items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
+    elif not isinstance(data, dict):
         return None
-    if "info" in data and set(data) == {"info", "storeDir", "version"}:
+    elif "info" in data and set(data) == {"info", "storeDir", "version"}:
         if (type(data["version"]) is not int or data["version"] != 2 or data["storeDir"] != "/nix/store"
                 or not isinstance(data["info"], dict)):
             return None
-        return list(data["info"].items())
-    return list(data.items())
+        items, versions = list(data["info"].items()), (2,)
+    else:
+        items = list(data.items())
+    for _key, entry in items:
+        if isinstance(entry, dict) and (
+                entry.get("storeDir", "/nix/store") != "/nix/store"
+                or "version" in entry and (type(entry["version"]) is not int or entry["version"] not in versions)):
+            return None
+    return items
 
 
 def _parse_path_info(raw):
     """Paths, references and sizes from `nix path-info --json --recursive` output, or None if unrecognised.
 
-    Accepts the array form (objects with a `path` field) and the object form keyed by path. The export is the
+    Accepts the forms `export_items` reads. The export is the
     operator's declaration: nothing here asks Nix, and narHash and signatures are not checked.
     """
     try:

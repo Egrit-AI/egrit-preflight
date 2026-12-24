@@ -62,6 +62,13 @@ class PathInfoExportTests(unittest.TestCase):
         for changed in ({"version": 3}, {"version": True}, {"storeDir": "/gnu/store"}, {"info": []}, {"more": 1}):
             with self.subTest(changed=changed):
                 self.assertEqual(self.inspect(dict(wrapped, **changed))["state"], "error")
+        name = APP[len("/nix/store/"):]
+        for changed, state in (({"version": 2, "storeDir": "/nix/store"}, plain["state"]), ({"version": 1}, "error"),
+                               ({"version": True}, "error"), ({"storeDir": "/gnu/store"}, "error"),
+                               ({"path": LIB}, "error")):
+            with self.subTest(entry=changed):
+                info = dict(wrapped["info"], **{name: dict(wrapped["info"][name], **changed)})
+                self.assertEqual(self.inspect(dict(wrapped, info=info))["state"], state)
 
     def test_self_contained_export_with_consistent_sizes(self):
         self.present(APP, LIB, LIBC)

@@ -8,7 +8,8 @@ repository; entries after it refer to this repository.
 ## 0.8.0 (2026-12-24)
 
 - `update` and `device --inventory --nix-closure` read Nix's JSON format 2 (`--json-format 2`) as well as the older
-  forms (#268). Another store directory or version is refused. `update` was run once against real files on 2026-12-24:
+  forms (#268). Another store directory or version is refused, on the export or on one entry, in every form; so is an
+  entry whose `path` disagrees with its key. `update` was run once against real files on 2026-12-24:
   two NixOS system closure exports and four Yocto image manifests, none for a Jetson, with no board. See
   `docs/verification.md`.
 - `device --inventory` looks for RAUC's `system.conf` in `/etc/rauc`, `/run/rauc` and `/usr/lib/rauc`, in that order, and
@@ -40,7 +41,7 @@ repository; entries after it refer to this repository.
   the board's declared trusted key names; whether the board is shown to carry the base, and after the update the
   candidate; and whether a kernel, bootloader, firmware or NVIDIA stack name changes (`REQUIRES_HARDWARE`). Nothing
   is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
-  inventory format and its limits are unchanged. No NixOS or Yocto board has been tested.
+  inventory's own limits are unchanged. No NixOS or Yocto board has been tested.
 - Breaking for consumers of `pipeline` output (#267): the result is now `egrit-preflight.pipeline-assessment/3`
   ([schema](schema/pipeline-assessment-3.schema.json); the `/2` schema stays for 0.7.0 results). A declaration may say
   how each figure the application needs is known, in an optional `provenance` object for `resources` and

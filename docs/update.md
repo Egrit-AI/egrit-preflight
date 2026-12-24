@@ -24,8 +24,9 @@ manifests the Yocto Project publishes for `qemuarm64`. Neither is a Jetson image
 Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix export; anything else is a manifest.
 
 - **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form, the
-  object form keyed by path, or JSON format 2 (`--json-format 2`, an object with `info`, `storeDir` and `version`), up to 64 MiB, 65,536 paths and 2,097,152 references. These bounds are separate
-  from the inventory's `--nix-closure` reader, which is unchanged.
+  object form keyed by path, or JSON format 2 (`--json-format 2`, an object with `info`, `storeDir` and `version`), up to 64 MiB, 65,536 paths and 2,097,152 references. An entry
+  whose `storeDir`, `version` or `path` contradicts its export is refused. These bounds are separate from those of the
+  inventory's `--nix-closure` reader.
 - **Yocto.** An image manifest as BitBake writes it beside an image: one `name architecture version` line per
   package, ASCII, up to 4 MiB and 32,768 packages.
 

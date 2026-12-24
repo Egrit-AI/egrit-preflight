@@ -40,7 +40,7 @@ PLATFORM_LAYERS = (
                               r"tegra-(boot|flash)")),
     ("firmware", re.compile(r"firmware|device-?tree|(^|-)dtbs?(-|$)")),
     # libnvme is an NVMe library in every NixOS system closure; libnvmedia is NVIDIA's.
-    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(?!me(?!dia))|nvgpu|"
+    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(?!me(?![a-z]))|nvgpu|"
                           r"jetpack")),
 )
 
@@ -96,6 +96,9 @@ def parse_export(raw, what):
         path = nix._canonical_store_path(key)
         if path is None or path in infos or not isinstance(info, dict) or not isinstance(info.get("references"), list):
             raise Refused(f"{what}: an entry is not a canonical store path with references, or is repeated")
+        # As in the inventory's reader: an explicit path must agree with its key.
+        if "path" in info and nix._canonical_store_path(info["path"]) != path:
+            raise Refused(f"{what}: an entry's path disagrees with its key")
         references = [nix._canonical_store_path(ref) for ref in info["references"]]
         edges += len(references)
         if None in references or len(set(references)) != len(references) or edges > EXPORT_MAX_REFERENCES:
