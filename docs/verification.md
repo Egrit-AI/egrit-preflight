@@ -254,8 +254,18 @@ board, not NixOS and not aarch64.
   from its documentation, and its own test configuration (six slots, three boot names) once the test file's relative
   device paths were made absolute. A slot name on the command line (`rauc.slot=rootfs.1`) reads `ambiguous`, so the
   rollback check stays `UNKNOWN` there; only a boot name is matched.
-- **Not done.** No real Yocto image manifest, opkg status file, SWUpdate or Mender file, CUDA or TensorRT store name,
-  or `update.applied` after a real update. Yocto's download and documentation hosts were not reachable.
+- **Real Yocto image manifests.** Four manifests published by the Yocto Project for `qemuarm64`, releases 6.1 and
+  6.1.1 (`core-image-full-cmdline`, 445 packages, and `core-image-sato-sdk`, 1,570 packages), each matching its
+  published SHA-256. `update` parsed all four with no refusal. From 6.1 to 6.1.1 it reported 9 added, 9 removed and
+  29 changed packages for the first image, and 56, 56 and 54 for the second, and flagged the kernel point release
+  (`kernel-*` and `kernel-module-*` packages) as `REQUIRES_HARDWARE`; the C library, Python and Go changes were not
+  flagged. Space and rollback stayed `UNKNOWN`, as designed. These are generic QEMU images, not a Jetson image.
+- **opkg.** Yocto's reference manual (read 2026-12-24) says of the `package-management` image feature that it
+  "Installs package management tools and preserves the package manager database", which is why the opkg reader finds
+  nothing on an image built without it. The manual pages read do not state the path `/var/lib/opkg/status`; that
+  remains OpenEmbedded's convention as this project understands it, unchecked against an image.
+- **Not done.** No Jetson Yocto image, opkg status file from an image, SWUpdate or Mender file, CUDA or TensorRT
+  store name, or `update.applied` after a real update.
 
 ## Not verified
 

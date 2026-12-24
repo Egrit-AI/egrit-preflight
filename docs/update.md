@@ -9,8 +9,8 @@ no connection, reads no store and applies nothing. Delivering the update, and re
 your own tooling.
 
 No NixOS or Yocto board has been tested with this command. The unit tests use synthetic files. On 2026-12-24 it was
-run once against two real NixOS system closure exports from the public cache, on an x86_64 container; no real Yocto
-image manifest has been used.
+run once against two real NixOS system closure exports from the public cache, on an x86_64 container, and against four image
+manifests the Yocto Project publishes for `qemuarm64`. Neither is a Jetson image.
 
 ## Inputs
 
