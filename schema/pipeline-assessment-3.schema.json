@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "egrit-preflight.pipeline-assessment/3",
+  "title": "Standalone application pipeline static assessment result, version 3",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "digest_or_null": {
+      "anyOf": [
+        { "$ref": "#/$defs/digest" },
+        { "type": "null" }
+      ]
+    },
+    "name_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$(?![\\s\\S])"
+        },
+        { "type": "null" }
+      ]
+    },
+    "platform_or_null": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+/[a-z0-9_-]+(/[a-z0-9_-]+)?$(?![\\s\\S])"
+        },
+        { "type": "null" }
+      ]
+    },
+    "evidence": {
+      "description": "Where the compared fact came from, as the facts document said; reported only, never changes the outcome",
+      "anyOf": [
+        { "const": "ungraded" },
+        {
+          "type": "object",
+          "required": ["grade", "supplier", "as_of"],
+          "additionalProperties": false,
+          "properties": {
+            "grade": { "enum": ["observed", "declared"] },
+            "supplier": { "enum": ["vendor", "isv", "operator", "tool", "third-party"] },
+            "as_of": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?![\\s\\S])" }
+          }
+        }
+      ]
+    },
+    "requirement_evidence": {
+      "description": "How the application's own figure is known, as the declaration said; reported only, never changes the outcome",
+      "anyOf": [
+        { "const": "ungraded" },
+        {
+          "type": "object",
+          "required": ["grade", "supplier", "as_of"],
+          "additionalProperties": false,
+          "properties": {
+            "grade": { "enum": ["observed", "estimated", "declared"] },
+            "supplier": { "enum": ["vendor", "isv", "operator", "tool", "third-party"] },
+            "as_of": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?![\\s\\S])" },
+            "tool": {
+              "type": "object",
+              "required": ["name", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$(?![\\s\\S])" },
+                "version": { "type": "string", "pattern": "^[a-zA-Z0-9_.:/-]{1,128}$(?![\\s\\S])" }
+              }
+            },
+            "measures": { "enum": ["typical", "worst-case"] },
+            "observed_on": { "enum": ["target", "off-target"] },
+            "instrument": { "type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,128}$(?![\\s\\S])" }
+          },
+          "allOf": [
+            { "if": { "properties": { "grade": { "const": "estimated" } } }, "then": { "required": ["tool"] } },
+            { "if": { "required": ["measures"] }, "then": { "properties": { "grade": { "const": "estimated" } } } },
+            { "if": { "anyOf": [{ "required": ["observed_on"] }, { "required": ["instrument"] }] }, "then": { "properties": { "grade": { "const": "observed" } } } },
+            { "if": { "properties": { "grade": { "const": "declared" } } }, "then": { "not": { "required": ["tool"] } } }
+          ]
+        }
+      ]
+    },
+    "check": {
+      "type": "object",
+      "required": ["id", "outcome", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "outcome": { "enum": ["match", "mismatch", "unknown"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "requirement_evidence": { "$ref": "#/$defs/requirement_evidence" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "id": { "enum": ["declaration", "facts", "workload_manifest"] } } },
+          "then": { "not": { "required": ["evidence"] } }
+        },
+        {
+          "if": { "properties": { "id": { "not": { "enum": ["runtime_dependencies", "resources"] } } } },
+          "then": { "not": { "required": ["requirement_evidence"] } }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "required": [
+    "format",
+    "scope",
+    "hardware_verified",
+    "execution_authorised",
+    "workload_digest",
+    "config_digest",
+    "declaration_digest",
+    "facts_digest",
+    "expected_declaration_digest",
+    "expected_facts_digest",
+    "expected_manifest_digest",
+    "expected_platform",
+    "expected_target_id",
+    "target_id",
+    "checks",
+    "weakest_match_grade",
+    "decision"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "egrit-preflight.pipeline-assessment/3" },
+    "scope": { "const": "static-declarations" },
+    "hardware_verified": { "const": false },
+    "execution_authorised": { "const": false },
+    "workload_digest": { "$ref": "#/$defs/digest" },
+    "config_digest": { "$ref": "#/$defs/digest" },
+    "declaration_digest": { "$ref": "#/$defs/digest_or_null" },
+    "facts_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_declaration_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_facts_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_manifest_digest": { "$ref": "#/$defs/digest_or_null" },
+    "expected_platform": { "$ref": "#/$defs/platform_or_null" },
+    "expected_target_id": { "$ref": "#/$defs/name_or_null" },
+    "target_id": { "$ref": "#/$defs/name_or_null" },
+    "checks": {
+      "type": "array",
+      "minItems": 11,
+      "maxItems": 11,
+      "items": { "$ref": "#/$defs/check" },
+      "allOf": [
+        { "contains": { "properties": { "id": { "const": "declaration" } } } },
+        { "contains": { "properties": { "id": { "const": "facts" } } } },
+        { "contains": { "properties": { "id": { "const": "manifest_digest" } } } },
+        { "contains": { "properties": { "id": { "const": "platform" } } } },
+        { "contains": { "properties": { "id": { "const": "workload_manifest" } } } },
+        { "contains": { "properties": { "id": { "const": "target_id" } } } },
+        { "contains": { "properties": { "id": { "const": "inputs" } } } },
+        { "contains": { "properties": { "id": { "const": "preprocessing" } } } },
+        { "contains": { "properties": { "id": { "const": "postprocessing" } } } },
+        { "contains": { "properties": { "id": { "const": "runtime_dependencies" } } } },
+        { "contains": { "properties": { "id": { "const": "resources" } } } }
+      ]
+    },
+    "weakest_match_grade": {
+      "description": "The weakest grade, on either side, among matched checks that compared a fact: ungraded below declared below estimated below observed; null when none did",
+      "enum": ["observed", "estimated", "declared", "ungraded", null]
+    },
+    "decision": {
+      "enum": ["static-match", "unresolved", "reject"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"anyOf": [{"properties": {"declaration_digest": {"type": "null"}}}, {"properties": {"expected_declaration_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "unknown"}}}}}},
+      "else": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "match"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"facts_digest": {"type": "null"}}}, {"properties": {"expected_facts_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}},
+      "else": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "match"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"checks": {"contains": {"properties": {"id": {"const": "declaration"}, "outcome": {"const": "unknown"}}}}}}, {"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}}]},
+      "then": {"properties": {"checks": {"items": {"if": {"properties": {"id": {"not": {"enum": ["declaration", "facts"]}}}}, "then": {"properties": {"outcome": {"const": "unknown"}}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_manifest_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "manifest_digest"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_platform": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "platform"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_platform": {"type": "null"}}}, {"properties": {"expected_manifest_digest": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "workload_manifest"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"expected_target_id": {"type": "null"}}}]},
+      "then": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "unknown"}}}}}}
+    },
+    {
+      "if": {"anyOf": [{"properties": {"checks": {"contains": {"properties": {"id": {"const": "facts"}, "outcome": {"const": "unknown"}}}}}}, {"anyOf": [{"properties": {"expected_target_id": {"type": "null"}}}]}]},
+      "then": {"properties": {"target_id": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "match"}}}}}},
+      "then": {"properties": {"target_id": {"type": "string"}}}
+    },
+    {
+      "if": {"properties": {"checks": {"contains": {"properties": {"id": {"const": "target_id"}, "outcome": {"const": "mismatch"}}}}}},
+      "then": {"properties": {"target_id": {"type": "null"}}}
+    }
+  ],
+  "if": {
+    "properties": {
+      "checks": { "contains": { "properties": { "outcome": { "const": "mismatch" } } } }
+    }
+  },
+  "then": { "properties": { "decision": { "const": "reject" } } },
+  "else": {
+    "if": {
+      "properties": {
+        "checks": { "contains": { "properties": { "outcome": { "const": "unknown" } } } }
+      }
+    },
+    "then": { "properties": { "decision": { "const": "unresolved" } } },
+    "else": {
+      "properties": {
+        "decision": { "const": "static-match" },
+        "declaration_digest": { "$ref": "#/$defs/digest" },
+        "facts_digest": { "$ref": "#/$defs/digest" },
+        "expected_declaration_digest": { "$ref": "#/$defs/digest" },
+        "expected_facts_digest": { "$ref": "#/$defs/digest" },
+        "expected_manifest_digest": { "$ref": "#/$defs/digest" },
+        "expected_platform": { "type": "string" },
+        "expected_target_id": { "type": "string" },
+        "target_id": { "type": "string" }
+      }
+    }
+  }
+}
