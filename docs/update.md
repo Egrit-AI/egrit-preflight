@@ -50,6 +50,12 @@ example is in [examples/update/](../examples/update/README.md).
 paths' declared `narSize`, or null if any is missing or the candidate references a path it does not list. For
 Yocto, `changed` counts packages whose architecture or version differs; a manifest has no sizes.
 
+For consumers of `/1`, both input `entries` counts are positive integers: empty inputs are refused. Delta and
+platform-layer counts are nonnegative integers; `changed` and `added_declared_bytes` may also be null where the
+format cannot supply the value. Reject a saved receipt that violates these invariants even if the published `/1`
+JSON Schema accepts its shape. The schema alone does not establish valid producer counts or physical evidence.
+The archived `/1` schema remains unchanged; stricter schema validation would be a versioned contract change.
+
 `platform_layers` counts added paths (Nix) or added and changed packages (Yocto) whose name looks like a kernel,
 bootloader, firmware or NVIDIA stack component.
 
