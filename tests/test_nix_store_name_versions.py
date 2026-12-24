@@ -67,6 +67,10 @@ class StoreNameVersionTests(unittest.TestCase):
         got = store_name_versions([store("cuda_cudart-13.2.86"), store("cuda12.6-cuda_cudart-13.2.86", "b")])
         self.assertEqual(got["cuda"], {"state": "conflicting", "value": None})
 
+    def test_a_contradictory_prefix_on_another_output_is_a_conflict(self):
+        got = store_name_versions([store("cuda_cudart-13.2.86"), store("cuda12.6-cuda_cudart-13.2.86-dev", "b")])
+        self.assertEqual(got["cuda"], {"state": "conflicting", "value": None})
+
     def test_a_referenced_path_can_contradict_but_not_supply_a_version(self):
         listed, other = store("tensorrt-10.3.0.30-lib"), store("tensorrt-11.0.0.1-lib", "b")
         for path, reference, expected in (

@@ -34,11 +34,11 @@ STATUS_LINE = re.compile(r"[a-z]{1,16} [a-z]{1,16}(?:,[a-z]{1,16}){0,7} ([a-z-]{
 NOT_INSTALLED = {"not-installed", "config-files"}
 # A release: epoch, numbers, build metadata, then revisions that start with a digit and BitBake's -r<N>. A
 # pre-release such as 10.3~rc1 or 10.3-rc1 is not that release, so it is not recognised.
-VERSION = re.compile(r"(?:[0-9]{1,6}:)?([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})(?:\+[0-9A-Za-z.]{1,64})?"
+VERSION = re.compile(r"(?:[0-9]{1,6}:)?([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})(?:\+[0-9A-Za-z.]{1,64}){0,3}"
                      r"(?:-[0-9][0-9A-Za-z.+]{0,63}){0,2}(?:-r[0-9]{1,6}(?:\.[0-9]{1,6}){0,2})?")
 FIELD = re.compile(r"([A-Za-z0-9][A-Za-z0-9_-]{0,63}):(.*)")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,254}")
-PRERELEASE = re.compile(r"(?<![A-Za-z])(?:rc|alpha|beta|pre|preview|dev)(?![A-Za-z])", re.IGNORECASE)
+PRERELEASE = re.compile(r"(?<![A-Za-z])(?:rc|alpha|beta|pre|preview|prerelease|nightly|snapshot|dev)(?![A-Za-z])", re.IGNORECASE)
 EVIDENCE_FIELDS = {"package", "version", "status"}
 
 

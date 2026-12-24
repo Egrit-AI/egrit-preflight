@@ -437,9 +437,11 @@ inventory acceptance is unchanged.
 RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual files are visible (`observed`,
 `missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
 have a boot name, the most in one slot class, whether the kernel command line's `rauc.slot=` names one of them, and how
-many other slots in that slot's own class have their own boot name and device and may be written. A configuration that
-RAUC would refuse, or that repeats a key or gives two slots one device, is `ambiguous` and gives no counts. So is a
-command line whose root file system is another slot's device. No
+many other slots in that slot's own class have their own boot name and device, may be written and do not hold a
+bootloader. A configuration that repeats a key, gives two system slots one device, names a bootloader RAUC does not
+support or has a malformed slot section or unknown slot key is `ambiguous` and gives no counts; other sections are not checked.
+A command line whose root file system or verity device is that of a slot outside the booted one's group is `ambiguous`
+too. Device mapper tables (`dm-mod.create=`) are not read. No
 client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
 configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
 outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check,
@@ -465,6 +467,7 @@ language bindings or a path the export only references can contradict a version 
 layer that already has a value, or whose own source was denied, malformed or conflicting, is never replaced; and the live Nix store is never searched. The
 closure receipt's additive `store_name_versions` field holds the same result. Synthetic names only; not checked
 against a real NixOS closure. With an alternate root,
+a library folder that is a link out of it is not followed and counts as nothing found, and
 the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no
 version interface, so its driver layer stays unknown. One check compares the declared JetPack and Jetson Linux values
 with the bundled target record for that exact JetPack version: `consistent`, `conflicting`, or `unknown` when there is no

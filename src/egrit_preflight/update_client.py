@@ -33,16 +33,20 @@ BOOTNAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
 DEVICE = re.compile(r"/[!-~]{1,255}")
 SLOT_TYPES = {"raw", "ext4", "ubifs", "ubivol", "nand", "nor", "vfat", "jffs2", "boot-emmc", "boot-mbr-switch",
               "boot-gpt-switch", "boot-raw-fallback"}
-# These address a region of a device, so two of them may name one device.
+# These hold a bootloader in a region or boot partition of a device. Several may name one device, and none is a system
+# to roll back to, whatever its boot name.
 REGION_TYPES = {"boot-mbr-switch", "boot-gpt-switch", "boot-raw-fallback"}
+BOOTLOADER_TYPES = REGION_TYPES | {"boot-emmc"}
+SIZE = re.compile(r"[0-9]{1,18}[KMGT]?")
 # The keys RAUC reads from a slot section; it refuses any other, so a misspelt one is not passed over here.
 SLOT_KEYS = {"description", "device", "type", "extra-mkfs-opts", "bootname", "parent", "allow-mounted", "readonly",
              "install-same", "force-install-same", "ignore-checksum", "extra-mount-opts", "resize", "region-start",
              "region-size", "size-limit", "efi-loader", "efi-cmdline"}
 # RAUC's own list, and whether the backend can select another slot. noop reports success and does nothing.
 BOOTLOADERS = {"barebox": True, "grub": True, "uboot": True, "efi": True, "custom": True, "noop": False}
-BY_LINK = {"PARTLABEL=": "/dev/disk/by-partlabel/", "PARTUUID=": "/dev/disk/by-partuuid/",
+BY_LINK = {"LABEL=": "/dev/disk/by-label/", "PARTLABEL=": "/dev/disk/by-partlabel/", "PARTUUID=": "/dev/disk/by-partuuid/",
            "UUID=": "/dev/disk/by-uuid/"}
+ROOT_KEYS = ("root=", "systemd.verity_root_data=", "systemd.verity_root_hash=")
 BOOLEANS = {"true": True, "1": True, "false": False, "0": False}
 
 
@@ -89,16 +93,15 @@ def _sections(text):
 
 
 def _device(path):
-    """One spelling of a device path. posixpath alone would keep two leading slashes."""
-    return posixpath.normpath("/" + path.lstrip("/"))
+    """One spelling of a device path. posixpath alone would keep two leading slashes; UUIDs ignore case."""
+    path = posixpath.normpath("/" + path.lstrip("/"))
+    return path.lower() if path.startswith((BY_LINK["UUID="], BY_LINK["PARTUUID="])) else path
 
 
 def _shared_device(slots):
-    """Whether two slots name one device, other than as different regions of it."""
-    whole = [slot["device"] for slot in slots if slot["region"] is None]
-    regions = [(slot["device"], slot["region"]) for slot in slots if slot["region"] is not None]
-    return (len(set(whole)) != len(whole) or len(set(regions)) != len(regions)
-            or bool(set(whole) & {device for device, _ in regions}))
+    """Whether a slot's device is also another's. Bootloader slots may share one among themselves."""
+    systems = [slot["device"] for slot in slots if not slot["bootloader"]]
+    return len(set(systems)) != len(systems) or bool(set(systems) & {s["device"] for s in slots if s["bootloader"]})
 
 
 def _rauc_slots(text):
@@ -122,20 +125,24 @@ def _rauc_slots(text):
         region = keys.get("type", "raw") in REGION_TYPES
         if (not match or not set(keys) <= SLOT_KEYS or number in numbers or len(slots) == MAX_SLOTS or readonly is None
                 or not DEVICE.fullmatch(keys.get("device", "")) or keys.get("type", "raw") not in SLOT_TYPES
-                or (region and not (keys.get("region-start") and keys.get("region-size")))
+                or (region and not all(SIZE.fullmatch(keys.get(key, "")) for key in ("region-start", "region-size")))
                 or ("bootname" in keys and ("parent" in keys or not BOOTNAME.fullmatch(keys["bootname"])))):
             return None
         numbers.add(number)
         slots[name[len("slot."):]] = {"class": match.group(1), "device": _device(keys["device"]),
-                                      "region": keys["region-start"] if region else None, "parent": keys.get("parent"),
-                                      "bootname": keys.get("bootname"), "writable": switches and not readonly}
-    for name in slots:
+                                      "bootloader": keys.get("type") in BOOTLOADER_TYPES, "parent": keys.get("parent"),
+                                      "bootname": keys.get("bootname"), "writable": switches and not readonly,
+                                      "group": None}
+    for first in slots:
+        name = first
         seen = {name}
         while slots[name]["parent"] is not None:
             name = slots[name]["parent"]
             if name not in slots or name in seen:
                 return None
             seen.add(name)
+        # The boot name that selects this slot: its own, or that of the slot it belongs to.
+        slots[first]["group"] = slots[name]["bootname"]
     bootnames = [slot["bootname"] for slot in slots.values() if slot["bootname"] is not None]
     if len(set(bootnames)) != len(bootnames) or _shared_device(slots.values()):
         return None
@@ -145,8 +152,8 @@ def _rauc_slots(text):
 def _root_devices(text):
     """The device paths a kernel command line names as the root file system, in the spelling a slot would use."""
     found = set()
-    for word in text.split():
-        for key in ("root=", "systemd.verity_root_data="):
+    for word in text.replace('"', "").split():
+        for key in ROOT_KEYS:
             if word.startswith(key):
                 value = word[len(key):]
                 for prefix, folder in BY_LINK.items():
@@ -169,9 +176,9 @@ def _booted_slot(root, live, slots):
         return None, "missing"
     if len(values) != 1 or not BOOTNAME.fullmatch(values[0]):
         return None, "ambiguous"
-    # A root file system on another declared slot's device contradicts the slot name. A device no slot declares, such
-    # as a mapped one, does not.
-    if _root_devices(text) & {slot["device"] for slot in slots or () if slot["bootname"] != values[0]}:
+    # A root file system on the device of a slot outside the booted one's group contradicts the slot name. A device no
+    # slot declares, such as a mapped one, does not.
+    if _root_devices(text) & {slot["device"] for slot in slots or () if slot["group"] != values[0]}:
         return None, "ambiguous"
     # Under an alternate root the file is a copy, not the command line this kernel booted with.
     return values[0], "observed" if live else "declared"
@@ -202,7 +209,7 @@ def _rauc(root, live):
         # Slots an update could write while the booted one stays as it is: same class, own boot name, own device.
         result["booted_slot"]["alternatives"] = sum(
             1 for slot in slots if found and slot is not found[0] and slot["class"] == found[0]["class"]
-            and slot["bootname"] is not None and slot["writable"])
+            and slot["bootname"] is not None and slot["writable"] and not slot["bootloader"])
     return result
 
 

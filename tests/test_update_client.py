@@ -135,12 +135,16 @@ class UpdateClientTests(unittest.TestCase):
         self.assertTrue(self.second_slot((SYSTEM + a + b).replace("uboot", "custom")
                                          + "[handlers]\nbootloader-custom-backend=/usr/lib/backend.sh\n"))
         self.assertTrue(self.second_slot(SYSTEM + a + b + slot("boot.0", device="/dev/d", extra=REGION)
-                                         + slot("boot.1", device="/dev/d", extra=REGION.replace("start=0", "start=8M"))))
+                                         + slot("boot.1", device="/dev/d", extra="type=boot-emmc\n")))
         self.assertTrue(self.second_slot("# caf\u00e9\n" + SYSTEM + a + b + "description=caf\u00e9\n"))
         for name, config, booted in (
                 ("booted recovery slot stands alone", AB + slot("recovery.0", "R"), "R"),
                 ("the other slot is read-only", SYSTEM + a + slot("rootfs.1", "B", extra="readonly=true\n"), "A"),
                 ("the other slot has no boot name", SYSTEM + a + slot("rootfs.1") + slot("x.0", "X"), "A"),
+                ("bootloader regions are not systems", SYSTEM + slot("b.0", "A", "/dev/d", REGION)
+                 + slot("b.1", "B", "/dev/d", REGION.replace("start=0", "start=0M")), "A"),
+                ("bootloader partitions are not systems", SYSTEM + slot("b.0", "A", extra="type=boot-emmc\n")
+                 + slot("b.1", "B", extra="type=boot-emmc\n"), "A"),
                 ("the bootloader cannot switch", (SYSTEM + a + b).replace("uboot", "noop"), "A"),
                 ("booted slot is not declared", AB, "C")):
             with self.subTest(name=name):
@@ -158,8 +162,7 @@ class UpdateClientTests(unittest.TestCase):
                  SYSTEM + a + b + slot("app.0", device="/dev/rootfs.1", extra="parent=rootfs.0\n")),
                 ("device shared with a data slot", SYSTEM + a + b + slot("data.0", device="/dev/rootfs.1")),
                 ("device shared with a region", SYSTEM + a + b + slot("boot.0", device="/dev/rootfs.1", extra=REGION)),
-                ("one region twice", SYSTEM + a + b + slot("boot.0", device="/dev/d", extra=REGION)
-                 + slot("boot.1", device="/dev/d", extra=REGION)),
+                ("malformed region", SYSTEM + a + b + slot("boot.0", extra=REGION.replace("start=0", "start=abc"))),
                 ("region without its bounds", SYSTEM + a + b + slot("boot.0", extra="type=boot-gpt-switch\n")),
                 ("unknown bootloader", (SYSTEM + a + b).replace("uboot", "nonsense")),
                 ("custom bootloader without a handler", (SYSTEM + a + b).replace("uboot", "custom")),
@@ -199,6 +202,27 @@ class UpdateClientTests(unittest.TestCase):
         for root in ("root=PARTLABEL=a", "root=/dev/disk/by-partlabel/a", "root=/dev/dm-0", "root=UUID=b", "root=b"):
             with self.subTest(root=root):
                 self.assertTrue(self.second_slot(config, "A " + root))
+
+    def test_other_spellings_of_the_other_slots_device(self):
+        for a, b, roots in (
+                ("/dev/disk/by-label/a", "/dev/disk/by-label/b", ("root=LABEL=b",)),
+                ("/dev/p1", "/dev/p2", ('root="/dev/p2"', '"root=/dev/p2"', "systemd.verity_root_hash=/dev/p2")),
+                ("/dev/disk/by-partuuid/aa-01", "/dev/disk/by-partuuid/aa-02", ("root=PARTUUID=AA-02",)),
+                ("/dev/disk/by-partuuid/AA-01", "/dev/disk/by-partuuid/AA-02", ("root=PARTUUID=aa-02",)),
+                ("/dev/disk/by-uuid/aa-01", "/dev/disk/by-uuid/aa-02", ("root=UUID=AA-02",))):
+            for root in roots:
+                with self.subTest(root=root):
+                    self.assertFalse(self.second_slot(SYSTEM + slot("r.0", "A", a) + slot("r.1", "B", b), "A " + root))
+                    self.assertEqual(self.rauc()["booted_slot"]["state"], "ambiguous")
+
+    def test_root_on_a_child_of_the_booted_slot_agrees_with_it(self):
+        config = (SYSTEM + slot("efi.0", "A") + slot("efi.1", "B") + slot("rootfs.0", extra="parent=efi.0\n")
+                  + slot("rootfs.1", extra="parent=efi.1\n") + slot("app.0", extra="parent=rootfs.0\n")
+                  + slot("data.0"))
+        for device, agrees in (("efi.0", True), ("rootfs.0", True), ("app.0", True),
+                               ("efi.1", False), ("rootfs.1", False), ("data.0", False)):
+            with self.subTest(device=device):
+                self.assertIs(self.second_slot(config, "A root=/dev/" + device), agrees)
 
     def test_container_evidence_is_not_the_boards(self):
         self.assertTrue(self.second_slot(AB))

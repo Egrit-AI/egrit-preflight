@@ -107,7 +107,7 @@ class OpkgTests(unittest.TestCase):
 
     def test_a_prerelease_is_not_the_release(self):
         for version in ("13.2.86~rc1-r0", "13.2.86-rc1-r0", "13.2.86-rc-r0", "13.2.86+rc1-r0", "13.2.86-0rc1-r0",
-                        "13.2.86-1beta2"):
+                        "13.2.86-1beta2", "13.2.86+prerelease-r0", "13.2.86+nightly-r0"):
             with self.subTest(version=version):
                 self.plant(stanza("cuda-cudart", version))
                 self.assert_unknown(reason="unrecognised version")
@@ -136,6 +136,10 @@ class OpkgTests(unittest.TestCase):
         (self.root / STATUS).parent.rmdir()
         os.symlink("nowhere", (self.root / STATUS).parent)
         self.assert_unknown(reason="leads nowhere")
+
+    def test_a_git_revision_is_build_metadata(self):
+        self.plant(stanza("cuda-cudart", "13.2.86+git0+1a2b3c4d5e-r0"))
+        self.assertEqual(opkg_version("cuda", self.root)["value"], "13.2.86")
 
     def test_a_database_cut_off_inside_a_line_is_unknown(self):
         self.plant(stanza("busybox", "1.36.1-r0") + "\nPackage: cuda-cud")

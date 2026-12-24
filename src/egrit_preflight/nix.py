@@ -46,8 +46,9 @@ STORE_PATH_RE = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0
 _STORE_VERSION = r"([0-9]{1,4}(?:\.[0-9]{1,6}){1,4})"
 _STORE_PACKAGES = {"cuda": "cuda_cudart", "tensorrt": "tensorrt"}
 STORE_RUNTIME_NAMES = {
-    key: re.compile(r"(?:cuda([0-9]{1,3}\.[0-9]{1,3})-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
+    key: re.compile(r"(?:cuda[0-9]{1,3}\.[0-9]{1,3}-)?" + pname + "-" + _STORE_VERSION + r"(?:-lib)?")
     for key, pname in _STORE_PACKAGES.items()}
+CUDART_PREFIX = re.compile(r"cuda([0-9]{1,3}\.[0-9]{1,3})-cuda_cudart-")
 # Anything else that ends in the package's name and a number never gives a version, but can contradict one:
 # another output, bindings under another prefix, or a pre-release.
 _OTHER_OUTPUTS = r"(?:-(?:lib|bin|dev|include|static|stubs|samples|python|doc))?"
@@ -414,16 +415,16 @@ def store_name_versions(paths, referenced=()):
         for path in listed.union(referenced):
             name = path[len("/nix/store/") + 33:]
             match = runtime.fullmatch(name)
-            if match:
-                release, version = match.groups()
-                # The cudart version starts with the CUDA release in its own prefix. TensorRT's is unrelated to it.
-                if key == "cuda" and release is not None and release.split(".") != version.split(".")[:2]:
-                    version = None
-                (stated if version is not None and path in listed else related).add(version)
+            supplies = match is not None and path in listed
+            match = match or STORE_RELATED_NAMES[key].fullmatch(name)
+            if not match:
                 continue
-            match = STORE_RELATED_NAMES[key].fullmatch(name)
-            if match:
-                related.add(match.group(1))  # None where the version is not a plain release.
+            version = match.group(1)  # None where it is not a plain release.
+            prefix = CUDART_PREFIX.match(name)
+            # The cudart version starts with the CUDA release in its own prefix. TensorRT's is unrelated to it.
+            if prefix and version is not None and prefix.group(1).split(".") != version.split(".")[:2]:
+                version = None
+            (stated if supplies and version is not None else related).add(version)
         single = len(stated) == 1 and related <= stated
         result[key] = {"state": "single" if single else "conflicting" if stated else "none",
                        "value": next(iter(stated)) if single else None}

@@ -10,7 +10,8 @@ repository; entries after it refer to this repository.
   `libnvvpi<N>` record gives the version, `basis` `opkg-status-file`, `partial` when it is short. No command is run and
   an `rpm` database is not read. A missing or silent database is passed over; a denied, malformed or conflicting one
   leaves the runtime unknown, so a library file name cannot hide it. A contradictory `dpkg-query` "not found" receipt
-  no longer counts as its absence. Output is unchanged where `dpkg-query`
+  no longer counts as its absence, and a library folder that cannot be looked at is reported as unreadable, not passed
+  over. Output is unchanged where `dpkg-query`
   exists, and `engine --record` still takes TensorRT from the dpkg record only. Planted files only.
 - `device --inventory`: additive `update_clients` section (#268), outside `inventory.facts`: which of RAUC, SWUpdate
   and Mender have their usual files visible, and for RAUC the declared slot counts and whether the kernel command
