@@ -5,6 +5,26 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,
+  `/var/lib/opkg/status`, is read before library file names. An installed `cuda-cudart`, `tensorrt`, `cudnn` or
+  `libnvvpi<N>` record gives the version, `basis` `opkg-status-file`, `partial` when it is short. No command is run and
+  an `rpm` database is not read. A missing or silent database is passed over; a denied, malformed or conflicting one
+  leaves the runtime unknown, so a library file name cannot hide it. A contradictory `dpkg-query` "not found" receipt
+  no longer counts as its absence, and a library folder that cannot be looked at is reported as unreadable, not passed
+  over. Output is unchanged where `dpkg-query`
+  exists, and `engine --record` still takes TensorRT from the dpkg record only. Planted files only.
+- `device --inventory`: additive `update_clients` section (#268), outside `inventory.facts`: which of RAUC, SWUpdate
+  and Mender have their usual files visible, and for RAUC the declared slot counts and whether the kernel command
+  line names a declared slot with a bootable alternative in its own class. No client is run and no slot or artifact name is kept. `update --inventory` now accepts
+  an inventory with image manifests and uses this for `update.rollback`; before, an inventory with manifests was
+  refused. Planted files only; file locations are not checked against a board.
+- `device --inventory --nix-closure`: where `dpkg-query` is not present and no other
+  source names the CUDA or TensorRT stack layer, the one version
+  the supplied closure's store names state is taken as `declared`, `basis` `nix-store-name` (#268). This changes a
+  recorded rule, dated 2026-12-23 in the README: before it, no layer came from a Nix store name. Additive
+  `store_name_versions` on the closure receipt. Only the runtime outputs' names count. A known layer, or one whose own
+  source was denied or conflicting, is never replaced, several versions stay unknown, the
+  live store is never searched, and `inventory.facts` and `--strict` are unchanged. Synthetic names only.
 - New `update` command and `egrit-preflight.update-assessment/1` format (#268): an offline assessment of a NixOS or
   Yocto update before it is delivered. It compares two `nix path-info --json --recursive` exports, or two image
   manifests, and optionally a saved `device --inventory --json` record: paths or packages added, removed and
@@ -13,6 +33,36 @@ repository; entries after it refer to this repository.
   candidate; and whether a kernel, bootloader, firmware or NVIDIA stack name changes (`REQUIRES_HARDWARE`). Nothing
   is fetched, verified or applied, and no input name reaches the output. Additive: report schema version 1, the
   inventory format and its limits are unchanged. Synthetic files only; no NixOS or Yocto board has been tested.
+- Breaking for consumers of `pipeline` output (#267): the result is now `egrit-preflight.pipeline-assessment/3`
+  ([schema](schema/pipeline-assessment-3.schema.json); the `/2` schema stays for 0.7.0 results). A declaration may say
+  how each figure the application needs is known, in an optional `provenance` object for `resources` and
+  `runtime_dependencies`: `declared`, `estimated` (a named, versioned tool predicted it; for a resource, a typical or
+  a worst-case figure) or `observed` (optionally on or off the target, and the instrument). Those two checks report it
+  as `requirement_evidence`, or `ungraded`. `weakest_match_grade` gains `estimated`, between `declared` and
+  `observed`, and now counts the requirement side as well, so it reads `ungraded` for a declaration that grades
+  nothing. A grade never changes an outcome, the decision or the exit status: documents valid under 0.7.0 decide as
+  before. Preflight runs no estimator and does not check what the declaration says. A 0.7.0 reader refuses a
+  declaration that carries `provenance`. Synthetic inputs only.
+- `examples/public-accuracy/`: five scripts for an accuracy and repeat-build check of one public model on a board you
+  do not control, using public material only. An example, not part of the wheel or the board kit; it needs numpy and
+  the board's TensorRT bindings. Rehearsed off a Jetson; not run on a board.
+- `examples/public-accuracy/session/`: a prepared session for that check (the two policy files and the CPU reference
+  outputs), with `session.SHA256SUMS`. Nothing has been run against it.
+- Board kit: a block for every command. New blocks `offers` (what the board has: tools, Python modules, readable
+  paths), `version`, `target-list`, `pipeline`, `update`, `report`, `validate-report`, `smoke` and `validate-capture`; a test
+  fails if a command has none. `rootfs` no longer depends on `/usr/sbin` being on `PATH`.
+- Board kit: `KIT_SKIP=name,name` leaves named blocks out and records each as skipped with that reason.
+- Board kit: measurements. Where `trtexec` is present, `measure.py` records memory, the throughput and latency lines
+  `trtexec` printed, and power rails and GPU load where `tegrastats` answers, for the small model and the public
+  ResNet-50, each figure with its instrument and unknown with a reason where there is none. Nothing is tuned and no
+  root is used. Indicative on a shared board; not run on a board yet.
+- Board kit: `measure.py` says what its readings are. The process memory figure is now
+  `process_resident_highest_sample`, marked as a lower bound with the number of samples and how many had a process
+  that could not be read; `wall_seconds` is replaced by an `observer` object giving the elapsed time, the sampling
+  interval and their limits; tegrastats summaries say `highest_sample`, not `peak`.
+- Board kit: results leave as one file. The kit writes `egrit-kit-results.tar` and prints its SHA-256, sends it with
+  one HTTP PUT when `KIT_UPLOAD_URL` is set (the address is never printed or stored), and `kit_transfer.py` gives a
+  text form and a receiver check that verifies the hash, every member and the log's seal.
 - `device` and `device --inventory` where `dpkg-query` is not present, such as on a Yocto image (#265): CUDA, TensorRT,
   cuDNN and VPI versions are read from the library's file name, or for CUDA from `version.json` or `version.txt`. No
   library is loaded and no command is run. Additive fields: `basis` and `partial` on those facts and in

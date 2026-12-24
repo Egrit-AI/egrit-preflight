@@ -48,6 +48,17 @@ def read_small_file(path, limit=MAX_FILE_BYTES):
     return data
 
 
+def read_inside(root, relative, limit=MAX_FILE_BYTES):
+    """read_small_file for a path under `root`, refusing a link that leads out of an alternate root.
+
+    Reading through such a link would report this machine's file as the inspected filesystem's."""
+    path = os.path.join(str(root), relative.lstrip("/"))
+    real, base = os.path.realpath(path), os.path.realpath(str(root))
+    if base != "/" and os.path.commonpath([base, real]) != base:
+        raise OSError("link leads out of the inspected root")
+    return read_small_file(real, limit=limit)
+
+
 def output_path_problem(path):
     """Why a report cannot be written to `path`, or None. Checked before any work is done."""
     if os.path.islink(path):

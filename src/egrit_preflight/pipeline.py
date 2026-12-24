@@ -14,7 +14,7 @@ from . import assessment_v2
 
 FORMAT = "egrit-preflight.pipeline/1"
 FACTS = "egrit-preflight.pipeline-facts/1"
-RESULT = "egrit-preflight.pipeline-assessment/2"
+RESULT = "egrit-preflight.pipeline-assessment/3"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 NAME = re.compile(r"[a-zA-Z0-9_.:/-]{1,128}")
 FIELDS = ("inputs", "preprocessing", "postprocessing", "runtime_dependencies", "resources")
@@ -22,6 +22,14 @@ BINDINGS = ("workload_digest", "config_digest", "manifest_digest", "platform")
 # Facts that a facts document may say the origin of (#157): every value an assessment compares.
 GRADED = ("manifest_digest", "platform", "target_id") + FIELDS
 GRADES = ("observed", "declared")  # strongest first
+# What an application needs, and how each figure is known (#267). A declaration may grade only these.
+REQUIRED = ("runtime_dependencies", "resources")
+# Strongest first. An estimate is a named tool's prediction: above a bare statement, below a measurement.
+REQUIREMENT_GRADES = ("observed", "estimated", "declared")
+ORDER = ("observed", "estimated", "declared", "ungraded")  # strongest first, both sides
+MEASURES = ("typical", "worst-case")
+OBSERVED_ON = ("target", "off-target")
+INSTRUMENT = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
 SUPPLIERS = ("vendor", "isv", "operator", "tool", "third-party")
 REFERENCE = re.compile(r"[^\x00-\x1f\x7f]{1,256}")
 
@@ -143,20 +151,56 @@ def _date(value):
     return True
 
 
-def _provenance(value, doc):
-    """Where each fact came from: a grade and a supplier role, never a person's name."""
+def _tool(value):
+    return (isinstance(value, dict) and set(value) == {"name", "version"}
+            and _name(value["name"]) and _name(value["version"]))
+
+
+def _requirement_extras(key, entry):
+    """What an estimated or observed requirement must or may say about how it was produced (#267)."""
+    grade = entry["grade"]
+    allowed = {"estimated": {"tool", "measures"}, "observed": {"tool", "observed_on", "instrument"}}.get(grade, set())
+    if not set(entry) & {"tool", "measures", "observed_on", "instrument"} <= allowed:
+        raise ValueError("provenance field not allowed for this grade")
+    if grade == "estimated" and "tool" not in entry:
+        raise ValueError("an estimate names its tool and version")
+    if "tool" in entry and not _tool(entry["tool"]):
+        raise ValueError("invalid provenance tool")
+    # An estimated resource says whether it is a typical or a worst-case figure; a dependency has no such reading.
+    if (grade == "estimated" and key == "resources") != ("measures" in entry):
+        raise ValueError("an estimated resource says what it measures, and nothing else does")
+    if "measures" in entry and entry["measures"] not in MEASURES:
+        raise ValueError("invalid provenance measure")
+    if "observed_on" in entry and entry["observed_on"] not in OBSERVED_ON:
+        raise ValueError("invalid provenance observation place")
+    if "instrument" in entry and (not isinstance(entry["instrument"], str)
+                                  or not INSTRUMENT.fullmatch(entry["instrument"])):
+        raise ValueError("invalid provenance instrument")
+
+
+def _provenance(value, doc, requirement=False):
+    """Where each fact came from: a grade and a supplier role, never a person's name.
+
+    In a declaration (`requirement`), how each figure the application needs is known (#267).
+    """
     if not isinstance(value, dict) or not value:
         raise ValueError("expected a non-empty provenance object")
+    extras = {"tool", "measures", "observed_on", "instrument"} if requirement else set()
     for key, entry in value.items():
-        if key not in GRADED:
+        if key not in (REQUIRED if requirement else GRADED):
             raise ValueError("provenance names an unknown fact")
         if doc[key] is None:
             raise ValueError("provenance for a null fact")
+        if requirement and not doc[key]:
+            raise ValueError("provenance for an empty requirement")
         if not isinstance(entry, dict) or not {"grade", "supplier", "reference", "as_of"} <= set(entry) \
-                or not set(entry) <= {"grade", "supplier", "reference", "sha256", "as_of"}:
+                or not set(entry) <= {"grade", "supplier", "reference", "sha256", "as_of"} | extras:
             raise ValueError("unexpected or missing provenance fields")
-        if entry["grade"] not in GRADES or entry["supplier"] not in SUPPLIERS:
+        if entry["grade"] not in (REQUIREMENT_GRADES if requirement else GRADES) \
+                or entry["supplier"] not in SUPPLIERS:
             raise ValueError("invalid provenance grade or supplier")
+        if requirement:
+            _requirement_extras(key, entry)
         if not isinstance(entry["reference"], str) or not REFERENCE.fullmatch(entry["reference"]):
             raise ValueError("invalid provenance reference")
         if entry.get("sha256") is not None and not _digest(entry["sha256"]):
@@ -168,7 +212,7 @@ def _provenance(value, doc):
 def _document(raw, format):
     doc = _load(raw)
     extra = ("target_id",) if format == FACTS else ()
-    provenance = doc.pop("provenance", None) if format == FACTS and isinstance(doc, dict) else None
+    provenance = doc.pop("provenance", None) if isinstance(doc, dict) else None
     _exact(doc, ("format",) + BINDINGS + FIELDS + extra)
     if doc["format"] != format:
         raise ValueError("unsupported pipeline format")
@@ -198,7 +242,7 @@ def _document(raw, format):
         elif key == "resources":
             _map(value, _resource)
     if provenance is not None:
-        _provenance(provenance, doc)
+        _provenance(provenance, doc, requirement=format == FORMAT)
     doc["provenance"] = provenance or {}
     return doc
 
@@ -252,8 +296,9 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
     configuration bytes, raises ValueError: the evidence is refused, not assessed.
 
     Facts are caller-supplied static evidence, not authenticated observations. A facts document may
-    say where each fact came from (`provenance`); each compared check then reports that grade, and
-    `weakest_match_grade` the weakest behind a match. The grade never changes an outcome.
+    say where each fact came from (`provenance`), and a declaration how each figure the application
+    needs is known (declared, estimated by a named tool, or observed). Each compared check reports
+    those grades, and `weakest_match_grade` the weakest behind a match. A grade never changes an outcome.
     Resource keys have explicit units by contract; versions compare exactly.
     """
     for pin in (declaration_pin, facts_pin):
@@ -329,18 +374,21 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
                 entry = f["provenance"].get(key)
                 check["evidence"] = ({k: entry[k] for k in ("grade", "supplier", "as_of")}
                                      if entry else "ungraded")
+            # How the application's own figure is known (#267). An empty requirement has nothing to grade.
+            if key in REQUIRED and d[key]:
+                entry = d["provenance"].get(key)
+                check["requirement_evidence"] = (
+                    {k: entry[k] for k in ("grade", "supplier", "as_of", "tool", "measures", "observed_on",
+                                           "instrument") if k in entry} if entry else "ungraded")
     else:
         for key in ("manifest_digest", "platform", "workload_manifest", "target_id") + FIELDS:
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}
-    graded = [c["evidence"] for c in checks if c["outcome"] == "match" and "evidence" in c]
-    if not graded:
-        weakest = None
-    elif "ungraded" in graded:
-        weakest = "ungraded"
-    else:
-        weakest = max((e["grade"] for e in graded), key=GRADES.index)
+    graded = [c[side] for c in checks if c["outcome"] == "match"
+              for side in ("evidence", "requirement_evidence") if side in c]
+    weakest = max(("ungraded" if e == "ungraded" else e["grade"] for e in graded),
+                  key=ORDER.index, default=None)
     facts_verified = next(c for c in checks if c["id"] == "facts")["outcome"] == "match"
     target_verified = facts_verified and expected_target is not None and f["target_id"] == expected_target
     return {"format": RESULT, "scope": "static-declarations", "hardware_verified": False,

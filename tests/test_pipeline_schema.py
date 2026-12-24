@@ -2,7 +2,7 @@
 
 The code is authoritative. The only accepted divergences are KNOWN_STRICTER: JSON Schema 2020-12 counts 1.0 as an
 integer, the code refuses it; a schema date pattern accepts 2026-02-30, the code refuses a date that does not exist;
-and the schema cannot refuse provenance for a fact that is null, the code does. Any other disagreement fails. Needs the real `jsonschema` package; the CI verifier job
+and the schema cannot refuse provenance for a fact that is null or a requirement that is empty, the code does. Any other disagreement fails. Needs the real `jsonschema` package; the CI verifier job
 installs it and fails if this module is skipped.
 """
 import copy
@@ -95,8 +95,57 @@ FACTS_MUTATIONS = [
     ("provenance extra field", ("provenance",), {"inputs": dict(ENTRY, extra=1)}),
     ("provenance impossible date", ("provenance",), {"inputs": dict(ENTRY, as_of="2026-02-30")}),
 ]
+ESTIMATE = dict(ENTRY, grade="estimated", supplier="tool", tool={"name": "example-estimator", "version": "1.2.3"},
+                measures="worst-case")
+OBSERVED = dict(ENTRY, grade="observed")
+# Declarations only: how each figure the application needs is known (#267).
+DECLARATION_MUTATIONS = [
+    ("requirement declared", ("provenance",), {"resources": ENTRY, "runtime_dependencies": dict(ENTRY, sha256=D)}),
+    ("requirement estimated", ("provenance",), {"resources": ESTIMATE}),
+    ("requirement observed", ("provenance",), {"resources": dict(
+        OBSERVED, observed_on="target", instrument="tegrastats RAM", tool={"name": "tegrastats", "version": "36.4.3"})}),
+    ("requirement observed off target", ("provenance",), {"runtime_dependencies": dict(OBSERVED, observed_on="off-target")}),
+    ("dependency estimated", ("provenance",),
+     {"runtime_dependencies": {k: v for k, v in ESTIMATE.items() if k != "measures"}}),
+    ("requirement empty", ("provenance",), {}),
+    ("requirement names an interface fact", ("provenance",), {"inputs": ENTRY}),
+    ("requirement bad grade", ("provenance",), {"resources": dict(ENTRY, grade="verified")}),
+    ("requirement named person", ("provenance",), {"resources": dict(ENTRY, supplier="Jane Smith")}),
+    ("requirement missing field", ("provenance",), {"resources": {k: ENTRY[k] for k in ("grade", "supplier", "as_of")}}),
+    ("requirement extra field", ("provenance",), {"resources": dict(ENTRY, extra=1)}),
+    ("requirement long reference", ("provenance",), {"resources": dict(ENTRY, reference="x" * 257)}),
+    ("requirement bad digest", ("provenance",), {"resources": dict(ENTRY, sha256="sha256:ABC")}),
+    ("estimate without tool", ("provenance",), {"resources": {k: v for k, v in ESTIMATE.items() if k != "tool"}}),
+    ("estimate without tool version", ("provenance",), {"resources": dict(ESTIMATE, tool={"name": "x"})}),
+    ("estimate with empty tool version", ("provenance",), {"resources": dict(ESTIMATE, tool={"name": "x", "version": ""})}),
+    ("estimate tool extra key", ("provenance",),
+     {"resources": dict(ESTIMATE, tool={"name": "x", "version": "1", "vendor": "y"})}),
+    ("estimate tool as text", ("provenance",), {"resources": dict(ESTIMATE, tool="x 1")}),
+    ("estimate trailing LF tool version", ("provenance",), {"resources": dict(ESTIMATE, tool={"name": "x", "version": "1\n"})}),
+    ("estimated resource without measure", ("provenance",),
+     {"resources": {k: v for k, v in ESTIMATE.items() if k != "measures"}}),
+    ("estimate bad measure", ("provenance",), {"resources": dict(ESTIMATE, measures="peak")}),
+    ("dependency with a measure", ("provenance",), {"runtime_dependencies": ESTIMATE}),
+    ("estimate with observation place", ("provenance",), {"resources": dict(ESTIMATE, observed_on="target")}),
+    ("estimate with instrument", ("provenance",), {"resources": dict(ESTIMATE, instrument="x")}),
+    ("declared with tool", ("provenance",), {"resources": dict(ENTRY, tool=ESTIMATE["tool"])}),
+    ("declared with measure", ("provenance",), {"resources": dict(ENTRY, measures="typical")}),
+    ("declared with observation place", ("provenance",), {"resources": dict(ENTRY, observed_on="target")}),
+    ("observed with measure", ("provenance",), {"resources": dict(OBSERVED, measures="typical")}),
+    ("observed bad place", ("provenance",), {"resources": dict(OBSERVED, observed_on="nearby")}),
+    ("observed instrument control character", ("provenance",), {"resources": dict(OBSERVED, instrument="a\nb")}),
+    ("observed long instrument", ("provenance",), {"resources": dict(OBSERVED, instrument="x" * 129)}),
+    ("observed empty instrument", ("provenance",), {"resources": dict(OBSERVED, instrument="")}),
+    ("requirement impossible date", ("provenance",), {"resources": dict(ENTRY, as_of="2026-02-30")}),
+]
+# The facts side keeps observed and declared only: no estimate, and none of an estimate's or observation's fields.
+FACTS_MUTATIONS += [
+    ("facts provenance estimated", ("provenance",), {"resources": ESTIMATE}),
+    ("facts provenance estimated grade only", ("provenance",), {"resources": dict(ENTRY, grade="estimated")}),
+    ("facts provenance observation place", ("provenance",), {"resources": dict(OBSERVED, observed_on="target")}),
+]
 # Names whose documents the schema accepts and the code refuses, by design.
-KNOWN_STRICTER = {"float dimension", "float resource", "provenance impossible date"}
+KNOWN_STRICTER = {"float dimension", "float resource", "provenance impossible date", "requirement impossible date"}
 
 
 @unittest.skipIf(Draft202012Validator is None, "needs the jsonschema package (installed in the CI verifier job)")
@@ -106,7 +155,7 @@ class PipelineSchemaParity(unittest.TestCase):
                                        (FACTS, "pipeline-facts.schema.json", pipeline.FACTS)):
             schema = json.loads((ROOT / "schema" / filename).read_text(encoding="utf-8"))
             validator = Draft202012Validator(schema)
-            for name, path, value in MUTATIONS + (FACTS_MUTATIONS if base is FACTS else []):
+            for name, path, value in MUTATIONS + (FACTS_MUTATIONS if base is FACTS else DECLARATION_MUTATIONS):
                 doc = base if name == "valid" else _set(base, path, value)
                 with self.subTest(schema=filename, case=name):
                     schema_ok = validator.is_valid(doc)
@@ -128,9 +177,63 @@ class PipelineSchemaParity(unittest.TestCase):
         self.assertTrue(validator.is_valid(doc))
         with self.assertRaisesRegex(ValueError, "null fact"):
             pipeline._document(json.dumps(doc).encode(), pipeline.FACTS)
+        # The same on the application's side (#267): provenance for a requirement that lists nothing.
+        doc = _set(_set(DECLARATION, ("runtime_dependencies",), {}), ("provenance",), {"runtime_dependencies": ENTRY})
+        validator = Draft202012Validator(json.loads((ROOT / "schema" / "pipeline.schema.json").read_text()))
+        self.assertTrue(validator.is_valid(doc))
+        with self.assertRaisesRegex(ValueError, "empty requirement"):
+            pipeline._document(json.dumps(doc).encode(), pipeline.FORMAT)
+
+    def test_result_schema_carries_the_requirement_grade_and_nothing_stronger(self):
+        # Bug class: the result schema lets an estimate pass as another grade, or drops its tool.
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
+        fixture = test_pipeline.PipelineTest()
+        fixture.setUp()
+        fixture.declaration["provenance"] = {
+            "resources": ESTIMATE,
+            "runtime_dependencies": dict(OBSERVED, observed_on="off-target", instrument="package list")}
+        result = fixture.run_assessment()
+        self.assertTrue(validator.is_valid(result))
+        self.assertEqual(result["weakest_match_grade"], "ungraded")
+
+        def forged(check_id, change):
+            doc = copy.deepcopy(result)
+            check = next(c for c in doc["checks"] if c["id"] == check_id)
+            change(check)
+            return doc
+
+        estimate = next(c for c in result["checks"] if c["id"] == "resources")["requirement_evidence"]
+        controls = [
+            ("estimate without its tool", forged("resources", lambda c: c["requirement_evidence"].pop("tool"))),
+            ("estimate without tool version",
+             forged("resources", lambda c: c["requirement_evidence"]["tool"].pop("version"))),
+            ("estimate relabelled observed with its measure kept",
+             forged("resources", lambda c: c["requirement_evidence"].update(grade="observed"))),
+            ("declared with a tool", forged("resources", lambda c: c["requirement_evidence"].update(
+                grade="declared", measures=None) or c["requirement_evidence"].pop("measures"))),
+            ("estimate with an observation place",
+             forged("resources", lambda c: c["requirement_evidence"].update(observed_on="target"))),
+            ("unknown grade", forged("resources", lambda c: c["requirement_evidence"].update(grade="verified"))),
+            ("requirement grade on an interface check",
+             forged("inputs", lambda c: c.update(requirement_evidence=estimate))),
+            ("estimate as the facts-side evidence", forged("resources", lambda c: c.update(evidence=estimate))),
+            ("estimated grade on the facts side",
+             forged("resources", lambda c: c.update(evidence={"grade": "estimated", "supplier": "tool",
+                                                              "as_of": "2026-12-23"}))),
+            ("unknown weakest grade", dict(result, weakest_match_grade="verified")),
+        ]
+        for label, doc in controls:
+            with self.subTest(case=label):
+                self.assertFalse(validator.is_valid(doc))
+        self.assertTrue(validator.is_valid(dict(result, weakest_match_grade="estimated")))
+        # The version 2 schema stays for 0.7.0 results and refuses a version 3 result.
+        old = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
+        self.assertFalse(old.is_valid(result))
 
     def test_result_schema_requires_exact_end_of_identity_tokens(self):
-        schema = json.loads((ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8"))
         validator = Draft202012Validator(schema)
         result = pipeline.assess(D, D, expected_manifest=D,
                                  expected_platform="linux/arm64", expected_target="synthetic-orin")
@@ -143,7 +246,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_result_schema_accepts_producer_decisions(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()
@@ -162,7 +265,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_result_schema_refuses_impossible_check_sets_and_decisions(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()
@@ -190,7 +293,7 @@ class PipelineSchemaParity(unittest.TestCase):
 
     def test_binding_check_rows_agree_with_presence_and_prerequisites(self):
         validator = Draft202012Validator(json.loads(
-            (ROOT / "schema" / "pipeline-assessment-2.schema.json").read_text(encoding="utf-8")))
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
         fixture = test_pipeline.PipelineTest()
         fixture.setUp()
         match = fixture.run_assessment()

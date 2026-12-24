@@ -228,7 +228,7 @@ Where this fits in a build-to-device process, what to do with each outcome, and 
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md).
 The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/report-contract.md).
 How `pipeline` compares a digest-pinned application declaration with independently supplied facts, offline, and
-what each outcome and exit code means (0.7.0 produces `pipeline-assessment/2`; the 0.6.0 wheel produces `/1`):
+what each outcome and exit code means (the version after 0.7.0 produces `pipeline-assessment/3`; 0.7.0 produces `/2` and the 0.6.0 wheel `/1`):
 [docs/pipeline.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md).
 How `update` assesses a NixOS or Yocto update offline before it is delivered, from two Nix path-info exports or two
 image manifests and an optional saved inventory, and what each check does not establish (source checkout only; not
@@ -350,12 +350,20 @@ the visible installation. GPU execution is a separate check.
 
 `device --inventory --json > my-jetson.json` also exports the runtime versions for `image --target`.
 
-**Without dpkg (#265).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device` and
+**Without dpkg (#265, #268).** Some Jetson images, such as Yocto builds, have no `dpkg-query`. Only there, `device`
+and `device --inventory` first read an opkg status file, `/var/lib/opkg/status`, if the image kept one: an installed
+`cuda-cudart`, `tensorrt`, `cudnn` or `libnvvpi<N>` record (the names OE4T meta-tegra's recipes use, read 2026-12-23)
+gives the version with `basis` `opkg-status-file`, and `partial: true` when it has fewer parts than NVIDIA's package
+version. No command is run and an `rpm` database is not read. Only a database that is missing, or that names no
+installed package for a runtime, is passed over. One that is denied, cut off or malformed, or that lists a runtime package twice,
+half installed, in several versions or with a version its own name contradicts, leaves that runtime unknown with the
+reason. Then, still only there, `device` and
 `device --inventory` read the CUDA, TensorRT, cuDNN and VPI versions from the installed library's file name, or for CUDA
 from its `version.json` or `version.txt`. No library is loaded. Such a value names its source and carries a `basis` of
 `library-file-name` or `cuda-version-file`, and `partial: true` when the name has fewer parts than NVIDIA's package
 version (TensorRT and cuDNN). Several versions, or sources that disagree, stay unknown. JetPack stays unknown. Fixed
-folders are searched, not the Nix store, so NixOS usually still reads unknown. Tested with planted files only; no Yocto
+folders are searched, not the Nix store, so NixOS usually still reads unknown unless you supply `--nix-closure` (see
+the stack layers below). Tested with planted files only; no Yocto
 image or board has been tested.
 
 A local `opencv_version --verbose` query reports `opencv_version` and `opencv_cuda_build`
@@ -425,12 +433,41 @@ referenced store objects exist, that their closure is complete, that a generatio
 or that rollback works. No command, network or physical validation is added; strict
 inventory acceptance is unchanged.
 
+**Update-client markers (#268).** The inventory output also has an `update_clients` section, for boards updated by
+RAUC, SWUpdate or Mender rather than Nix. It reports whether each client's usual files are visible (`observed`,
+`missing`, `denied`, `malformed` or `error`), and for RAUC how many slots `/etc/rauc/system.conf` declares, how many
+have a boot name, the most in one slot class, whether the kernel command line's `rauc.slot=` names one of them, and how
+many other slots in that slot's own class have their own boot name and device, may be written and do not hold a
+bootloader. A configuration that repeats a key, gives two system slots one device, names a bootloader RAUC does not
+support or has a malformed slot section or unknown slot key is `ambiguous` and gives no counts; other sections are not checked.
+A command line whose root file system or verity device is that of a slot outside the booted one's group is `ambiguous`
+too. Device mapper tables (`dm-mod.create=`) are not read. No
+client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
+configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
+outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check,
+unless the record was taken in a container or does not show that it was not.
+The RAUC slot rules were read from its reference and source on 2026-12-23; the file locations are the clients' usual
+ones and were not checked against a board. Two device paths that are links to one partition are not recognised as the
+same device. Planted files only.
+
 **Declared versus observed stack layers (#197).** The inventory output also has a `software_stack` section. It grades
 JetPack, Jetson Linux, kernel, CUDA, TensorRT, GPU driver and carrier by what produced each value. `evidence` is
 `observed` when the running system reported it (the running kernel, or a loaded NVIDIA RM driver's
 `/proc/driver/nvidia/version`), `declared` when a package database entry, a release file or a device-tree compatible
 states it, and `none` when it is unknown. `basis` names the source kind. A declared layer does not show what is loaded
-or in use. No layer is inferred from another, from the module identity or from Nix store paths. With an alternate root,
+or in use. No layer is inferred from another or from the module identity. One rule changed on 2026-12-23 (#268): where
+`dpkg-query` is not present, the opkg and library sources above were read and name no CUDA or TensorRT, and you supply `--nix-closure`, the one version its store names state
+(`cuda_cudart-<version>` or `tensorrt-<version>`, with nixpkgs' `cuda<release>-` prefix or `-lib` output or without) is
+taken as `declared`, with `basis` `nix-store-name`. Before that date no
+layer came from a Nix store name. The reason is that a NixOS board has no package database, so these layers always
+read unknown. The limits: a store name is what the closure's builder called a path, weaker than a package record; it
+describes the closure you supplied, not a system-wide installation or what is loaded; several different versions
+stay unknown, as does a CUDA version that its own `cuda<release>-` prefix contradicts; a pre-release, another output,
+language bindings or a path the export only references can contradict a version but never supply one; a
+layer that already has a value, or whose own source was denied, malformed or conflicting, is never replaced; and the live Nix store is never searched. The
+closure receipt's additive `store_name_versions` field holds the same result. Synthetic names only; not checked
+against a real NixOS closure. With an alternate root,
+a library folder that is a link out of it is not followed and counts as nothing found, and
 the running kernel is left unknown and a driver version file is only declared. The integrated Orin GPU driver exposes no
 version interface, so its driver layer stays unknown. One check compares the declared JetPack and Jetson Linux values
 with the bundled target record for that exact JetPack version: `consistent`, `conflicting`, or `unknown` when there is no
@@ -625,10 +662,10 @@ missing GPU.
 
 ### Board kit
 
-`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,
-`device --inventory`, `device --observe`, `--container-readiness`, `target`, `assess`, `pack`, `verify`, `engine`, and
-`image` and `gpu-probe` where Docker answers), writes every result to `kit-results/results.txt` and ends that
-file with a SHA-256 line over its contents. It does not assume Docker: a block whose need is not met is written as
+`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks, one or more for
+each of Preflight's commands (a test fails if a command has none), writes every result to `kit-results/results.txt`
+and ends that file with a SHA-256 line over its contents. Its first block, `offers`, lists what the board has for the
+rest: tools, Python modules and readable paths. It does not assume Docker: a block whose need is not met is written as
 `SKIPPED` with the reason, and the blocks below run without it. Run it again after an interruption and it resumes at the first block not
 yet done. `run-kit.sh --clean` removes exactly the paths the run created, which it lists in `kit-results/created.txt`,
 including `~/.docker` only if the run created it; nothing else is touched. It never asks for a credential, never logs
@@ -654,7 +691,27 @@ container we control reaches the GPU. With no GPU device node it starts nothing 
 Preflight has `engine --record` and `capture` it writes the build record, compares it and bundles the results that
 can leave the board.
 
-`scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
+`KIT_SKIP=name,name` leaves the named blocks out; each is recorded as `SKIPPED: left out by KIT_SKIP`.
+
+**Measurements.** Where `trtexec` is present, `measure.py` times the small model and the public ResNet-50
+(`fetch-model-resnet50`, about 103 MB, the same pinned-hash rule) and writes one record per run under
+`kit-results/measure/`: the process's resident memory, the system's lowest available memory, the throughput and
+latency lines `trtexec` itself printed, and power rails and GPU load where `tegrastats` answers. Every figure names
+the instrument it came from; one with no instrument on that board is recorded as unknown with the reason. The kit
+changes no power mode, clock or fan and needs no root. On a board shared with other users these are indicative
+readings, not a benchmark, and the record says that sharing is not established. Not yet run on a board.
+
+**One file out.** After the log is sealed the kit writes `kit-results/egrit-kit-results.tar` (the log, the device
+record, the capture bundle and the measurement records; never a model, an engine or a root filesystem) and prints its
+SHA-256. Write that hash down separately. If `KIT_UPLOAD_URL` is set the kit sends that one file there with one HTTP
+PUT and prints the host and status, never the address, which is not written to any file; use an address that allows
+one upload and expires. Otherwise move the file yourself, or print it as text with
+`python3 kit_transfer.py text kit-results/egrit-kit-results.tar`. On your own machine,
+`python3 kit_transfer.py receive BUNDLE NEW_DIR --sha256 HASH` checks the hash, every member and the log's seal,
+unpacks into a new directory and lists how each block ended (`restore` rebuilds the file from the text form first).
+The hashes show the bytes arrived unchanged; they do not authenticate the board.
+
+`scripts/build_kit.py` packs the script, its helpers, the inputs and a wheel into a reproducible tarball (fixed epoch, sorted
 entries, owner 0:0). A release publishes that tarball beside the wheel as `egrit-preflight-kit-X.Y.Z.tar`: the
 release notes carry its SHA-256, and the release workflow rebuilds it from the qualified wheel and publishes nothing
 if the hash differs. On a board:

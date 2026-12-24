@@ -1,0 +1,34 @@
+{
+  "created": "2026-11-29T11:01:45+00:00",
+  "environment": {
+    "machine": "x86_64",
+    "numpy": "2.5.4",
+    "onnxruntime": "1.31.0",
+    "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "inputs": {
+    "count": 100,
+    "path": "in.bin",
+    "sha256": "16cdfa5006482ba118e82a29971b2b59b2dc10bfa4ea9972aa107c3bb51f70c7"
+  },
+  "kind": "run",
+  "model": {
+    "path": "model.onnx",
+    "sha256": "3f03fdef724b22947eed826f1eef1dc5c34151bb4c37d634f1db89dfa2dd1526"
+  },
+  "outputs": {
+    "layout": "batched",
+    "names": [
+      "resnetv17_dense0_fwd"
+    ],
+    "sha256": "c3773d94350e7ba38eeb0b810f9c76e7338c9cf41274ceccae00f96593818b92"
+  },
+  "provider": {
+    "active": [
+      "CPUExecutionProvider"
+    ],
+    "name": "CPUExecutionProvider",
+    "preset": "cpu"
+  }
+}
