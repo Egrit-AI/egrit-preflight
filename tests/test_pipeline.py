@@ -256,7 +256,7 @@ class PipelineTest(unittest.TestCase):
     def test_provenance_is_reported_and_never_decides(self):
         # Where a fact came from is reported on its check; the outcome and decision are unchanged (#157).
         plain = self.run_assessment()
-        self.assertEqual(plain["format"], "egrit-preflight.pipeline-assessment/2")
+        self.assertEqual(plain["format"], "egrit-preflight.pipeline-assessment/3")
         checks = {c["id"]: c for c in plain["checks"]}
         for key in ("declaration", "facts", "workload_manifest"):
             self.assertNotIn("evidence", checks[key])
@@ -266,6 +266,8 @@ class PipelineTest(unittest.TestCase):
 
         entry = {"grade": "observed", "supplier": "tool", "reference": "read from the pinned model", "as_of": "2026-12-16"}
         self.facts["provenance"] = {key: dict(entry) for key in pipeline.GRADED}
+        # The figures the application needs are graded too (#267); observed here, so the facts decide the weakest.
+        self.declaration["provenance"] = {key: dict(entry) for key in pipeline.REQUIRED}
         self.facts["provenance"]["runtime_dependencies"] = {
             "grade": "declared", "supplier": "vendor", "reference": "vendor answer", "sha256": None, "as_of": "2026-12-20"}
         graded = self.run_assessment()
@@ -325,11 +327,129 @@ class PipelineTest(unittest.TestCase):
         self.facts["runtime_dependencies"] = None
         with self.assertRaisesRegex(ValueError, "null fact"):
             self.run_assessment()
-        # A declaration states the ISV's claim; it carries no provenance.
+        # A declaration grades only what the application needs (#267), not its interface.
         self.facts["runtime_dependencies"] = {}
         self.declaration["provenance"] = {"inputs": entry}
-        with self.assertRaisesRegex(ValueError, "unexpected or missing document fields"):
+        with self.assertRaisesRegex(ValueError, "unknown fact"):
             self.run_assessment()
+
+    ESTIMATE = {"grade": "estimated", "supplier": "tool", "reference": "estimate from the pinned model file",
+                "as_of": "2026-12-23", "tool": {"name": "example-estimator", "version": "1.2.3"},
+                "measures": "worst-case"}
+
+    def test_requirement_grade_is_reported_and_never_decides(self):
+        # Bug class: a figure a tool predicted is shown or counted as observed or declared, or changes a decision.
+        self.facts["provenance"] = {key: {"grade": "observed", "supplier": "tool", "reference": "read on the device",
+                                          "as_of": "2026-12-16"} for key in pipeline.GRADED}
+        plain = self.run_assessment()
+        checks = {c["id"]: c for c in plain["checks"]}
+        for key in pipeline.REQUIRED:
+            self.assertEqual(checks[key]["requirement_evidence"], "ungraded")
+        for key in set(checks) - set(pipeline.REQUIRED):
+            self.assertNotIn("requirement_evidence", checks[key])
+        self.assertEqual(plain["weakest_match_grade"], "ungraded")
+
+        observed = {"grade": "observed", "supplier": "isv", "reference": "run log", "as_of": "2026-12-22",
+                    "observed_on": "off-target", "instrument": "resident set size after the run"}
+        self.declaration["provenance"] = {"resources": dict(self.ESTIMATE, sha256=None),
+                                          "runtime_dependencies": observed}
+        graded = self.run_assessment()
+        checks = {c["id"]: c for c in graded["checks"]}
+        self.assertEqual(checks["resources"]["requirement_evidence"],
+                         {"grade": "estimated", "supplier": "tool", "as_of": "2026-12-23",
+                          "tool": {"name": "example-estimator", "version": "1.2.3"}, "measures": "worst-case"})
+        self.assertEqual(checks["resources"]["evidence"]["grade"], "observed")
+        self.assertEqual(checks["runtime_dependencies"]["requirement_evidence"],
+                         {"grade": "observed", "supplier": "isv", "as_of": "2026-12-22",
+                          "observed_on": "off-target", "instrument": "resident set size after the run"})
+        self.assertEqual(graded["weakest_match_grade"], "estimated")
+        self.assertEqual(graded["decision"], plain["decision"])
+        self.assertEqual([c["outcome"] for c in graded["checks"]], [c["outcome"] for c in plain["checks"]])
+
+        # The order, weakest first: ungraded, declared, estimated, observed.
+        self.declaration["provenance"]["runtime_dependencies"] = {
+            "grade": "declared", "supplier": "isv", "reference": "release notes", "as_of": "2026-12-01"}
+        self.assertEqual(self.run_assessment()["weakest_match_grade"], "declared")
+
+        # An estimate never turns unknown into match, and one behind a mismatch is not counted.
+        self.declaration["provenance"] = {"resources": dict(self.ESTIMATE)}
+        self.declaration["runtime_dependencies"] = {}
+        available = self.facts["resources"].pop("memory_bytes")
+        unknown = self.run_assessment()
+        self.assertEqual({c["id"]: c["outcome"] for c in unknown["checks"]}["resources"], "unknown")
+        self.assertEqual((unknown["decision"], unknown["weakest_match_grade"]), ("unresolved", "observed"))
+        self.facts["resources"]["memory_bytes"] = self.declaration["resources"]["memory_bytes"] - 1
+        rejected = self.run_assessment()
+        self.assertEqual((rejected["decision"], rejected["weakest_match_grade"]), ("reject", "observed"))
+        # Nothing required: nothing to grade on the requirement side.
+        self.facts["resources"]["memory_bytes"] = available
+        del self.declaration["provenance"]
+        checks = {c["id"]: c for c in self.run_assessment()["checks"]}
+        self.assertNotIn("requirement_evidence", checks["runtime_dependencies"])
+
+    def test_requirement_provenance_is_validated(self):
+        # Bug class: an estimate with no named, versioned tool, or a grade's fields on the wrong grade, is accepted.
+        declared = {"grade": "declared", "supplier": "isv", "reference": "release notes", "as_of": "2026-12-01"}
+        observed = dict(declared, grade="observed")
+        estimate = self.ESTIMATE
+        good = [
+            {"resources": declared}, {"resources": estimate}, {"resources": observed},
+            {"resources": dict(observed, observed_on="target", instrument="tegrastats RAM",
+                               tool={"name": "tegrastats", "version": "36.4.3"})},
+            {"runtime_dependencies": {k: v for k, v in estimate.items() if k != "measures"}},
+        ]
+        for provenance in good:
+            with self.subTest(good=provenance):
+                self.declaration["provenance"] = provenance
+                self.run_assessment()
+        without = lambda key: {k: v for k, v in estimate.items() if k != key}  # noqa: E731
+        bad = [
+            ({"resources": without("tool")}, "names its tool"),
+            ({"resources": dict(estimate, tool={"name": "example-estimator"})}, "provenance tool"),
+            ({"resources": dict(estimate, tool={"name": "example-estimator", "version": ""})}, "provenance tool"),
+            ({"resources": dict(estimate, tool={"name": "a b", "version": "1"})}, "provenance tool"),
+            ({"resources": dict(estimate, tool="example-estimator 1.2.3")}, "provenance tool"),
+            ({"resources": without("measures")}, "what it measures"),
+            ({"resources": dict(estimate, measures="peak")}, "provenance measure"),
+            ({"runtime_dependencies": estimate}, "what it measures"),
+            ({"resources": dict(estimate, observed_on="target")}, "not allowed for this grade"),
+            ({"resources": dict(declared, tool=estimate["tool"])}, "not allowed for this grade"),
+            ({"resources": dict(observed, measures="typical")}, "not allowed for this grade"),
+            ({"resources": dict(observed, observed_on="nearby")}, "observation place"),
+            ({"resources": dict(observed, instrument="line\nbreak")}, "provenance instrument"),
+            ({"resources": dict(observed, instrument="x" * 129)}, "provenance instrument"),
+            ({"resources": dict(declared, grade="verified")}, "grade or supplier"),
+            ({"resources": dict(declared, supplier="Jane Smith")}, "grade or supplier"),
+            ({"platform": declared}, "unknown fact"),
+            ({}, "non-empty provenance"),
+        ]
+        for provenance, message in bad:
+            with self.subTest(provenance=provenance):
+                self.declaration["provenance"] = provenance
+                with self.assertRaisesRegex(ValueError, message):
+                    self.run_assessment()
+        # Nothing to grade where nothing is required.
+        self.declaration["runtime_dependencies"] = {}
+        self.declaration["provenance"] = {"runtime_dependencies": declared}
+        with self.assertRaisesRegex(ValueError, "empty requirement"):
+            self.run_assessment()
+        # The facts side keeps its two grades: a target's fact is not an estimate here.
+        del self.declaration["provenance"]
+        self.facts["provenance"] = {"resources": estimate}
+        with self.assertRaisesRegex(ValueError, "provenance fields"):
+            self.run_assessment()
+        self.facts["provenance"] = {"resources": dict(declared, grade="estimated")}
+        with self.assertRaisesRegex(ValueError, "grade or supplier"):
+            self.run_assessment()
+
+    def test_documents_valid_under_0_7_0_decide_as_before(self):
+        # Bug class: adding requirement provenance changes an outcome or decision for a document that has none.
+        expected = ["match"] * 11
+        self.assertEqual([c["outcome"] for c in self.run_assessment()["checks"]], expected)
+        self.declaration["provenance"] = {"resources": dict(self.ESTIMATE)}
+        with_estimate = self.run_assessment()
+        self.assertEqual([c["outcome"] for c in with_estimate["checks"]], expected)
+        self.assertEqual(with_estimate["decision"], "static-match")
 
     def test_bad_pin_or_binding_is_refused_not_assessed(self):
         d = raw(self.declaration)

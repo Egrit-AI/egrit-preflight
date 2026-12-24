@@ -228,7 +228,7 @@ Where this fits in a build-to-device process, what to do with each outcome, and 
 [docs/where-it-fits.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/where-it-fits.md).
 The report's fields and the guarantees a program reading it can rely on: [docs/report-contract.md](https://github.com/Egrit-AI/egrit-preflight/blob/b8b38552be16019426ba95b1f831fe1ad73995ea/docs/report-contract.md).
 How `pipeline` compares a digest-pinned application declaration with independently supplied facts, offline, and
-what each outcome and exit code means (0.7.0 produces `pipeline-assessment/2`; the 0.6.0 wheel produces `/1`):
+what each outcome and exit code means (the version after 0.7.0 produces `pipeline-assessment/3`; 0.7.0 produces `/2` and the 0.6.0 wheel `/1`):
 [docs/pipeline.md](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/pipeline.md).
 How `update` assesses a NixOS or Yocto update offline before it is delivered, from two Nix path-info exports or two
 image manifests and an optional saved inventory, and what each check does not establish (source checkout only; not
@@ -662,10 +662,10 @@ missing GPU.
 
 ### Board kit
 
-`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks (`doctor`, `device`,
-`device --inventory`, `device --observe`, `--container-readiness`, `target`, `assess`, `pack`, `verify`, `engine`, and
-`image` and `gpu-probe` where Docker answers), writes every result to `kit-results/results.txt` and ends that
-file with a SHA-256 line over its contents. It does not assume Docker: a block whose need is not met is written as
+`scripts/run-kit.sh` tries every command on a board in one go (#122). It runs time-boxed blocks, one or more for
+each of Preflight's commands (a test fails if a command has none), writes every result to `kit-results/results.txt`
+and ends that file with a SHA-256 line over its contents. Its first block, `offers`, lists what the board has for the
+rest: tools, Python modules and readable paths. It does not assume Docker: a block whose need is not met is written as
 `SKIPPED` with the reason, and the blocks below run without it. Run it again after an interruption and it resumes at the first block not
 yet done. `run-kit.sh --clean` removes exactly the paths the run created, which it lists in `kit-results/created.txt`,
 including `~/.docker` only if the run created it; nothing else is touched. It never asks for a credential, never logs
@@ -691,7 +691,27 @@ container we control reaches the GPU. With no GPU device node it starts nothing 
 Preflight has `engine --record` and `capture` it writes the build record, compares it and bundles the results that
 can leave the board.
 
-`scripts/build_kit.py` packs the script, inputs and a wheel into a reproducible tarball (fixed epoch, sorted
+`KIT_SKIP=name,name` leaves the named blocks out; each is recorded as `SKIPPED: left out by KIT_SKIP`.
+
+**Measurements.** Where `trtexec` is present, `measure.py` times the small model and the public ResNet-50
+(`fetch-model-resnet50`, about 103 MB, the same pinned-hash rule) and writes one record per run under
+`kit-results/measure/`: the process's resident memory, the system's lowest available memory, the throughput and
+latency lines `trtexec` itself printed, and power rails and GPU load where `tegrastats` answers. Every figure names
+the instrument it came from; one with no instrument on that board is recorded as unknown with the reason. The kit
+changes no power mode, clock or fan and needs no root. On a board shared with other users these are indicative
+readings, not a benchmark, and the record says that sharing is not established. Not yet run on a board.
+
+**One file out.** After the log is sealed the kit writes `kit-results/egrit-kit-results.tar` (the log, the device
+record, the capture bundle and the measurement records; never a model, an engine or a root filesystem) and prints its
+SHA-256. Write that hash down separately. If `KIT_UPLOAD_URL` is set the kit sends that one file there with one HTTP
+PUT and prints the host and status, never the address, which is not written to any file; use an address that allows
+one upload and expires. Otherwise move the file yourself, or print it as text with
+`python3 kit_transfer.py text kit-results/egrit-kit-results.tar`. On your own machine,
+`python3 kit_transfer.py receive BUNDLE NEW_DIR --sha256 HASH` checks the hash, every member and the log's seal,
+unpacks into a new directory and lists how each block ended (`restore` rebuilds the file from the text form first).
+The hashes show the bytes arrived unchanged; they do not authenticate the board.
+
+`scripts/build_kit.py` packs the script, its helpers, the inputs and a wheel into a reproducible tarball (fixed epoch, sorted
 entries, owner 0:0). A release publishes that tarball beside the wheel as `egrit-preflight-kit-X.Y.Z.tar`: the
 release notes carry its SHA-256, and the release workflow rebuilds it from the qualified wheel and publishes nothing
 if the hash differs. On a board:

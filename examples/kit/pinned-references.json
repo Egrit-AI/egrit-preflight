@@ -22,6 +22,12 @@
       "sha256": "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd",
       "bytes": 26143,
       "source": "The ONNX Model Zoo's Git LFS pointer for mnist-12.onnx (oid and size), read 2026-12-04, and the file hashed after download"
+    },
+    "model-resnet50": {
+      "url": "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/resnet/model/resnet50-v1-12.onnx",
+      "sha256": "3f03fdef724b22947eed826f1eef1dc5c34151bb4c37d634f1db89dfa2dd1526",
+      "bytes": 102576593,
+      "source": "The ONNX Model Zoo's resnet50-v1-12.onnx, downloaded and hashed 2026-12-23; used only for the kit's measurement blocks"
     }
   }
 }

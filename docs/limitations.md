@@ -4,6 +4,14 @@
   Jetson GPU, the NVIDIA driver or `/dev/nv*` device nodes. NVIDIA's Jetson containers rely on libraries and devices
   provided by the host, so even an `import` can fail off-device. An ARM64 `PASS` is not a Jetson `PASS`.
 - **Performance.** Emulated timings say nothing about Jetson latency, memory or power.
+- **An estimate of what an application needs.** A `pipeline` declaration may mark a required figure `estimated` and
+  name the tool and version that predicted it. That shows where the figure came from and nothing more. Preflight
+  runs no estimator and does not check the figure, the tool or the model file it was predicted from. An estimate is
+  not a measurement: it says nothing about what the application uses on a Jetson, and two estimators can disagree
+  on one model file (in the one small x86_64 trial recorded in
+  [#267](https://github.com/Egrit-AI/egrit-preflight/issues/267) on 2026-12-23, by up to nearly a factor of two).
+  `observed` on a requirement is the declaration's own word too, including whether the run was on the target. A
+  grade never changes a `pipeline` outcome: an estimate that fits is still not evidence that the application fits.
 - **JetPack / L4T compatibility rules.** Target records and image tags are declarations. The tool compares major
   versions and flags disagreement; it does not claim to know NVIDIA's full compatibility matrix.
 - **Vendor-customised devices.** A product family name does not identify the installed software. A
