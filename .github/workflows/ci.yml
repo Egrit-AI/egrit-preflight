@@ -16,7 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-24.04, not ubuntu-latest: setup-python has no Python 3.9 build for the newer ubuntu-latest image.
-        os: [ubuntu-24.04, macos-latest]
+        # macos-15-intel beside macos-latest: GitHub often had no arm64 runner free in December 2026 and cancelled the
+        # job (#274). It tests x86_64 macOS, so it adds to the Apple Silicon jobs and does not replace them.
+        os: [ubuntu-24.04, macos-latest, macos-15-intel]
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
