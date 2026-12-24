@@ -168,7 +168,8 @@ def parse_export(raw, what):
         names = set()
         for signature in signatures:
             name, sep, value = signature.partition(":") if isinstance(signature, str) else ("", "", "")
-            if not sep or not _base64(value) or not KEY_NAME_RE.fullmatch(name):
+            # Older Nix may print a signature without its padding.
+            if not sep or not _base64(value + "=" * (-len(value) % 4)) or not KEY_NAME_RE.fullmatch(name):
                 raise Refused(f"{what}: malformed signatures")
             names.add(name)
         infos[path] = {"references": references, "nar_size": nix._size(info.get("narSize")),
@@ -222,13 +223,16 @@ def _load_record(raw, what):
     return data
 
 
-def _outside_container(record):
-    # The two fields are written together; a record in which they disagree does not show where it was taken.
+def _no_container_sign(record):
+    # The first two are written together from marker files; the Nix scope also reads the control-group path. A record
+    # in which they disagree does not show where it was taken. A container that leaves none of these signs, such as
+    # systemd-nspawn, is not recognised.
     return (_get(record, "inventory", "facts", "container", "value") is False
-            and _get(record, "inventory", "context") == "unestablished")
+            and _get(record, "inventory", "context") == "unestablished"
+            and _get(record, "inventory", "facts", "nix", "value", "scope", "scope") == "unestablished")
 
 
-NOT_HOST = {}  # Compared by identity: a record not shown to be from outside a container says nothing of the board.
+NOT_HOST = {}  # Compared by identity: a record with a sign of a container says nothing of the board.
 
 
 def parse_inventory(raw, what):
@@ -238,20 +242,20 @@ def parse_inventory(raw, what):
         value = record["inventory"]["facts"]["nix"]["value"]
     except (KeyError, TypeError):
         raise Refused(f"{what}: not a 'device --inventory --json' record with Nix facts")
-    if not _outside_container(record):
+    if not _no_container_sign(record):
         return NOT_HOST
     return dict(value) if isinstance(value, dict) else {}
 
 
 def parse_update_clients(raw, what):
-    """The update-client evidence of a saved `device --inventory --json` record, and whether it was not a container.
+    """The update-client evidence of a saved `device --inventory --json` record, and whether it shows no sign of a container.
 
     In a container the configuration can be the container's while the kernel command line is the host's."""
     record = _load_record(raw, what)
     section = _get(record, "update_clients")
     if not isinstance(_get(section, "clients"), dict):
         raise Refused(f"{what}: not a 'device --inventory --json' record with update-client evidence")
-    return section, _outside_container(record)
+    return section, _no_container_sign(record)
 
 
 def _layers(names):
@@ -326,7 +330,7 @@ def _generation_count(inventory):
 
 
 NEEDS_INVENTORY = "Supply the board's saved 'device --inventory --json' record with --inventory."
-IN_CONTAINER = "The inventory is not shown to be from outside a container, so it does not describe the board."
+IN_CONTAINER = "The inventory shows a sign of a container, or does not say, so it is not taken to describe the board."
 
 
 def _binding(check_id, declared_root, inventory, which, flag):
@@ -449,7 +453,7 @@ def _yocto_checks(clients):
         checks.append(o.check("update.rollback", o.UNKNOWN,
                               "The inventory does not show a RAUC configuration with a second bootable slot "
                               "in the booted slot's class, or its evidence is incomplete, "
-                              "inconsistent or not shown to be from outside a container.",
+                              "inconsistent, or shows a sign of a container.",
                               detail="SWUpdate and Mender markers are recorded in the inventory, but their slot "
                                      "layout is not read."))
     return checks

@@ -7,6 +7,9 @@
       },
       "nix": {
         "value": {
+          "scope": {
+            "scope": "unestablished"
+          },
           "nixos": {
             "active_system_state": "observed",
             "referenced_system_store_path_sha256": "b3a7c7b7f49584284193c7b5851134262848a0d68fe1f368ce7c1f3e9bed2a0a",

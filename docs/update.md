@@ -69,8 +69,10 @@ SHA-256 digests of the input files only.
 
 ## Checks
 
-An inventory taken in a container, or not shown to be from outside one, does not describe the board: every check that
-reads it is then `UNKNOWN`.
+An inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman, Kubernetes or LXC
+control-group path), or lacks those fields, is not taken to describe the board: every check that reads it is then
+`UNKNOWN`. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use, is not recognised.
+Take the inventory on the board itself.
 
 Each check has the usual outcome and evidence grade. Exports, manifests and a saved inventory are all files
 somebody supplied, so a met check is graded `declared`, never `observed`.

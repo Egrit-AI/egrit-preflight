@@ -40,6 +40,7 @@ NEW = export({NEW_ROOT: entry([LIBC, APP2], 300), LIBC: entry([]), APP2: entry([
 
 def inventory(available=10_000, keys=("cache.example-1",), system=OLD_ROOT, generations=(1,), cache_state="observed"):
     value = {
+        "scope": {"scope": "unestablished", "state": "unknown", "markers": []},
         "nixos": {"active_system_state": "observed",
                   "referenced_system_store_path_sha256": None if system is None else sha(system),
                   "referenced_system_generation": None},
@@ -287,13 +288,15 @@ class NixUpdateTests(unittest.TestCase):
         for name, bad in (("not valid", self.changed_export(NEW, APP2, valid=False)),
                           ("shared hash", export(dict(json.loads(NEW), **{store("other", "g"): entry([])}))),
                           ("circle", export(dict(json.loads(NEW), **circle))),
-                          ("signature", self.changed_export(NEW, APP2, signatures=["cache.example-1:x"]))):
+                          ("signature", self.changed_export(NEW, APP2, signatures=["cache.example-1:x"])),
+                          ("no signature", self.changed_export(NEW, APP2, signatures=["cache.example-1:="]))):
             with self.subTest(name=name):
                 with self.assertRaises(update.Refused):
                     update.assess(OLD, bad, inventory())
                 with self.assertRaises(update.Refused):
                     update.assess(bad, NEW, inventory())
-        itself = self.changed_export(NEW, APP2, references=[LIBC, APP2], valid=True)
+        itself = self.changed_export(NEW, APP2, references=[LIBC, APP2], valid=True,
+                                     signatures=["cache.example-1:" + "A" * 86])
         self.assertEqual(update.assess(OLD, itself, inventory())["overall"], o.PASS)
 
     def test_rollback_needs_every_generation_row_whole_and_distinct(self):
@@ -316,10 +319,14 @@ class NixUpdateTests(unittest.TestCase):
                 got = outcomes(update.assess(OLD, NEW, self.changed_inventory(*keys, value=value)))
                 self.assertEqual(got["update." + check], o.UNKNOWN)
 
-    def test_an_inventory_not_shown_to_be_outside_a_container_says_nothing_of_the_board(self):
+    def test_an_inventory_with_a_sign_of_a_container_says_nothing_of_the_board(self):
         for keys, value in ((("context",), "container"), (("context",), None),
                             (("facts", "container", "value"), True), (("facts", "container", "value"), None),
-                            (("facts", "container"), None)):
+                            (("facts", "container"), None),
+                            # A Kubernetes or LXC control-group path with no marker file reads this way.
+                            (("facts", "nix", "value", "scope", "scope"), "ambiguous"),
+                            (("facts", "nix", "value", "scope", "scope"), "container"),
+                            (("facts", "nix", "value", "scope"), None)):
             with self.subTest(keys=keys, value=value):
                 record = self.changed_inventory(*keys, value=value, nix=False)
                 got = outcomes(update.assess(OLD, NEW, record, record))
@@ -382,13 +389,15 @@ OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-ima
 
 
 def clients(config="observed", largest=2, declared=True, state="observed", slots=2, bootable=2, alternatives=1,
-            version=2, detected=("rauc",), container=False, context="unestablished", **extra):
+            version=2, detected=("rauc",), container=False, context="unestablished",
+            nix_scope="unestablished", **extra):
     rauc = {"config": config, "slots": slots, "bootable_slots": bootable, "largest_bootable_class": largest,
             "booted_slot": {"state": state, "declared_in_config": declared, "alternatives": alternatives}, **extra}
     section = {"schema_version": version, "scope": "fixture", "detected": detected,
                "clients": {"rauc": rauc, "swupdate": dict.fromkeys(("sw_versions", "hwrevision", "config"), "missing"),
                            "mender": dict.fromkeys(("artifact_info", "config", "device_type"), "missing")}}
-    return json.dumps({"inventory": {"context": context, "facts": {"container": {"value": container}}},
+    return json.dumps({"inventory": {"context": context, "facts": {
+        "container": {"value": container}, "nix": {"value": {"scope": {"scope": nix_scope}}}}},
                        "update_clients": section}).encode("utf-8")
 
 
@@ -421,8 +430,10 @@ class YoctoUpdateTests(unittest.TestCase):
             update.assess(OLD_MANIFEST, OLD_MANIFEST, inventory())
         with self.assertRaises(update.Refused):
             update.assess(OLD_MANIFEST, OLD_MANIFEST, clients(), clients())
+        without_nix = json.loads(clients())
+        del without_nix["inventory"]["facts"]["nix"]
         with self.assertRaises(update.Refused):
-            update.assess(OLD, NEW, clients())
+            update.assess(OLD, NEW, json.dumps(without_nix).encode("utf-8"))
 
     def test_manifest_rejects_non_line_control_whitespace(self):
         for control in (b"\x0b", b"\x0c", b"\r", b"\x1c", b"\x1d", b"\x1e", b"\x1f"):
@@ -457,6 +468,7 @@ class YoctoUpdateTests(unittest.TestCase):
                         dict(detected=()), dict(detected=None), dict(unexpected=1),
                         dict(detected=("mender", "rauc")), dict(detected=("rauc", "rauc")),
                         dict(container=True), dict(container=None), dict(container=0),
+                        dict(nix_scope="ambiguous"), dict(nix_scope=None),
                         dict(context="container"), dict(context=None),
                         dict(slots=None), dict(slots=1), dict(slots=0), dict(slots=-2), dict(slots=True), dict(slots=2.0),
                         dict(slots="2"), dict(slots=65, bootable=2), dict(slots=10**30, bootable=10**30, largest=10**30),

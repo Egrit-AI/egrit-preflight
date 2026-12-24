@@ -12,8 +12,10 @@ themselves, from which 0.8.0 could report `PASS`. Synthetic files only; no board
 
 - `update`: two exports that disagree about a path they both list, in its references, declared size (#288) or
   `narHash` (#292), are refused. The hash is compared as a value, whichever way Nix spelled it.
-- `update`: an inventory taken in a container, or not shown to be from outside one, leaves every check that reads it
-  `UNKNOWN`, as it already did for RAUC. Before, a container's own `/nix` could stand for the board's (#292).
+- `update`: an inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman,
+  Kubernetes or LXC control-group path) leaves every check that reads it `UNKNOWN`. Before, a container's own `/nix`
+  could stand for the board's, and for RAUC the control-group path was not looked at. A container that leaves neither
+  sign, such as systemd-nspawn, is still not recognised (#292).
 - `update` and `device --inventory --nix-closure`: a `narSize` or `closureSize` of 0 is unknown, as Nix means it, and no
   longer counts as nothing to store (#292).
 - `update`: `update.rollback` is `PASS` only if every listed generation link is whole, readable and listed once (#292).
