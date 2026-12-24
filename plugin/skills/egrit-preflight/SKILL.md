@@ -1,6 +1,6 @@
 ---
 name: egrit-preflight
-description: Check a machine, container image or NVIDIA Jetson board with the open-source egrit-preflight CLI, and report what it observed without overstating it. Use when someone asks whether a linux/arm64 or Jetson container will run, what a board or image declares (Jetson Linux, JetPack, CUDA, TensorRT), whether a GPU is reachable from a container, or wants a portable evidence bundle from a device. Written for egrit-preflight 0.7.x.
+description: Check a machine, container image or NVIDIA Jetson board with the open-source egrit-preflight CLI, and report what it observed without overstating it. Use when someone asks whether a linux/arm64 or Jetson container will run, what a board or image declares (Jetson Linux, JetPack, CUDA, TensorRT), whether a GPU is reachable from a container, or wants a portable evidence bundle from a device. Written for egrit-preflight 0.8.x.
 ---
 
 # Checking a machine or Jetson board with egrit-preflight

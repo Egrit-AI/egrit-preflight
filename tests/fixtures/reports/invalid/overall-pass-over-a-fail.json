@@ -284,7 +284,7 @@
   ],
   "overall": "PASS",
   "provenance": {
-    "generated_by": "egrit-preflight 0.7.0",
+    "generated_by": "egrit-preflight 0.8.0",
     "inputs": {
       "image_reference": "example.com/app@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
       "target_record_sha256": null
@@ -306,7 +306,7 @@
   "timestamp": "2026-10-26T07:33:20Z",
   "tool": {
     "name": "egrit-preflight",
-    "version": "0.7.0"
+    "version": "0.8.0"
   },
   "uncertainties": [
     {

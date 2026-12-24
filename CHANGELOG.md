@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.8.0 (2026-12-24)
+
 - `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,
   `/var/lib/opkg/status`, is read before library file names. An installed `cuda-cudart`, `tensorrt`, `cudnn` or
   `libnvvpi<N>` record gives the version, `basis` `opkg-status-file`, `partial` when it is short. No command is run and
