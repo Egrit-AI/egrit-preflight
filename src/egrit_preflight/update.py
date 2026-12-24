@@ -8,6 +8,8 @@ applies anything. Exports and manifests are declarations; no signature or hash i
 Names from the inputs never reach the result: counts, categories and digests only.
 """
 
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -30,6 +32,9 @@ SIGNATURES_MAX = 64
 KEY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PACKAGE_FIELD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._:~-]{0,255}")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"
+GENERATION_MAX = 9999999999
+SPACE_MAX = 2 ** 53 - 1  # The most the inventory writes.
 
 # Name patterns for the layers a container or application update does not normally touch. A match
 # means the change needs a check on the device; no match is a statement about names only.
@@ -75,6 +80,52 @@ def _read(path, limit, what):
         raise Refused(f"{what}: not a regular file of at most {limit} bytes")
 
 
+def _base64(text):
+    try:
+        return base64.b64decode(text.encode("ascii"), validate=True)
+    except (UnicodeEncodeError, binascii.Error, ValueError):
+        return None
+
+
+def _nar_hash(value):
+    """The 32 bytes a declared `narHash` names, in any spelling Nix has printed; ValueError if it is not one."""
+    if not isinstance(value, str) or value[:7] not in ("sha256-", "sha256:"):
+        raise ValueError("narHash")
+    text, digest = value[7:], None
+    if value[6] == ":" and SHA256_RE.fullmatch(text):
+        digest = bytes.fromhex(text)
+    elif value[6] == ":" and len(text) == 52 and set(text) <= set(NIX32):
+        number = 0
+        for char in text:
+            number = number * 32 + NIX32.index(char)
+        digest = number.to_bytes(32, "little") if number < 2 ** 256 else None
+    elif len(text) == 44:
+        digest = _base64(text)
+    if digest is None or len(digest) != 32:
+        raise ValueError("narHash")
+    return digest
+
+
+def _has_cycle(infos):
+    """Whether listed paths reference each other in a circle. A path may reference itself; Nix allows no other."""
+    waiting = {path: {ref for ref in info["references"] if ref != path and ref in infos}
+               for path, info in infos.items()}
+    users = {}
+    for path, refs in waiting.items():
+        for ref in refs:
+            users.setdefault(ref, []).append(path)
+    counts = {path: len(refs) for path, refs in waiting.items()}
+    ready = [path for path, count in counts.items() if not count]
+    done = 0
+    while ready:
+        done += 1
+        for user in users.get(ready.pop(), ()):
+            counts[user] -= 1
+            if not counts[user]:
+                ready.append(user)
+    return done != len(infos)
+
+
 def kind_of(raw):
     return NIX if raw.lstrip(b" \t\r\n")[:1] in (b"[", b"{") else YOCTO
 
@@ -99,6 +150,12 @@ def parse_export(raw, what):
         # As in the inventory's reader: an explicit path must agree with its key.
         if "path" in info and nix._canonical_store_path(info["path"]) != path:
             raise Refused(f"{what}: an entry's path disagrees with its key")
+        if info.get("valid", True) is not True:
+            raise Refused(f"{what}: an entry is marked as not valid in its store")
+        try:
+            nar_hash = None if info.get("narHash") is None else _nar_hash(info["narHash"])
+        except ValueError:
+            raise Refused(f"{what}: malformed narHash")
         references = [nix._canonical_store_path(ref) for ref in info["references"]]
         edges += len(references)
         if None in references or len(set(references)) != len(references) or edges > EXPORT_MAX_REFERENCES:
@@ -111,11 +168,15 @@ def parse_export(raw, what):
         names = set()
         for signature in signatures:
             name, sep, value = signature.partition(":") if isinstance(signature, str) else ("", "", "")
-            if not sep or not value or not KEY_NAME_RE.fullmatch(name):
+            if not sep or not _base64(value) or not KEY_NAME_RE.fullmatch(name):
                 raise Refused(f"{what}: malformed signatures")
             names.add(name)
         infos[path] = {"references": references, "nar_size": nix._size(info.get("narSize")),
-                       "key_names": names}
+                       "nar_hash": nar_hash, "key_names": names}
+    if len({path[:len("/nix/store/") + 32] for path in infos}) != len(infos):
+        raise Refused(f"{what}: two paths share one store hash")
+    if _has_cycle(infos):
+        raise Refused(f"{what}: paths reference each other in a circle")
     return infos
 
 
@@ -129,6 +190,9 @@ def parse_manifest(raw, what):
     # str.split() also treats several ASCII control characters as whitespace.
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text):
         raise Refused(f"{what}: an unexpected control character in the manifest")
+    # BitBake ends the file with a line ending; without one the last line may be cut short.
+    if not text.endswith("\n"):
+        raise Refused(f"{what}: no line ending after the last line, so the manifest may be cut short")
     lines = text.split("\n")
     packages = {}
     for line in lines:
@@ -158,13 +222,25 @@ def _load_record(raw, what):
     return data
 
 
+def _outside_container(record):
+    # The two fields are written together; a record in which they disagree does not show where it was taken.
+    return (_get(record, "inventory", "facts", "container", "value") is False
+            and _get(record, "inventory", "context") == "unestablished")
+
+
+NOT_HOST = {}  # Compared by identity: a record not shown to be from outside a container says nothing of the board.
+
+
 def parse_inventory(raw, what):
-    """The Nix facts of a saved `device --inventory --json` record."""
+    """The Nix facts of a saved `device --inventory --json` record, or NOT_HOST."""
+    record = _load_record(raw, what)
     try:
-        value = _load_record(raw, what)["inventory"]["facts"]["nix"]["value"]
+        value = record["inventory"]["facts"]["nix"]["value"]
     except (KeyError, TypeError):
         raise Refused(f"{what}: not a 'device --inventory --json' record with Nix facts")
-    return value if isinstance(value, dict) else {}
+    if not _outside_container(record):
+        return NOT_HOST
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def parse_update_clients(raw, what):
@@ -175,10 +251,7 @@ def parse_update_clients(raw, what):
     section = _get(record, "update_clients")
     if not isinstance(_get(section, "clients"), dict):
         raise Refused(f"{what}: not a 'device --inventory --json' record with update-client evidence")
-    # The two fields are written together; a record in which they disagree does not show where it was taken.
-    outside = (_get(record, "inventory", "facts", "container", "value") is False
-               and _get(record, "inventory", "context") == "unestablished")
-    return section, outside
+    return section, _outside_container(record)
 
 
 def _layers(names):
@@ -213,6 +286,8 @@ def _get(value, *keys):
 
 def _system_sha256(inventory):
     """The store path digest the inventory's current-system link names, directly or through a generation link."""
+    if _get(inventory, "nixos", "active_system_state") != "observed":
+        return None
     digest = _get(inventory, "nixos", "referenced_system_store_path_sha256")
     number = _get(inventory, "nixos", "referenced_system_generation")
     # The inventory producer records a direct reference OR a generation link.
@@ -222,7 +297,7 @@ def _system_sha256(inventory):
     if isinstance(digest, str) and SHA256_RE.fullmatch(digest):
         return digest
     generations = _get(inventory, "retained_system_generations", "generations")
-    if (type(number) is not int or not 1 <= number <= 9999999999
+    if (type(number) is not int or not 1 <= number <= GENERATION_MAX
             or not isinstance(generations, list)):
         return None
     found = [g for g in generations if isinstance(g, dict) and g.get("generation") == number]
@@ -233,13 +308,33 @@ def _system_sha256(inventory):
     return None
 
 
+def _generation_count(inventory):
+    """How many system generation links the inventory observed, or None unless every one is whole and distinct."""
+    section = _get(inventory, "retained_system_generations")
+    rows = _get(section, "generations")
+    if _get(section, "state") != "observed" or not isinstance(rows, list) or not rows:
+        return None
+    numbers = set()
+    for row in rows:
+        number, digest = _get(row, "generation"), _get(row, "store_path_sha256")
+        if (type(number) is not int or not 1 <= number <= GENERATION_MAX or number in numbers
+                or _get(row, "state") != "observed" or not isinstance(digest, str)
+                or not SHA256_RE.fullmatch(digest)):
+            return None
+        numbers.add(number)
+    return len(rows)
+
+
 NEEDS_INVENTORY = "Supply the board's saved 'device --inventory --json' record with --inventory."
+IN_CONTAINER = "The inventory is not shown to be from outside a container, so it does not describe the board."
 
 
 def _binding(check_id, declared_root, inventory, which, flag):
     if inventory is None:
         return o.check(check_id, o.UNKNOWN, f"No inventory taken {which} was supplied.",
                        remediation=f"Supply a 'device --inventory --json' record taken {which} with {flag}.")
+    if inventory is NOT_HOST:
+        return o.check(check_id, o.UNKNOWN, IN_CONTAINER)
     observed = _system_sha256(inventory)
     if declared_root is None or observed is None:
         return o.check(check_id, o.UNKNOWN,
@@ -255,6 +350,8 @@ def _binding(check_id, declared_root, inventory, which, flag):
 
 def _nix_checks(old, new, added, inventory, after):
     checks = []
+    lacking = ("No inventory was supplied." if inventory is None
+               else IN_CONTAINER if inventory is NOT_HOST else None)
     missing = {ref for info in new.values() for ref in info["references"] if ref not in new}
     if missing:
         checks.append(o.check("update.candidate_closure", o.UNKNOWN,
@@ -269,13 +366,14 @@ def _nix_checks(old, new, added, inventory, after):
 
     available = _get(inventory, "staging_space", "store", "available_bytes")
     store_state = _get(inventory, "staging_space", "store", "state")
-    if inventory is None:
-        checks.append(o.check("update.staging_space", o.UNKNOWN, "No inventory was supplied.",
+    if lacking:
+        checks.append(o.check("update.staging_space", o.UNKNOWN, lacking,
                               remediation=NEEDS_INVENTORY))
     elif added_bytes is None:
         checks.append(o.check("update.staging_space", o.UNKNOWN,
                               "The size of the added paths is not fully declared."))
-    elif store_state != "observed" or type(available) is not int or available < 0:
+    elif (store_state != "observed" or _get(inventory, "staging_space", "nix", "state") != "observed"
+          or type(available) is not int or not 0 <= available <= SPACE_MAX):
         checks.append(o.check("update.staging_space", o.UNKNOWN,
                               "The inventory did not observe available space at /nix/store."))
     elif added_bytes > available:
@@ -291,23 +389,22 @@ def _nix_checks(old, new, added, inventory, after):
                               detail="A point-in-time observation, not a reservation; download and temporary "
                                      "space are not counted."))
 
-    generations = _get(inventory, "retained_system_generations", "generations")
-    if inventory is None:
-        checks.append(o.check("update.rollback", o.UNKNOWN, "No inventory was supplied.",
+    generations = _generation_count(inventory)
+    if lacking:
+        checks.append(o.check("update.rollback", o.UNKNOWN, lacking,
                               remediation=NEEDS_INVENTORY))
-    elif (_get(inventory, "retained_system_generations", "state") != "observed"
-          or not isinstance(generations, list) or not generations):
+    elif generations is None:
         checks.append(o.check("update.rollback", o.UNKNOWN,
                               "The inventory shows no fully observed system generation link."))
     else:
         checks.append(o.check("update.rollback", o.PASS,
-                              f"The inventory observed {len(generations)} system generation link(s).",
+                              f"The inventory observed {generations} system generation link(s).",
                               evidence=o.DECLARED,
                               detail="Links only: not that the generation's closure is complete or that it boots."))
 
     trusted = _get(inventory, "cache_configuration", "trusted_key_names")
-    if inventory is None:
-        checks.append(o.check("update.cache_keys", o.UNKNOWN, "No inventory was supplied.",
+    if lacking:
+        checks.append(o.check("update.cache_keys", o.UNKNOWN, lacking,
                               remediation=NEEDS_INVENTORY))
     elif not added:
         checks.append(o.check("update.cache_keys", o.PASS, "No path is added, so none needs a cache.",
@@ -388,12 +485,12 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
         old, new = parse_export(old_raw, "--from"), parse_export(new_raw, "--to")
         common = set(old) & set(new)
         # A common canonical path must not contradict its other declaration.
-        # Unknown sizes are not measurements; reference order is immaterial.
+        # Unknown sizes and hashes are not measurements; reference order is immaterial.
         for path in common:
             before, after_info = old[path], new[path]
-            sizes = before["nar_size"], after_info["nar_size"]
+            pairs = [(before[key], after_info[key]) for key in ("nar_size", "nar_hash")]
             if (set(before["references"]) != set(after_info["references"])
-                    or (None not in sizes and sizes[0] != sizes[1])):
+                    or any(None not in pair and pair[0] != pair[1] for pair in pairs)):
                 raise Refused("The exports disagree on the declarations for a common path")
         added = sorted(set(new) - set(old))
         delta = {"added": len(added), "removed": len(set(old) - set(new)), "changed": None,

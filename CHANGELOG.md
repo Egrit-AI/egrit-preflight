@@ -7,11 +7,21 @@ repository; entries after it refer to this repository.
 
 ## 0.8.1 (2026-12-24)
 
-Corrections to 0.8.0, found after it was tagged. The first four are files that were damaged or contradicted themselves
-and were accepted by 0.8.0. Synthetic files only; no board.
+Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted
+themselves, from which 0.8.0 could report `PASS`. Synthetic files only; no board.
 
-- `update`: two exports that disagree about a path they both list, in its references or its declared size, are refused
-  (#288).
+- `update`: two exports that disagree about a path they both list, in its references, declared size (#288) or
+  `narHash` (#292), are refused. The hash is compared as a value, whichever way Nix spelled it.
+- `update`: an inventory taken in a container, or not shown to be from outside one, leaves every check that reads it
+  `UNKNOWN`, as it already did for RAUC. Before, a container's own `/nix` could stand for the board's (#292).
+- `update` and `device --inventory --nix-closure`: a `narSize` or `closureSize` of 0 is unknown, as Nix means it, and no
+  longer counts as nothing to store (#292).
+- `update`: `update.rollback` is `PASS` only if every listed generation link is whole, readable and listed once (#292).
+- `update`: refused where 0.8.0 accepted them: a manifest with no line ending after its last line, which may be cut short;
+  and an export with a malformed `narHash`, a signature that is not base64, an entry marked not valid, two paths with
+  one store hash, or paths that reference each other in a circle (#292).
+- `update`: an inventory whose fields disagree about whether the system link or `/nix` was observed leaves that check
+  `UNKNOWN` (#292).
 - `update`: an inventory that names the current system both directly and through a generation, that gives a malformed
   generation number, or that lists that generation twice, leaves `update.base` or `update.applied` `UNKNOWN` (#289).
 - `update`: a Yocto manifest holding a control character other than a tab or a line ending is refused (#287).

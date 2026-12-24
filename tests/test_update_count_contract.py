@@ -27,7 +27,8 @@ class UpdateCountContractTests(unittest.TestCase):
                 self.assertCountDomains(update.assess(OLD, candidate))
         self.assertEqual(update.assess(OLD, OLD)["delta"]["added_declared_bytes"], 0)
         self.assertIsNone(update.assess(OLD, no_size)["delta"]["added_declared_bytes"])
-        self.assertEqual(update.assess(OLD, zero_size)["delta"]["added_declared_bytes"], 0)
+        # Nix writes 0 for a size it does not know.
+        self.assertIsNone(update.assess(OLD, zero_size)["delta"]["added_declared_bytes"])
 
     def test_manifest_count_domains(self):
         old = b"app arm64 1\nlib arm64 1\n"

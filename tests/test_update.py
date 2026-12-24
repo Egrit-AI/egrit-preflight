@@ -40,9 +40,11 @@ NEW = export({NEW_ROOT: entry([LIBC, APP2], 300), LIBC: entry([]), APP2: entry([
 
 def inventory(available=10_000, keys=("cache.example-1",), system=OLD_ROOT, generations=(1,), cache_state="observed"):
     value = {
-        "nixos": {"referenced_system_store_path_sha256": None if system is None else sha(system),
+        "nixos": {"active_system_state": "observed",
+                  "referenced_system_store_path_sha256": None if system is None else sha(system),
                   "referenced_system_generation": None},
-        "staging_space": {"store": {"state": "observed" if available is not None else "denied",
+        "staging_space": {"nix": {"state": "observed", "available_bytes": 10_000},
+                          "store": {"state": "observed" if available is not None else "denied",
                                     "available_bytes": available}},
         "retained_system_generations": {
             "state": "observed",
@@ -50,7 +52,8 @@ def inventory(available=10_000, keys=("cache.example-1",), system=OLD_ROOT, gene
                             for n in generations]},
         "cache_configuration": {"state": cache_state, "trusted_key_names": None if keys is None else list(keys)},
     }
-    return json.dumps({"inventory": {"facts": {"nix": {"value": value}}}}).encode("utf-8")
+    return json.dumps({"inventory": {"context": "unestablished", "facts": {
+        "container": {"value": False}, "nix": {"value": value}}}}).encode("utf-8")
 
 
 def outcomes(result):
@@ -236,6 +239,93 @@ class NixUpdateTests(unittest.TestCase):
             with self.subTest(bad=bad[:80]), self.assertRaises(update.Refused):
                 update.assess(OLD, bad, inventory())
 
+    def changed_export(self, raw, path, **fields):
+        data = json.loads(raw)
+        data[path].update(fields)
+        return export(data)
+
+    def changed_inventory(self, *keys, value, nix=True):
+        record = json.loads(inventory())
+        target = record["inventory"]["facts"]["nix"]["value"] if nix else record["inventory"]
+        for key in keys[:-1]:
+            target = target[key]
+        target[keys[-1]] = value
+        return json.dumps(record).encode("utf-8")
+
+    def test_zero_size_is_unknown_as_nix_writes_it(self):
+        result = update.assess(OLD, self.changed_export(NEW, APP2, narSize=0), inventory())
+        self.assertIsNone(result["delta"]["added_declared_bytes"])
+        self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
+        # Not a contradiction of the size the other export knows.
+        update.assess(self.changed_export(OLD, LIBC, narSize=0), NEW, inventory())
+
+    def test_nar_hashes_of_a_common_path_must_agree_in_any_spelling(self):
+        # One digest in the spellings `nix hash convert` printed for it.
+        same = ("sha256-jZtwf5p+rQgy9cBPpL5qC2hB4yn618VYb5+HPHKu64A=",
+                "sha256:jZtwf5p+rQgy9cBPpL5qC2hB4yn618VYb5+HPHKu64A=",
+                "sha256:107bmrr3r1wzdxccbmzs57il2s0bdaza8ky0ylr0ibbyk9zp16wd",
+                "sha256:8d9b707f9a7ead0832f5c04fa4be6a0b6841e329fad7c5586f9f873c72aeeb80", None)
+        for first in same:
+            for second in same:
+                with self.subTest(first=first, second=second):
+                    result = update.assess(self.changed_export(OLD, LIBC, narHash=first),
+                                           self.changed_export(NEW, LIBC, narHash=second), inventory())
+                    self.assertEqual(result["overall"], o.PASS)
+        other = "sha256-" + "A" * 43 + "="
+        for first in same[:4]:
+            with self.subTest(first=first), self.assertRaises(update.Refused):
+                update.assess(self.changed_export(OLD, LIBC, narHash=first),
+                              self.changed_export(NEW, LIBC, narHash=other), inventory())
+        for bad in ("garbage", "", 1, [], {}, "sha256-", "sha256:" + "z" * 52, "sha256:" + "e" * 52,
+                    "sha256:" + "A" * 64, "sha512-" + "A" * 86 + "==", "sha256-" + "A" * 44):
+            with self.subTest(bad=bad), self.assertRaises(update.Refused):
+                update.assess(OLD, self.changed_export(NEW, APP2, narHash=bad), inventory())
+
+    def test_an_export_nix_could_not_have_written_is_refused(self):
+        x, y = store("x", "h"), store("y", "i")
+        circle = {x: entry([y]), y: entry([x])}
+        for name, bad in (("not valid", self.changed_export(NEW, APP2, valid=False)),
+                          ("shared hash", export(dict(json.loads(NEW), **{store("other", "g"): entry([])}))),
+                          ("circle", export(dict(json.loads(NEW), **circle))),
+                          ("signature", self.changed_export(NEW, APP2, signatures=["cache.example-1:x"]))):
+            with self.subTest(name=name):
+                with self.assertRaises(update.Refused):
+                    update.assess(OLD, bad, inventory())
+                with self.assertRaises(update.Refused):
+                    update.assess(bad, NEW, inventory())
+        itself = self.changed_export(NEW, APP2, references=[LIBC, APP2], valid=True)
+        self.assertEqual(update.assess(OLD, itself, inventory())["overall"], o.PASS)
+
+    def test_rollback_needs_every_generation_row_whole_and_distinct(self):
+        row = {"generation": 1, "state": "observed", "store_path_sha256": "0" * 64}
+        for rows in ([None], [row, row], [row, None], [dict(row, state="denied")], [dict(row, generation=0)],
+                     [dict(row, generation=True)], [dict(row, generation="1")], [dict(row, store_path_sha256=None)],
+                     [dict(row, store_path_sha256="0" * 63)], [row, dict(row, generation=2, state="ambiguous")], []):
+            with self.subTest(rows=rows):
+                got = outcomes(update.assess(OLD, NEW, self.changed_inventory(
+                    "retained_system_generations", "generations", value=rows)))
+                self.assertEqual(got["update.rollback"], o.UNKNOWN)
+
+    def test_inventory_fields_that_disagree_leave_the_check_unknown(self):
+        for check, keys, value in (("base", ("nixos", "active_system_state"), "denied"),
+                                   ("base", ("nixos", "active_system_state"), None),
+                                   ("staging_space", ("staging_space", "nix"), {"state": "denied"}),
+                                   ("staging_space", ("staging_space", "nix"), None),
+                                   ("staging_space", ("staging_space", "store", "available_bytes"), 2 ** 53)):
+            with self.subTest(keys=keys, value=value):
+                got = outcomes(update.assess(OLD, NEW, self.changed_inventory(*keys, value=value)))
+                self.assertEqual(got["update." + check], o.UNKNOWN)
+
+    def test_an_inventory_not_shown_to_be_outside_a_container_says_nothing_of_the_board(self):
+        for keys, value in ((("context",), "container"), (("context",), None),
+                            (("facts", "container", "value"), True), (("facts", "container", "value"), None),
+                            (("facts", "container"), None)):
+            with self.subTest(keys=keys, value=value):
+                record = self.changed_inventory(*keys, value=value, nix=False)
+                got = outcomes(update.assess(OLD, NEW, record, record))
+                for check in ("staging_space", "rollback", "cache_keys", "base", "applied"):
+                    self.assertEqual(got["update." + check], o.UNKNOWN, check)
+
     def test_names_found_in_a_real_system_closure(self):
         # From a nixos-unstable system closure exported on 2026-12-24: an NVMe library is not an NVIDIA component.
         for name, layer in (("libnvme-1.16.2", None), ("util-linux-2.42.4-bin", None), ("linux-headers-7.3", None),
@@ -344,9 +434,15 @@ class YoctoUpdateTests(unittest.TestCase):
 
     def test_manifest_keeps_normal_line_and_field_whitespace(self):
         for raw in (b"example all 1.0\n", b"example\tall\t1.0\r\n",
-                    b"  example  all  1.0  \n\t\n", b"example all 1.0"):
+                    b"  example  all  1.0  \n\t\n"):
             with self.subTest(raw=raw):
                 self.assertEqual(update.parse_manifest(raw, "manifest"), {"example": ("all", "1.0")})
+
+    def test_a_manifest_cut_short_is_refused(self):
+        whole = b"base-files all 1.0\nlinux-image arm64 6.6.12\n"
+        for size in (len(whole) - 1, len(whole) - 3, len(b"base-files all 1.")):
+            with self.subTest(size=size), self.assertRaises(update.Refused):
+                update.assess(b"base-files all 1.0\n", whole[:size])
 
     def test_rollback_from_rauc_slot_evidence(self):
         def rollback(record):
