@@ -387,6 +387,31 @@ class PipelineTest(unittest.TestCase):
         checks = {c["id"]: c for c in self.run_assessment()["checks"]}
         self.assertNotIn("requirement_evidence", checks["runtime_dependencies"])
 
+    def test_version_3_gives_every_observation_place_one_grade(self):
+        # Bug class: a later format step re-ranks version 3 results by place, or reads an observation
+        # that names no place as one made on the target (#282).
+        self.facts["provenance"] = {key: {"grade": "observed", "supplier": "tool", "reference": "read on the device",
+                                          "as_of": "2026-12-16"} for key in pipeline.GRADED}
+        observed = {"grade": "observed", "supplier": "isv", "reference": "run log", "as_of": "2026-12-22"}
+        results = {}
+        for place in (None, "off-target", "target"):
+            entry = dict(observed) if place is None else dict(observed, observed_on=place)
+            self.declaration["provenance"] = {key: dict(entry) for key in pipeline.REQUIRED}
+            result = results[place] = self.run_assessment()
+            self.assertEqual(result["format"], "egrit-preflight.pipeline-assessment/3")
+            self.assertEqual((result["decision"], result["weakest_match_grade"]), ("static-match", "observed"))
+            for check in result["checks"]:
+                if check["id"] in pipeline.REQUIRED:
+                    # The place is carried as given and never filled in.
+                    self.assertEqual(check["requirement_evidence"].get("observed_on"), place)
+                    self.assertEqual("observed_on" in check["requirement_evidence"], place is not None)
+        outcomes = [[c["outcome"] for c in r["checks"]] for r in results.values()]
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[0], outcomes[2])
+        # An estimate still ranks below all three, whatever place the other requirement names.
+        self.declaration["provenance"]["resources"] = dict(self.ESTIMATE)
+        self.assertEqual(self.run_assessment()["weakest_match_grade"], "estimated")
+
     def test_requirement_provenance_is_validated(self):
         # Bug class: an estimate with no named, versioned tool, or a grade's fields on the wrong grade, is accepted.
         declared = {"grade": "declared", "supplier": "isv", "reference": "release notes", "as_of": "2026-12-01"}
