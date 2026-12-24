@@ -214,16 +214,22 @@ def _get(value, *keys):
 def _system_sha256(inventory):
     """The store path digest the inventory's current-system link names, directly or through a generation link."""
     digest = _get(inventory, "nixos", "referenced_system_store_path_sha256")
+    number = _get(inventory, "nixos", "referenced_system_generation")
+    # The inventory producer records a direct reference OR a generation link.
+    # Both together are an ambiguous imported record, even if they happen to agree.
+    if digest is not None and number is not None:
+        return None
     if isinstance(digest, str) and SHA256_RE.fullmatch(digest):
         return digest
-    number = _get(inventory, "nixos", "referenced_system_generation")
     generations = _get(inventory, "retained_system_generations", "generations")
-    if type(number) is not int or not isinstance(generations, list):
+    if (type(number) is not int or not 1 <= number <= 9999999999
+            or not isinstance(generations, list)):
         return None
-    found = [g.get("store_path_sha256") for g in generations
-             if isinstance(g, dict) and g.get("generation") == number and g.get("state") == "observed"]
-    if len(found) == 1 and isinstance(found[0], str) and SHA256_RE.fullmatch(found[0]):
-        return found[0]
+    found = [g for g in generations if isinstance(g, dict) and g.get("generation") == number]
+    if len(found) == 1 and type(found[0].get("generation")) is int and found[0].get("state") == "observed":
+        value = found[0].get("store_path_sha256")
+        if isinstance(value, str) and SHA256_RE.fullmatch(value):
+            return value
     return None
 
 
