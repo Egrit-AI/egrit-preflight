@@ -94,9 +94,9 @@ class MeasureParsing(unittest.TestCase):
     def test_tegrastats_fields_are_read_and_a_missing_field_is_absent_not_zero(self):
         second = self.TEGRA.replace("2511/", "2600/").replace("37%", "63%").replace("5329mW", "7000mW")
         got = measure.parse_tegrastats([self.TEGRA, second])
-        self.assertEqual(got["rails_milliwatts"]["VDD_IN"], {"peak": 7000, "mean": 6164.5})
-        self.assertEqual(got["ram_used_megabytes"], {"peak": 2600, "first": 2511})
-        self.assertEqual(got["gpu_load_percent"], {"peak": 63, "mean": 50.0})
+        self.assertEqual(got["rails_milliwatts"]["VDD_IN"], {"highest_sample": 7000, "mean": 6164.5})
+        self.assertEqual(got["ram_used_megabytes"], {"highest_sample": 2600, "first": 2511})
+        self.assertEqual(got["gpu_load_percent"], {"highest_sample": 63, "mean": 50.0})
         bare = measure.parse_tegrastats(["RAM 10/20MB"])
         self.assertNotIn("rails_milliwatts", bare)
         self.assertNotIn("gpu_load_percent", bare)
@@ -108,6 +108,45 @@ class MeasureParsing(unittest.TestCase):
         self.assertEqual(got["throughput_qps"], 512.25)
         self.assertEqual(got["latency_milliseconds"], {"min": 1.5, "max": 4.0, "mean": 1.9, "median": 1.8, "p95": 2.6})
         self.assertEqual(measure.parse_trtexec("engine built\n"), {})
+
+
+class ResidentSamples(unittest.TestCase):
+    """A missing or partly readable sample is ordinary on a board: a child ends mid-read, or a status file is refused."""
+
+    def proc(self, root, statuses):
+        for pid, text in statuses.items():
+            (root / str(pid)).mkdir()
+            if text is not None:
+                (root / str(pid) / "status").write_text(text)
+
+    def test_an_unreadable_process_is_counted_and_left_out_of_the_sum(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.proc(root, {10: "Name:\ta\nVmRSS:\t  2048 kB\n", 11: None, 12: "Name:\tkernel thread\n",
+                             13: "VmRSS:\tnot-a-number kB\n"})
+            self.assertEqual(measure.resident_kb([10, 11, 12, 13, 99], proc=d), (2048, 4))
+            self.assertEqual(measure.resident_kb([10], proc=d), (2048, 0))
+            self.assertEqual(measure.resident_kb([], proc=d), (0, 0))
+
+    def test_the_figure_is_a_lower_bound_and_says_how_many_samples_were_partial(self):
+        whole = measure.resident_figure([(1000, 0), (3000, 0), (2000, 0)], 1.0)
+        self.assertEqual((whole["value"], whole["bound"], whole["samples"]), (3000 * 1024, "lower", 3))
+        self.assertEqual(whole["samples_with_an_unread_process"], 0)
+        self.assertIn("not the full peak", whole["limits"])
+        self.assertIn("sampled every 1 s", whole["instrument"])
+        partial = measure.resident_figure([(1000, 0), (500, 2), (0, 1)], 0.5)
+        self.assertEqual((partial["value"], partial["samples"]), (1000 * 1024, 3))
+        self.assertEqual(partial["samples_with_an_unread_process"], 2)
+        self.assertIn("in 2 of 3 samples at least one process could not be read", partial["limits"])
+
+    def test_no_sample_and_no_readable_sample_are_unknown_with_different_reasons(self):
+        none = measure.resident_figure([], 1.0)
+        self.assertIsNone(none["value"])
+        self.assertEqual(none["reason"], "the command ended before one sample")
+        self.assertNotIn("bound", none)
+        unread = measure.resident_figure([(0, 1), (0, 3)], 1.0)
+        self.assertIsNone(unread["value"])
+        self.assertEqual(unread["reason"], "no sample could read any process's VmRSS")
 
 
 @unittest.skipUnless(LINUX, "reads /proc")
@@ -126,7 +165,15 @@ class MeasureRun(unittest.TestCase):
         self.assertEqual(record["exit"], 0)
         self.assertIn("Throughput: 10.5 qps", log)
         figures = record["figures"]
-        self.assertGreater(figures["process_resident_peak"]["value"], 30 << 20)
+        resident = figures["process_resident_highest_sample"]
+        self.assertGreater(resident["value"], 30 << 20)
+        self.assertEqual(resident["bound"], "lower")
+        self.assertIn("not the full peak", resident["limits"])
+        self.assertGreaterEqual(resident["samples"], 1)
+        self.assertNotIn("wall_seconds", record)
+        self.assertEqual(record["observer"]["sample_interval_seconds"], 0.2)
+        self.assertEqual(record["observer"]["samples"], resident["samples"])
+        self.assertIn("at most one interval", record["observer"]["limits"])
         self.assertEqual(figures["throughput"]["value"], 10.5)
         for name, entry in figures.items():
             self.assertTrue(entry["instrument"], name)
@@ -149,8 +196,8 @@ class MeasureRun(unittest.TestCase):
             fake.write_text("#!/bin/sh\nwhile :; do echo '" + MeasureParsing.TEGRA + "'; sleep 0.1; done\n")
             fake.chmod(0o755)
             record, _, _ = self.run_measured("import time; time.sleep(1)", tegrastats=str(fake))
-        self.assertEqual(record["figures"]["power_rails"]["value"]["VDD_IN"]["peak"], 5329)
-        self.assertEqual(record["figures"]["gpu_load"]["value"]["peak"], 37)
+        self.assertEqual(record["figures"]["power_rails"]["value"]["VDD_IN"]["highest_sample"], 5329)
+        self.assertEqual(record["figures"]["gpu_load"]["value"]["highest_sample"], 37)
         self.assertGreater(record["tegrastats_samples"], 1)
 
 

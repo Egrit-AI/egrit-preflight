@@ -53,16 +53,47 @@ def tree(pid, proc="/proc"):
 
 
 def resident_kb(pids, proc="/proc"):
-    total = 0
+    """(kilobytes summed over the processes that could be read, how many could not).
+
+    A process that ended between the listing and the read, or whose status file is refused or has no VmRSS line, adds
+    nothing to the sum and is counted, so a sum with any unread process is known to be a lower bound.
+    """
+    total, unread = 0, 0
     for pid in pids:
+        found = False
         try:
             with open(f"{proc}/{pid}/status", encoding="ascii", errors="replace") as handle:
                 for line in handle:
                     if line.startswith("VmRSS:"):
                         total += int(line.split()[1])
-        except (OSError, ValueError):
-            continue
-    return total
+                        found = True
+        except (OSError, ValueError, IndexError):
+            found = False
+        if not found:
+            unread += 1
+    return total, unread
+
+
+def resident_figure(samples, interval):
+    """The highest sampled sum, said as what it is: a lower bound on the true peak, never the peak itself."""
+    cadence = f"every {interval:g} s"
+    instrument = f"VmRSS summed over the command and its children, sampled {cadence}; the highest sample"
+    readable = [kb for kb, _unread in samples if kb]
+    if not readable:
+        return figure(None, "bytes", instrument,
+                      "the command ended before one sample" if not samples
+                      else "no sample could read any process's VmRSS")
+    entry = figure(max(readable) * 1024, "bytes", instrument)
+    partial = sum(1 for _kb, unread in samples if unread)
+    entry.update({
+        "bound": "lower",
+        "samples": len(samples),
+        "samples_with_an_unread_process": partial,
+        "limits": "A sampled lower bound, not the full peak: memory used between two samples is not seen"
+                  + (f", and in {partial} of {len(samples)} samples at least one process could not be read and "
+                     "is left out of that sample's sum." if partial else "."),
+    })
+    return entry
 
 
 def meminfo(proc="/proc"):
@@ -92,7 +123,7 @@ def read_once(command, limit=10):
 
 
 def parse_tegrastats(lines):
-    """Peak and mean of what tegrastats printed. A field it did not print is absent, not zero."""
+    """Highest sample and mean of what tegrastats printed; a reading between two samples is not seen. A field it did not print is absent, not zero."""
     rails, ram, swap, load = {}, [], [], []
     for line in lines:
         for name, now, _average in RAIL.findall(line):
@@ -103,14 +134,14 @@ def parse_tegrastats(lines):
                 bucket.append(int(match.group(1)))
     summary = {"samples": len(lines)}
     if rails:
-        summary["rails_milliwatts"] = {name: {"peak": max(v), "mean": round(sum(v) / len(v), 1)}
+        summary["rails_milliwatts"] = {name: {"highest_sample": max(v), "mean": round(sum(v) / len(v), 1)}
                                        for name, v in sorted(rails.items())}
     if ram:
-        summary["ram_used_megabytes"] = {"peak": max(ram), "first": ram[0]}
+        summary["ram_used_megabytes"] = {"highest_sample": max(ram), "first": ram[0]}
     if swap:
-        summary["swap_used_megabytes"] = {"peak": max(swap), "first": swap[0]}
+        summary["swap_used_megabytes"] = {"highest_sample": max(swap), "first": swap[0]}
     if load:
-        summary["gpu_load_percent"] = {"peak": max(load), "mean": round(sum(load) / len(load), 1)}
+        summary["gpu_load_percent"] = {"highest_sample": max(load), "mean": round(sum(load) / len(load), 1)}
     return summary
 
 
@@ -199,7 +230,6 @@ def measure(command, out, label, interval=1.0, tegrastats=None, readers=True):
             release = handle.readline().strip()
     except OSError:
         pass
-    peak = max(resident) if resident else None
     rails = tegra_summary.get("rails_milliwatts")
     record = {
         "format": FORMAT,
@@ -207,15 +237,19 @@ def measure(command, out, label, interval=1.0, tegrastats=None, readers=True):
         "command": command,
         "exit": child.returncode,
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
-        "wall_seconds": round(seconds, 1),
+        "observer": {
+            "elapsed_seconds": round(seconds, 1),
+            "sample_interval_seconds": interval,
+            "samples": ticks,
+            "limits": "Timed by this observer, which looks once per interval: the command ended at most one interval "
+                      "before the elapsed time shown. Not the command's own timing; use the figures it printed.",
+        },
         "machine": {"architecture": os.uname().machine, "jetson_release": release,
                     "shared_with_other_users": "not established"},
         "figures": {
-            "process_resident_peak": figure(peak * 1024 if peak else None, "bytes",
-                                            "VmRSS summed over the command and its children, once a second",
-                                            "the command ended before one sample"),
+            "process_resident_highest_sample": resident_figure(resident, interval),
             "system_available_lowest": figure(lowest_available * 1024 if lowest_available is not None else None,
-                                              "bytes", "MemAvailable in /proc/meminfo, once a second"),
+                                              "bytes", f"MemAvailable in /proc/meminfo, sampled every {interval:g} s; the lowest sample"),
             "swap_free_change": figure((after["SwapFree"] - before["SwapFree"]) * 1024
                                        if "SwapFree" in after and "SwapFree" in before else None,
                                        "bytes", "SwapFree in /proc/meminfo, after minus before"),
@@ -225,7 +259,7 @@ def measure(command, out, label, interval=1.0, tegrastats=None, readers=True):
             "latency": figure(printed.get("latency_milliseconds"), "milliseconds",
                               "the command's own Latency line",
                               "the command printed no Latency line this reader knows"),
-            "power_rails": figure(rails, "milliwatts", "tegrastats, each rail's instantaneous reading",
+            "power_rails": figure(rails, "milliwatts", f"tegrastats, each rail's instantaneous reading every {interval:g} s; highest sample and mean",
                                   tegra_note or "tegrastats printed no power rail"),
             "gpu_load": figure(tegra_summary.get("gpu_load_percent"), "percent", "tegrastats GR3D_FREQ",
                                tegra_note or "tegrastats printed no GR3D_FREQ"),
