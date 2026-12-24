@@ -5,6 +5,23 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.8.1 (2026-12-24)
+
+Corrections to 0.8.0, found after it was tagged. The first four are files that were damaged or contradicted themselves
+and were accepted by 0.8.0. Synthetic files only; no board.
+
+- `update`: two exports that disagree about a path they both list, in its references or its declared size, are refused
+  (#288).
+- `update`: an inventory that names the current system both directly and through a generation, that gives a malformed
+  generation number, or that lists that generation twice, leaves `update.base` or `update.applied` `UNKNOWN` (#289).
+- `update`: a Yocto manifest holding a control character other than a tab or a line ending is refused (#287).
+- `device` and `device --inventory`: an opkg status line is read only if its words are ones opkg 0.6.0 writes. Another
+  word anywhere in the file makes the whole database unusable, so a runtime version is not taken from it (#286).
+- `device` and `device --inventory`: CUDA library names are also looked for in `targets/sbsa-linux/lib`, the layout
+  NVIDIA uses for Arm servers (#280, #284). Before, a runtime found only there was not reported.
+- `docs/update.md` states the ranges of the counts in an `update` result. The schema is unchanged (#290).
+- The release rehearsal returns and checks the results archive the board kit really wrote (#281, #285). Not in the wheel.
+
 ## 0.8.0 (2026-12-24)
 
 - `update` and `device --inventory --nix-closure` read Nix's JSON format 2 (`--json-format 2`) as well as the older

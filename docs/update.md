@@ -25,11 +25,12 @@ Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix e
 
 - **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form, the
   object form keyed by path, or JSON format 2 (`--json-format 2`, an object with `info`, `storeDir` and `version`), up to 64 MiB, 65,536 paths and 2,097,152 references. An entry
-  whose `storeDir`, `version` or `path` contradicts its export is refused. These bounds are separate from those of the
+  whose `storeDir`, `version` or `path` contradicts its export is refused. So are two exports that give different
+  references or sizes for a path they both list; take both from one store. These bounds are separate from those of the
   inventory's `--nix-closure` reader. Nix 2.34 warns that `--json` without `--json-format` will become an error; there,
   add `--json-format 1` or `--json-format 2`.
 - **Yocto.** An image manifest as BitBake writes it beside an image: one `name architecture version` line per
-  package, ASCII, up to 4 MiB and 32,768 packages.
+  package, ASCII, up to 4 MiB and 32,768 packages. A control character other than a tab or line ending is refused.
 
 You make the files on your own machine. For example, for a NixOS configuration you have already built:
 
