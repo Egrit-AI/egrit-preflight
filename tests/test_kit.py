@@ -65,7 +65,7 @@ class KitInputTests(unittest.TestCase):
 
     def test_every_fetched_file_is_pinned_by_address_and_hash(self):
         pins = json.loads((KIT / "pinned-references.json").read_text())
-        self.assertEqual(sorted(pins["fetched_files"]), ["model", "rootfs-amd64", "rootfs-arm64"])
+        self.assertEqual(sorted(pins["fetched_files"]), ["model", "model-resnet50", "rootfs-amd64", "rootfs-arm64"])
         for name, pin in pins["fetched_files"].items():
             self.assertRegex(pin["url"], r"^https://[a-z0-9.-]+/", name)
             self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$", name)
@@ -153,7 +153,7 @@ class RunKitTests(unittest.TestCase):
                       "fetch-model", "build-engine", "engine-record", "engine-built", "image", "gpu-probe", "capture"):
             self.assertIn(f"=== {block} ", results)
         # Offline, nothing is fetched and no host is asked anything.
-        for name in ("reach", "fetch-model", "fetch-rootfs", "image", "gpu-probe"):
+        for name in ("reach", "fetch-model", "fetch-model-resnet50", "fetch-rootfs", "image", "gpu-probe"):
             record = results.split(f"=== {name} (", 1)[1].split("=== ", 1)[0]
             self.assertIn("SKIPPED: KIT_OFFLINE is set, so nothing is fetched", record)
         self.assertNotIn("fetching ", results)
@@ -376,6 +376,8 @@ class BuildKitTests(unittest.TestCase):
         self.assertEqual(names, sorted(names))
         self.assertIn("egrit-preflight-kit/run-kit.sh", names)
         self.assertIn("egrit-preflight-kit/runc_gpu.py", names)
+        for helper in ("board_offers.py", "measure.py", "kit_transfer.py"):
+            self.assertIn("egrit-preflight-kit/" + helper, names)
         self.assertIn("egrit-preflight-kit/inputs/sample-pack.json", names)
         self.assertTrue(all(m.mtime == 1796001683 and m.uid == 0 for m in members))
         self.assertEqual(next(m for m in members if m.name.endswith("run-kit.sh")).mode, 0o755)

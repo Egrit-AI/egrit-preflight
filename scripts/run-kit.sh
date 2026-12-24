@@ -8,10 +8,22 @@
 # own time limit. Results go to kit-results/results.txt, which ends with a SHA-256 line over its own contents.
 # Everything it creates is listed in kit-results/created.txt, and --clean removes exactly those paths and nothing else.
 #
+# Every Preflight command has a block. One that cannot run here is recorded as SKIPPED with the reason, or runs and
+# reports UNKNOWN; neither is a failure of the board. `offers` says first what the board has for the later blocks.
+#
+# Measurements (measure.py): where trtexec is present the kit times the small model and a public ResNet-50 and records
+# memory, and power and GPU load where tegrastats answers, each figure with the instrument it came from. Nothing is
+# tuned: no power mode, clock or fan is changed. On a board shared with other users the figures are indicative only.
+#
+# Results leave as one file (kit_transfer.py): after the log is sealed the kit writes kit-results/egrit-kit-results.tar
+# and prints its SHA-256. If KIT_UPLOAD_URL is set it sends that one file there with one HTTP PUT; the address is
+# never written to a file. Otherwise move the file yourself, or print it as text with `kit_transfer.py text`.
+#
 # The network: Preflight's own blocks make no connection of their own. Three kit blocks do, and say so in the results:
 # `reach` asks whether the hosts the kit names answer, and `fetch-rootfs` and `fetch-model` download one public file
 # each from the address in inputs/pinned-references.json, keep it only if its SHA-256 equals the one recorded there,
-# and write it under kit-results/. Set KIT_OFFLINE=1 to skip these blocks and the registry image and GPU checks.
+# and write it under kit-results/ (`fetch-model-resnet50` is a third file, about 103 MB). Set KIT_OFFLINE=1 to skip
+# these blocks, the registry image and GPU checks, and the upload.
 #
 # The container blocks need no Docker: `userns` and `preflight-in-userns` use an unprivileged user namespace, `rootfs`
 # starts the pinned Ubuntu base in one, and `runc` starts it as a rootless OCI container where runc is installed.
@@ -25,6 +37,8 @@
 # the log then ends with INTERRUPTED and no checksum line. No model is fetched, no engine is built, no
 # registry is asked and no image is pulled. Use its own KIT_RESULTS directory. Any other KIT_ONLY value is refused
 # before anything is recorded.
+# KIT_SKIP=name,name leaves the named blocks out; each is recorded as SKIPPED with that reason, and a later block that
+# needs what it would have left is skipped in turn. The selection is part of the checkpoint, like KIT_OFFLINE.
 # Not yet verified on hardware: it has run only off a Jetson, where Jetson-only blocks are reported as skipped.
 set -u
 
@@ -115,7 +129,7 @@ if [ ! -d "$OUT" ]; then
 fi
 # The checkpoint is valid only for the mode that produced it: the selection and whether the network was off. A new
 # run records both before the first block. Older checkpoints cannot prove which network setting produced them.
-MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)"
+MODE="KIT_MODE only=${KIT_ONLY:-} offline=$([ -n "${KIT_OFFLINE:-}" ] && echo 1 || echo 0)${KIT_SKIP:+ skip=$KIT_SKIP}"
 if [ -e "$RESULTS" ] || [ -s "$DONE" ]; then
   first=""
   if [ -f "$RESULTS" ]; then IFS= read -r first < "$RESULTS" || true; fi
@@ -174,6 +188,7 @@ block() {
     [ -z "$why" ] || break
   done
   unset IFS
+  case ",${KIT_SKIP:-}," in *",$name,"*) why="left out by KIT_SKIP" ;; esac
   if [ -n "$why" ]; then
     echo "SKIPPED: $why" >> "$RESULTS"
   else
@@ -277,7 +292,8 @@ unpack_rootfs() {
 
 start_rootfs() {
   # Start the unpacked base in a user and mount namespace with no Docker, and read its own release file.
-  unshare -Urm chroot "$1" /bin/cat /etc/os-release
+  # chroot lives in /usr/sbin, which a console's PATH may leave out.
+  PATH="$PATH:/usr/sbin:/sbin" unshare -Urm chroot "$1" /bin/cat /etc/os-release
 }
 
 stop_runc() {
@@ -353,12 +369,15 @@ P=("${PREFLIGHT[@]}")
 REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"]["l4t-jetpack"])' \
        "$INPUTS/pinned-references.json" 2>/dev/null || true)"
 
+block offers 30 any -- python3 "$KIT_DIR/board_offers.py"
+block version 10 any -- "${P[@]}" --version
 block doctor 60 any -- "${P[@]}" doctor
 block device 30 any -- "${P[@]}" device --json
 block inventory 60 any -- "${P[@]}" device --inventory
 block observe 30 jetson -- "${P[@]}" device --observe --json
 block container-readiness 30 any -- "${P[@]}" device --container-readiness
 block target 10 any -- "${P[@]}" target --jetpack 6.2.1
+block target-list 10 any -- "${P[@]}" target --list
 block assess 30 any -- "${P[@]}" assess --target kp-labs-serval-nano --workload "$INPUTS/workload.json"
 block pack 10 any -- "${P[@]}" pack "$INPUTS/sample-pack.json"
 block verify 10 any -- "${P[@]}" verify pack "$INPUTS/sample-pack.json" --trust-roots "$INPUTS/test-trust-roots.json"
@@ -366,6 +385,17 @@ note_created "$OUT/device.json"
 block save-device-record 30 any -- sh -c "\"\$@\" device --json > \"$OUT/device.json\"" sh "${P[@]}"
 block engine 30 any -- "${P[@]}" engine --engine "$INPUTS/workload.json" \
   --build-record "$INPUTS/build-record.template.json" --target "$OUT/device.json"
+# Two sample files stand in for an application and its configuration: with no declaration the answer is "unresolved".
+block pipeline 30 help:pipeline:--allow-unresolved -- "${P[@]}" pipeline --workload "$INPUTS/workload.json" \
+  --config "$INPUTS/build-record.template.json" --allow-unresolved
+# `update` assesses a synthetic Nix update offline from three sample files. It reads no board state and applies nothing.
+block update 30 help:update:--from,file:"$INPUTS/update-current.json" -- "${P[@]}" update \
+  --from "$INPUTS/update-current.json" --to "$INPUTS/update-candidate.json" \
+  --inventory "$INPUTS/update-inventory-before.json"
+# `report` runs doctor and writes one report; with no Docker daemon its overall result is UNKNOWN, which is recorded.
+note_created "$OUT/report.json"
+block report 120 any -- "${P[@]}" report -o "$OUT/report.json"
+block validate-report 10 help:validate:FILE,file:"$OUT/report.json" -- "${P[@]}" validate "$OUT/report.json"
 
 # What the environment allows, with no Docker.
 # The single quotes below are deliberate: each inner shell expands its own arguments.
@@ -402,7 +432,21 @@ block engine-record 30 help:engine:--record,file:"$OUT/model.engine" -- "${P[@]}
   -o "$OUT/build-record.json"
 block engine-built 30 file:"$OUT/build-record.json" -- "${P[@]}" engine --engine "$OUT/model.engine" \
   --build-record "$OUT/build-record.json" --target "$OUT/device.json"
+note_created "$OUT/measure"
+# What a run uses, each figure with its instrument. The command's own output is kept beside the record.
+block measure-run 120 jetson,trtexec,file:"$OUT/model.engine" -- python3 "$KIT_DIR/measure.py" --out "$OUT/measure" \
+  --label small-model-fp16-run -- "${TRTEXEC:-trtexec}" --loadEngine="$OUT/model.engine" --duration=10
+# shellcheck disable=SC2016
+block fetch-model-resnet50 600 network,jetson,trtexec -- bash -c 'fetch model-resnet50 "$1"' bash "$OUT/resnet50.onnx"
+block measure-build-resnet50 1200 jetson,trtexec,file:"$OUT/resnet50.onnx" -- python3 "$KIT_DIR/measure.py" \
+  --out "$OUT/measure" --label resnet50-fp16-build -- "${TRTEXEC:-trtexec}" --onnx="$OUT/resnet50.onnx" \
+  --saveEngine="$OUT/resnet50.engine" --fp16
+block measure-run-resnet50 180 jetson,trtexec,file:"$OUT/resnet50.engine" -- python3 "$KIT_DIR/measure.py" \
+  --out "$OUT/measure" --label resnet50-fp16-run -- "${TRTEXEC:-trtexec}" --loadEngine="$OUT/resnet50.engine" \
+  --duration=30
 if [ -n "$REF" ]; then
+  # `smoke` runs one CPU-only test in the pinned image if Docker already has it; nothing is pulled here.
+  block smoke 60 help:smoke:--image -- "${P[@]}" smoke --image "$REF" --yes
   # `image` reads registry manifests through the docker command; it needs no daemon and pulls nothing.
   block image 120 network,docker-cli -- "${P[@]}" image --image "$REF" --target "$OUT/device.json"
   # The probe image is large and needs a Jetson GPU, so it is never pulled off a Jetson.
@@ -418,6 +462,8 @@ if [ "${KIT_ONLY:-}" = gpu-container ]; then
 else
   block capture 180 help:capture:--paste -- "${P[@]}" capture -d "$OUT/capture"
 fi
+block validate-capture 10 help:validate:FILE,file:"$OUT/capture/manifest.json" -- "${P[@]}" validate \
+  "$OUT/capture/manifest.json"
 
 # One hash line over everything above it, so a copied result can be checked.
 if ! tail -n 1 "$RESULTS" | grep -q '^sha256 '; then
@@ -425,4 +471,23 @@ if ! tail -n 1 "$RESULTS" | grep -q '^sha256 '; then
   echo "sha256 $digest (of every line above this one)" >> "$RESULTS"
 fi
 echo "Results: $RESULTS"
+
+# One file that can leave the board. The log above is sealed first, so the bundle holds the sealed log.
+if [ -z "${KIT_ONLY:-}" ]; then
+  note_created "$OUT/egrit-kit-results.tar"
+  note_created "$OUT/transfer.txt"
+  if python3 "$KIT_DIR/kit_transfer.py" bundle "$OUT" > "$OUT/transfer.txt" 2>&1; then
+    cat "$OUT/transfer.txt"
+    if [ -n "${KIT_UPLOAD_URL:-}" ] && [ -z "${KIT_OFFLINE:-}" ]; then
+      timeout --kill-after=5 180 python3 "$KIT_DIR/kit_transfer.py" upload "$OUT/egrit-kit-results.tar" \
+        "$KIT_UPLOAD_URL" 2>&1 | tee -a "$OUT/transfer.txt"
+    else
+      echo "Not uploaded (KIT_UPLOAD_URL is not set, or KIT_OFFLINE is). To print the bundle as text:" \
+        "python3 $KIT_DIR/kit_transfer.py text $OUT/egrit-kit-results.tar"
+    fi
+  else
+    cat "$OUT/transfer.txt"
+    echo "The results bundle was not written; the files under $OUT are still the originals."
+  fi
+fi
 echo "Remove what this run created with: $0 --clean"
