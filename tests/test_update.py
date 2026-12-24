@@ -268,6 +268,20 @@ class YoctoUpdateTests(unittest.TestCase):
         with self.assertRaises(update.Refused):
             update.assess(OLD, NEW, clients())
 
+    def test_manifest_rejects_non_line_control_whitespace(self):
+        for control in (b"\x0b", b"\x0c", b"\r", b"\x1c", b"\x1d", b"\x1e", b"\x1f"):
+            for bad in (b"example" + control + b"all 1.0\n",
+                        b"example all 1.0" + control,
+                        b"example all 1.0\n" + control + b" \n"):
+                with self.subTest(bad=bad), self.assertRaises(update.Refused):
+                    update.assess(OLD_MANIFEST, bad)
+
+    def test_manifest_keeps_normal_line_and_field_whitespace(self):
+        for raw in (b"example all 1.0\n", b"example\tall\t1.0\r\n",
+                    b"  example  all  1.0  \n\t\n", b"example all 1.0"):
+            with self.subTest(raw=raw):
+                self.assertEqual(update.parse_manifest(raw, "manifest"), {"example": ("all", "1.0")})
+
     def test_rollback_from_rauc_slot_evidence(self):
         def rollback(record):
             return outcomes(update.assess(OLD_MANIFEST, OLD_MANIFEST, record))["update.rollback"]
@@ -336,6 +350,12 @@ class UpdateCliTests(unittest.TestCase):
             code, out, err = self.run_cli(files)
             self.assertEqual((code, out), (2, ""))
             self.assertIn("no assessment was produced", err)
+
+    def test_malformed_manifest_control_prints_no_assessment(self):
+        code, out, err = self.run_cli({"--from": OLD_MANIFEST,
+                                       "--to": b"example\x0b all 1.0\n"})
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no assessment was produced", err)
 
     def test_published_example_matches(self):
         example = ROOT / "examples" / "update"

@@ -122,9 +122,14 @@ def parse_export(raw, what):
 def parse_manifest(raw, what):
     """Package name to (architecture, version) from a Yocto image manifest: `name arch version` per line."""
     try:
-        lines = raw.decode("ascii").replace("\r\n", "\n").split("\n")
+        text = raw.decode("ascii").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise Refused(f"{what}: not ASCII text")
+    # Only spaces, tabs and line endings are separators in a text manifest.
+    # str.split() also treats several ASCII control characters as whitespace.
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text):
+        raise Refused(f"{what}: an unexpected control character in the manifest")
+    lines = text.split("\n")
     packages = {}
     for line in lines:
         if not line.strip():
