@@ -90,6 +90,33 @@ class NixUpdateTests(unittest.TestCase):
         self.assertIsNone(result["delta"]["added_declared_bytes"])
         self.assertEqual(outcomes(result)["update.staging_space"], o.UNKNOWN)
 
+    def test_conflicting_common_path_declarations_are_refused(self):
+        alpha, beta, gamma = store("alpha", "a"), store("beta", "b"), store("gamma", "c")
+        def snapshot(references, size):
+            return export({alpha: entry(references, size, signatures=()),
+                           beta: entry([], 1, signatures=()), gamma: entry([], 2, signatures=())})
+        original = snapshot([beta, gamma], 10)
+        for variant in (snapshot([beta, gamma], 11), snapshot([beta], 10),
+                        snapshot([alpha, gamma], 10)):
+            for before, after in ((original, variant), (variant, original)):
+                with self.subTest(before=before, after=after), self.assertRaises(update.Refused):
+                    update.assess(before, after)
+
+    def test_common_path_reference_order_and_unknown_size_are_not_conflicts(self):
+        alpha, beta, gamma = store("alpha", "a"), store("beta", "b"), store("gamma", "c")
+        def snapshot(references, size):
+            return export({alpha: entry(references, size, signatures=()),
+                           beta: entry([], 1, signatures=()), gamma: entry([], 2, signatures=())})
+        original = snapshot([beta, gamma], 10)
+        for variant in (snapshot([gamma, beta], 10), snapshot([beta[11:], gamma], None),
+                        snapshot([beta, gamma], True)):
+            for before, after in ((original, variant), (variant, original)):
+                with self.subTest(before=before, after=after):
+                    assessed = update.assess(before, after)
+                    self.assertEqual(assessed["delta"]["unchanged"], 3)
+                    self.assertEqual(assessed["delta"]["added"], 0)
+                    self.assertEqual(validate(assessed, SCHEMA), [])
+
     def test_candidate_with_unlisted_reference_is_unknown_and_unsized(self):
         partial = export({NEW_ROOT: entry([LIBC, APP2])})
         result = update.assess(OLD, partial, inventory())
@@ -356,6 +383,15 @@ class UpdateCliTests(unittest.TestCase):
                                        "--to": b"example\x0b all 1.0\n"})
         self.assertEqual((code, out), (2, ""))
         self.assertIn("no assessment was produced", err)
+
+    def test_conflicting_common_path_prints_no_assessment(self):
+        alpha = store("alpha", "a")
+        before = export({alpha: entry([], 10, signatures=())})
+        after = export({alpha: entry([], 11, signatures=())})
+        code, out, err = self.run_cli({"--from": before, "--to": after})
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no assessment was produced", err)
+        self.assertNotIn(alpha, err)
 
     def test_published_example_matches(self):
         example = ROOT / "examples" / "update"
