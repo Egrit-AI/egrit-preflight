@@ -1,6 +1,6 @@
 # Update assessment
 
-Last updated: 2026-12-23 (a manifest's rollback check reads RAUC slot evidence from `--inventory`, #268) · 2026-12-23 (first version, #268)
+Last updated: 2026-12-24 (JSON format 2 is read; first run against real NixOS closure exports, see [verification.md](verification.md)) · 2026-12-23 (a manifest's rollback check reads RAUC slot evidence from `--inventory`, #268) · 2026-12-23 (first version, #268)
 
 `egrit-preflight update` answers one question before an update is delivered to a board that is already running:
 what would change, and what can be settled about it without touching the board? It compares two declarations of
@@ -8,7 +8,9 @@ what the board carries, the current one and the candidate. It is offline: it run
 no connection, reads no store and applies nothing. Delivering the update, and recovering from a bad one, stay with
 your own tooling.
 
-No NixOS or Yocto board has been tested with this command. Every test uses synthetic files.
+No NixOS or Yocto board has been tested with this command. The unit tests use synthetic files. On 2026-12-24 it was
+run once against two real NixOS system closure exports from the public cache, on an x86_64 container, and against four image
+manifests the Yocto Project publishes for `qemuarm64`. Neither is a Jetson image.
 
 ## Inputs
 
@@ -21,9 +23,11 @@ No NixOS or Yocto board has been tested with this command. Every test uses synth
 
 Two kinds of declaration are read. A file that starts with `[` or `{` is a Nix export; anything else is a manifest.
 
-- **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form or
-  the object form keyed by path, up to 64 MiB, 65,536 paths and 2,097,152 references. These bounds are separate
-  from the inventory's `--nix-closure` reader, which is unchanged.
+- **Nix.** The output of `nix path-info --json --recursive` for a system or workload closure, in the array form, the
+  object form keyed by path, or JSON format 2 (`--json-format 2`, an object with `info`, `storeDir` and `version`), up to 64 MiB, 65,536 paths and 2,097,152 references. An entry
+  whose `storeDir`, `version` or `path` contradicts its export is refused. These bounds are separate from those of the
+  inventory's `--nix-closure` reader. Nix 2.34 warns that `--json` without `--json-format` will become an error; there,
+  add `--json-format 1` or `--json-format 2`.
 - **Yocto.** An image manifest as BitBake writes it beside an image: one `name architecture version` line per
   package, ASCII, up to 4 MiB and 32,768 packages.
 

@@ -6,7 +6,8 @@ A Yocto image built with ipk packages and package management kept on the image h
 formed and does not name a runtime, leaves the caller to its next source. One that is denied, malformed, or
 contradicts itself about a runtime gives an unknown fact with the reason, so a library file name cannot hide it. Package names are the ones the
 OE4T meta-tegra recipes use (read on 2026-12-23), with NVIDIA's Debian names beside them. Planted files only; no
-Yocto image or board has been tested, and the path was not checked against Yocto's documentation.
+Yocto image or board has been tested. Yocto's reference manual (read 2026-12-24) confirms that the database is kept
+only with the `package-management` image feature; it does not state the path, which is OpenEmbedded's convention.
 """
 
 import os

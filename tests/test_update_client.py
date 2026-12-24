@@ -248,6 +248,16 @@ class UpdateClientTests(unittest.TestCase):
         os.symlink(outside, self.root / "etc/rauc/system.conf")
         self.assertEqual(self.rauc()["config"], "error")
 
+    def test_configuration_is_read_from_the_first_directory_rauc_searches(self):
+        # RAUC's reference (read 2026-12-24): /etc/rauc, /run/rauc, /usr/lib/rauc, first file found only.
+        self.plant("/usr/lib/rauc/system.conf", AB)
+        self.assertEqual((self.rauc()["config"], self.rauc()["slots"]), ("observed", 3))
+        self.assertEqual(collect_update_clients(self.root)["detected"], ["rauc"])
+        self.plant("/run/rauc/system.conf", AB.split("[slot.appfs.0]")[0])
+        self.assertEqual(self.rauc()["slots"], 2)
+        self.plant("/etc/rauc/system.conf", b"\xff")
+        self.assertEqual((self.rauc()["config"], self.rauc()["slots"]), ("malformed", None))
+
     def test_swupdate_and_mender_markers(self):
         self.plant("/etc/sw-versions", "private-app 1.2.3\n")
         self.plant("/etc/mender/artifact_info", "artifact_name=private-release-7\n")

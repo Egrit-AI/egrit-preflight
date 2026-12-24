@@ -39,7 +39,9 @@ PLATFORM_LAYERS = (
     ("bootloader", re.compile(r"u-boot|uefi|edk2|grub|systemd-boot|extlinux|cboot|optee|trusted-firmware|"
                               r"tegra-(boot|flash)")),
     ("firmware", re.compile(r"firmware|device-?tree|(^|-)dtbs?(-|$)")),
-    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv|nvgpu|jetpack")),
+    # libnvme is an NVMe library in every NixOS system closure; libnvmedia is NVIDIA's.
+    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(?!me(?![a-z]))|nvgpu|"
+                          r"jetpack")),
 )
 
 LIMITATIONS = (
@@ -84,11 +86,8 @@ def parse_export(raw, what):
                           parse_constant=nix._reject_constant)
     except (ValueError, RecursionError):
         raise Refused(f"{what}: not valid JSON, or a repeated field")
-    if isinstance(data, list):
-        items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
-    elif isinstance(data, dict):
-        items = list(data.items())
-    else:
+    items = nix.export_items(data)
+    if items is None:
         raise Refused(f"{what}: not a path-info export")
     if not items or len(items) > EXPORT_MAX_PATHS:
         raise Refused(f"{what}: no paths, or more than {EXPORT_MAX_PATHS}")
@@ -97,6 +96,9 @@ def parse_export(raw, what):
         path = nix._canonical_store_path(key)
         if path is None or path in infos or not isinstance(info, dict) or not isinstance(info.get("references"), list):
             raise Refused(f"{what}: an entry is not a canonical store path with references, or is repeated")
+        # As in the inventory's reader: an explicit path must agree with its key.
+        if "path" in info and nix._canonical_store_path(info["path"]) != path:
+            raise Refused(f"{what}: an entry's path disagrees with its key")
         references = [nix._canonical_store_path(ref) for ref in info["references"]]
         edges += len(references)
         if None in references or len(set(references)) != len(references) or edges > EXPORT_MAX_REFERENCES:
@@ -225,7 +227,7 @@ NEEDS_INVENTORY = "Supply the board's saved 'device --inventory --json' record w
 
 def _binding(check_id, declared_root, inventory, which, flag):
     if inventory is None:
-        return o.check(check_id, o.UNKNOWN, f"No {which} inventory was supplied.",
+        return o.check(check_id, o.UNKNOWN, f"No inventory taken {which} was supplied.",
                        remediation=f"Supply a 'device --inventory --json' record taken {which} with {flag}.")
     observed = _system_sha256(inventory)
     if declared_root is None or observed is None:

@@ -137,6 +137,60 @@ class NixUpdateTests(unittest.TestCase):
         self.assertEqual(result["requires_hardware"], ["update.platform_layers"])
         self.assertEqual(result["overall"], o.PASS)
 
+    def test_json_format_2_is_read_and_other_wrappers_refused(self):
+        def wrap(paths, **changed):
+            doc = {"info": {path[11:]: entry for path, entry in json.loads(paths).items()},
+                   "storeDir": "/nix/store", "version": 2}
+            doc.update(changed)
+            return json.dumps(doc).encode("utf-8")
+        self.assertEqual(update.assess(wrap(OLD), wrap(NEW), inventory())["delta"],
+                         update.assess(OLD, NEW, inventory())["delta"])
+        for bad in (wrap(NEW, version=3), wrap(NEW, version="2"), wrap(NEW, version=True),
+                    wrap(NEW, storeDir="/gnu/store"), wrap(NEW, info=[]), wrap(NEW, extra=1)):
+            with self.subTest(bad=bad[-40:]), self.assertRaises(update.Refused):
+                update.assess(OLD, bad)
+
+    def test_an_entry_that_contradicts_its_export_is_refused(self):
+        def wrap(paths, **changed):
+            info = {path[11:]: dict(entry, storeDir="/nix/store", version=2) for path, entry in json.loads(paths).items()}
+            info[NEW_ROOT[11:]].update(changed)
+            return json.dumps({"info": info, "storeDir": "/nix/store", "version": 2}).encode("utf-8")
+
+        def keyed(**changed):
+            info = {path: dict(entry, storeDir="/nix/store", version=1) for path, entry in json.loads(NEW).items()}
+            info[NEW_ROOT].update(changed)
+            return json.dumps(info).encode("utf-8")
+        for whole in (wrap(NEW), wrap(NEW, path=NEW_ROOT), keyed(), keyed(path=NEW_ROOT)):
+            self.assertEqual(update.assess(OLD, whole, inventory())["delta"],
+                             update.assess(OLD, NEW, inventory())["delta"])
+        shared = ({"storeDir": "/gnu/store"}, {"storeDir": None}, {"version": 3}, {"version": "x"}, {"version": True},
+                  {"version": 2.0}, {"path": OLD_ROOT}, {"path": None})
+        for bad in ([wrap(NEW, **c) for c in shared + ({"version": 1},)]
+                    + [keyed(**c) for c in shared + ({"version": 2},)]):
+            with self.subTest(bad=bad[:80]), self.assertRaises(update.Refused):
+                update.assess(OLD, bad, inventory())
+
+    def test_names_found_in_a_real_system_closure(self):
+        # From a nixos-unstable system closure exported on 2026-12-24: an NVMe library is not an NVIDIA component.
+        for name, layer in (("libnvme-1.16.2", None), ("util-linux-2.42.4-bin", None), ("linux-headers-7.3", None),
+                            ("linux-pam-1.7.3-man", None), ("linux-6.18.68-modules", "kernel"),
+                            ("initrd-linux-6.18.68", "kernel"), ("grub-2.14", "bootloader"),
+                            ("firmware", "firmware")):
+            with self.subTest(name=name):
+                layers = update._layers([name])
+                self.assertEqual([key for key, count in layers.items() if count], [layer] if layer else [])
+
+    def test_only_libnvme_is_excluded_from_the_nvidia_library_names(self):
+        for name in ("libnvme", "libnvme-1.16.2", "libnvme1"):
+            self.assertEqual(update._layers([name])["nvidia"], 0, name)
+        for name in ("libnvinfer-10.3.0", "libnvidia-container", "libnvvpi3", "libnvjpeg", "libnvjitlink",
+                     "libnvfatbin", "libnvptxcompiler", "libnvscibuf", "libnvmedia", "libnvmm"):
+            self.assertEqual(update._layers([name])["nvidia"], 1, name)
+
+    def test_missing_inventory_wording(self):
+        base = next(c for c in update.assess(OLD, NEW)["checks"] if c["id"] == "update.base")
+        self.assertEqual(base["summary"], "No inventory taken before the update was supplied.")
+
     def test_linux_pam_is_not_a_kernel(self):
         new = export({NEW_ROOT: entry([store("linux-pam-1.6.1", "h")]), store("linux-pam-1.6.1", "h"): entry([])})
         self.assertEqual(update.assess(OLD, new)["platform_layers"]["kernel"], 0)
