@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+## 0.8.0 (2026-12-24)
+
 - New `update` command and `egrit-preflight.update-assessment/1` format (#268): an offline assessment of a NixOS or
   Yocto update before it is delivered. It compares two `nix path-info --json --recursive` exports, or two image
   manifests, and optionally a saved `device --inventory --json` record: paths or packages added, removed and

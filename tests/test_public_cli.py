@@ -4,14 +4,14 @@ import unittest
 from scripts.check_public_cli import BaselineError, baseline
 
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 CATALOGUE = {"format": "egrit-preflight.target-list/1", "records": [{"id": "sample", "status": "declared"}]}
 
 
 class PublicCliBaselineTests(unittest.TestCase):
     def invoke(self, *args):
         return {
-            ("--version",): "egrit-preflight 0.7.0\n",
+            ("--version",): "egrit-preflight 0.8.0\n",
             ("--help",): "usage: egrit-preflight [-h] {target}\n",
             ("target", "--list", "--json"): self.catalogue,
         }[args]
