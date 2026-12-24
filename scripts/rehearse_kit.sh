@@ -5,25 +5,52 @@ kit=$(realpath "$1")
 wheel_hash=$2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/source" "$work/receiver"
+mkdir "$work/source"
 tar -xf "$kit" -C "$work/source"
 cd "$work/source"
 wheels=(egrit-preflight-kit/*.whl)
 test "${#wheels[@]}" -eq 1
 printf '%s  %s\n' "$wheel_hash" "${wheels[0]}" | sha256sum --check --strict
 KIT_OFFLINE=1 bash egrit-preflight-kit/run-kit.sh
-# Exercise receiver verification with the original kit run on this runner.
+# Use the actual result archive produced by this kit invocation, not a reconstructed subset.
+source="$work/source/kit-results"
 receiver="$work/receiver"
+transfer="$work/source/egrit-preflight-kit/kit_transfer.py"
+archive="$source/egrit-kit-results.tar"
+test -f "$archive"
 (
-  cd kit-results
+  cd "$source"
   find results.txt device.json capture -type f -print0 | sort -z | xargs -0 sha256sum > "$work/source.sha256"
-  tar -cf "$work/originals.tar" results.txt device.json capture
 )
 list_hash=$(sha256sum "$work/source.sha256" | cut -d ' ' -f 1)
-cp "$work/source.sha256" "$work/originals.tar" "$receiver/"
+archive_hash=$(sha256sum "$archive" | cut -d ' ' -f 1)
+echo "Original kit result archive SHA-256: $archive_hash"
+python "$transfer" text "$archive" > "$work/returned.txt"
+sed '$d' "$work/returned.txt" > "$work/truncated.txt"
+if python "$transfer" restore "$work/truncated.txt" "$work/truncated.tar"; then
+  echo "Truncated result text incorrectly restored" >&2
+  exit 1
+fi
+echo "Receiver refused truncated result text."
+python "$transfer" restore "$work/returned.txt" "$work/returned.tar"
+cmp "$archive" "$work/returned.tar"
+python "$transfer" receive "$work/returned.tar" "$receiver" --sha256 "$archive_hash"
+# Check all files selected by the shipped kit, and separately require the original
+# results log, device record and capture members below.
+python - "$transfer" "$source" "$receiver" <<'PYTHON'
+import runpy
+import sys
+from pathlib import Path
+transfer, source, receiver = sys.argv[1:]
+members = set(runpy.run_path(transfer)["members"](source))
+actual = {p.relative_to(receiver).as_posix() for p in Path(receiver).rglob("*") if p.is_file()}
+assert actual == members | {"SHA256SUMS"}, "Returned member roster differs from source"
+for name in members:
+    assert (Path(source) / name).read_bytes() == (Path(receiver) / name).read_bytes(), name
+PYTHON
+cp "$work/source.sha256" "$receiver/"
 cd "$receiver"
 printf '%s  source.sha256\n' "$list_hash" | sha256sum --check --strict
-tar -xf originals.tar
 sha256sum --check --strict source.sha256
 (cd capture && sha256sum --check --strict SHA256SUMS)
 python - <<'PY'
