@@ -446,7 +446,8 @@ too. Device mapper tables (`dm-mod.create=`) are not read. No
 client is run, and no slot, artifact or product name is kept. A marker shows that a client was installed or
 configured, not that it works; a declared slot is a configuration entry, not a bootable system. The section sits
 outside `inventory.facts`, so `--strict` is unchanged. `update --inventory` uses it for a manifest's rollback check,
-unless the record was taken in a container or does not show that it was not.
+unless the record shows a sign of a
+container or lacks the fields that would show one.
 The RAUC slot rules were read from its reference and source on 2026-12-23; the file locations are the clients' usual
 ones and were not checked against a board. Two device paths that are links to one partition are not recognised as the
 same device. Planted files only.

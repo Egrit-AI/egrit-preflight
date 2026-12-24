@@ -71,7 +71,8 @@ SHA-256 digests of the input files only.
 
 An inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman, Kubernetes or LXC
 control-group path), or lacks those fields, is not taken to describe the board: every check that reads it is then
-`UNKNOWN`. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use, is not recognised.
+`UNKNOWN`. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use,
+or Kubernetes or LXC with a private control-group namespace, is not recognised.
 Take the inventory on the board itself.
 
 Each check has the usual outcome and evidence grade. Exports, manifests and a saved inventory are all files
@@ -81,7 +82,7 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 |---|---|---|---|
 | `update.candidate_closure` | Nix | Every reference in the candidate export is listed in it. | `UNKNOWN` if it references an unlisted path. |
 | `update.staging_space` | both | The added paths' declared unpacked bytes are no more than the available bytes the inventory observed at `/nix/store`. | `FAIL` if they are more. `UNKNOWN` without an inventory, without an observed value, without complete sizes, and always for Yocto. |
-| `update.rollback` | both | The inventory observed at least one system generation link, all readable, whole and listed once. | `UNKNOWN` without one. For Yocto, `PASS` means the inventory shows a coherent RAUC configuration, a kernel command line that names one of its bootable slots, and at least one other slot in that slot's own class with its own boot name and device that an update may write. Anything else is `UNKNOWN`, including a command line whose root file system is on a slot outside the booted one's group, a record taken in a container, and a record of another version or with missing, out-of-range or inconsistent counts. SWUpdate and Mender slot layouts are not read. |
+| `update.rollback` | both | The inventory observed at least one system generation link, all readable, whole and listed once. | `UNKNOWN` without one. For Yocto, `PASS` means the inventory shows a coherent RAUC configuration, a kernel command line that names one of its bootable slots, and at least one other slot in that slot's own class with its own boot name and device that an update may write. Anything else is `UNKNOWN`, including a command line whose root file system is on a slot outside the booted one's group, a record that shows a sign of a container, and a record of another version or with missing, out-of-range or inconsistent counts. SWUpdate and Mender slot layouts are not read. |
 | `update.cache_keys` | Nix | Every added path declares a signature under a key name that the board's `nix.conf` explicitly names, or nothing is added. | `UNKNOWN` if any does not, or if the inventory holds no explicit key names. Never `FAIL`: such a path may still arrive another way. |
 | `update.base` | Nix | The inventory's current-system link names the root of the `--from` export, so the delta was worked out against what the board is shown to carry. | `FAIL` if it names another path. `UNKNOWN` if the export has no single root or the link was not read. |
 | `update.applied` | Nix, with `--after` | The later inventory's current-system link names the root of the candidate. | `FAIL` if it names another path; `UNKNOWN` as for `update.base`. |

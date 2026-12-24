@@ -15,7 +15,8 @@ themselves, from which 0.8.0 could report `PASS`. Synthetic files only; no board
 - `update`: an inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman,
   Kubernetes or LXC control-group path) leaves every check that reads it `UNKNOWN`. Before, a container's own `/nix`
   could stand for the board's, and for RAUC the control-group path was not looked at. A container that leaves neither
-  sign, such as systemd-nspawn, is still not recognised (#292).
+  sign, such as systemd-nspawn,
+  or Kubernetes or LXC with a private control-group namespace, is still not recognised (#292).
 - `update` and `device --inventory --nix-closure`: a `narSize` or `closureSize` of 0 is unknown, as Nix means it, and no
   longer counts as nothing to store (#292).
 - `update`: `update.rollback` is `PASS` only if every listed generation link is whole, readable and listed once (#292).
