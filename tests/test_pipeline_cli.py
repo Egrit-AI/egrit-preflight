@@ -126,7 +126,8 @@ class PipelineCliTests(unittest.TestCase):
             ]
             default = self._run(argv)
             explicit = self._run(argv + ["--result-format", "3"])
-            for extra, expected in (([], 3), (["--strict"], 3), (["--allow-unresolved"], 0),
+            # --allow-unresolved excuses "nothing established", not a match that rests on a prediction.
+            for extra, expected in (([], 3), (["--strict"], 3), (["--allow-unresolved"], 3),
                                     (["--allow-unresolved", "--strict"], 3)):
                 code, out, err = self._run(argv + ["--result-format", "4"] + extra)
                 self.assertEqual(code, expected, (extra, err))
@@ -134,6 +135,16 @@ class PipelineCliTests(unittest.TestCase):
                 self.assertEqual(result["format"], pipeline.RESULT_4)
                 self.assertEqual((result["decision"], result["estimate_only_matches"]), ("unresolved", ["resources"]))
                 self.assertEqual({c["outcome"] for c in result["checks"]}, {"match"})
+            # The ordinary override is kept in version 4: unresolved with no estimate behind a match exits 0.
+            for extra, expected in (([], 3), (["--allow-unresolved"], 0), (["--allow-unresolved", "--strict"], 3)):
+                code, out, err = self._run(argv[:5] + ["--result-format", "4"] + extra)
+                self.assertEqual(code, expected, (extra, err))
+                plain = json.loads(out)
+                self.assertEqual((plain["decision"], plain["estimate_only_matches"]), ("unresolved", []))
+            # An estimate behind a mismatch elsewhere still rejects with exit 1.
+            wrong = argv[:argv.index("--expected-target") + 1] + ["another-target", "--result-format", "4"]
+            code, out, err = self._run(wrong + ["--allow-unresolved"])
+            self.assertEqual((code, json.loads(out)["decision"]), (1, "reject"), err)
             with self.assertRaises(SystemExit) as refused:
                 with patch("sys.stderr", io.StringIO()):
                     self._run(argv + ["--result-format", "5"])

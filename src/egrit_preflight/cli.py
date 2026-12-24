@@ -140,7 +140,8 @@ def build_parser():
                     help="result format version: 3 (default), or 4, which tells an observation on the target from one "
                          "off it and does not let an estimate alone establish a match")
     pl.add_argument("--allow-unresolved", action="store_true",
-                    help="exit 0 for an unresolved decision; by default unresolved exits 3, because unknown is not success")
+                    help="exit 0 for an unresolved decision; by default unresolved exits 3, because unknown is not success. "
+                         "With --result-format 4, a match that rests only on an estimate still exits 3")
     pl.add_argument("--strict", action="store_true",
                     help="accepted for compatibility; unresolved already exits 3 unless --allow-unresolved is given")
 
@@ -838,6 +839,10 @@ def _run(args, out, err, hooks):
         if result["decision"] == "reject":
             return 1
         if result["decision"] == "unresolved" and not (args.allow_unresolved and not args.strict):
+            return 3
+        # A match that rests on an estimate is not what --allow-unresolved excuses (#282): version 4 keeps exit 3,
+        # so the exit status alone never passes a prediction for a match.
+        if result["decision"] == "unresolved" and result.get("estimate_only_matches"):
             return 3
         return 0
 

@@ -11,7 +11,7 @@ repository; entries after it refer to this repository.
   (`weakest_fact_grade`, `weakest_requirement_grade`, in place of `weakest_match_grade`), tells a requirement
   observed on the target from one observed off it and from one that names no place, and lists in
   `estimate_only_matches` each matched check whose requirement is known only by an estimate. While any is listed the
-  decision is `unresolved`, not `static-match`, so the exit status is 3: the same documents can read `static-match`
+  decision is `unresolved`, not `static-match`, and the exit status is 3 even with `--allow-unresolved`: the same documents can read `static-match`
   in version 3 and `unresolved` in version 4. A named place is the declaration's word, not physical qualification.
   The input formats and the schemas of versions 1 to 3 are unchanged, and no earlier result is re-read. Synthetic
   inputs only; no board. See `docs/pipeline.md`.
