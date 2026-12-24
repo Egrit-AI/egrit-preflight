@@ -30,8 +30,18 @@ PACKAGES = {
     "cudnn": re.compile(r"cudnn|libcudnn([0-9]{1,3})"),
     "vpi": re.compile(r"libnvvpi([0-9]{1,3})"),
 }
-# want, flags, state. A flag list may hold several comma-separated words.
-STATUS_LINE = re.compile(r"[a-z]{1,16} [a-z]{1,16}(?:,[a-z]{1,16}){0,7} ([a-z-]{1,20})")
+# Want, flags, state. Use the emitted token vocabulary in opkg v0.6.0
+# (libopkg/pkg.c and pkg.h, read 2026-12-24):
+# https://github.com/oe-mirrors/opkg/blob/v0.6.0/libopkg/pkg.c#L52-L79
+# https://github.com/oe-mirrors/opkg/blob/v0.6.0/libopkg/pkg.h#L46-L80
+# The status writer emits "ok" or a list of nonvolatile flags, not temporary
+# flags. Other versions/variants are not qualified; unrecognised tokens are
+# uncertainty, not an installed or absent indication.
+STATUS_LINE = re.compile(r"([a-z]{1,16}) ([a-z]{1,16}(?:,[a-z]{1,16}){0,7}) ([a-z-]{1,20})")
+WANTS = {"unknown", "install", "deinstall", "purge"}
+FLAGS = {"hold", "noprune", "prefer", "obsolete", "user"}
+STATES = {"not-installed", "unpacked", "half-configured", "installed", "half-installed",
+          "config-files", "post-inst-failed", "removal-failed"}
 NOT_INSTALLED = {"not-installed", "config-files"}
 # A release: epoch, numbers, build metadata, then revisions that start with a digit and BitBake's -r<N>. A
 # pre-release such as 10.3~rc1 or 10.3-rc1 is not that release, so it is not recognised.
@@ -71,6 +81,17 @@ def _read(root):
     return text.replace("\r\n", "\n")
 
 
+def _status(text):
+    """Recognised state, or None for an unsupported or malformed status."""
+    match = STATUS_LINE.fullmatch(text)
+    if not match or match.group(1) not in WANTS or match.group(3) not in STATES:
+        return None
+    flags = match.group(2).split(",")
+    if flags != ["ok"] and (len(flags) != len(set(flags)) or not set(flags) <= FLAGS):
+        return None
+    return match.group(3)
+
+
 def _stanzas(text):
     """The evidence fields of each runtime package's entry. Any malformed entry makes the whole database unusable."""
     blocks = re.split(r"\n[ \t]*\n", text)
@@ -97,11 +118,16 @@ def _stanzas(text):
                 fields[last] = match.group(2).strip(" \t")
         if last is None:
             continue
-        status = STATUS_LINE.fullmatch(fields.get("status", ""))
+        status = _status(fields.get("status", ""))
         if (not NAME.fullmatch(fields.get("package", "")) or "status" not in fields
-                or ("version" not in fields and not (status and status.group(1) in NOT_INSTALLED))):
+                or ("version" not in fields and status not in NOT_INSTALLED)):
             raise _Unusable("the opkg status file is malformed")
-        if any(pattern.fullmatch(fields["package"]) for pattern in PACKAGES.values()):
+        runtime = any(pattern.fullmatch(fields["package"]) for pattern in PACKAGES.values())
+        if status is None:
+            if runtime:
+                raise _Unusable("a runtime package is not recorded as fully installed by opkg (invalid status)")
+            raise _Unusable("the opkg status file is malformed (invalid status)")
+        if runtime:
             entries.append(fields)
     return entries
 
@@ -116,10 +142,10 @@ def _version(key, entries):
         if fields["package"] in names:
             raise _Unusable("the opkg status file lists a runtime package more than once")
         names.add(fields["package"])
-        status = STATUS_LINE.fullmatch(fields.get("status", ""))
-        if status and status.group(1) in NOT_INSTALLED:
+        status = _status(fields.get("status", ""))
+        if status in NOT_INSTALLED:
             continue
-        if not status or status.group(1) != "installed":
+        if status != "installed":
             raise _Unusable("a runtime package is not recorded as fully installed by opkg")
         match = VERSION.fullmatch(fields.get("version", ""))
         if not match or PRERELEASE.search(fields["version"]):

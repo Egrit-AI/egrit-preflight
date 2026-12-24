@@ -75,6 +75,37 @@ class OpkgTests(unittest.TestCase):
                 self.plant(stanza("cuda-cudart", "13.2.86-1", status))
                 self.assert_unknown(reason="not recorded as fully installed")
 
+    def test_unsupported_status_tokens_do_not_establish_installed_or_absent(self):
+        self.plant_library()
+        for status in ("invented ok installed", "install bogus installed",
+                       "install ok unsupported-state", "install hold,hold installed",
+                       "install ok,user installed", "install replace installed",
+                       "install reinstreq installed", "invented bogus config-files"):
+            with self.subTest(status=status):
+                self.plant(stanza("tensorrt", "11.4.1.31-1", status))
+                self.assert_unknown("tensorrt", "not recorded as fully installed")
+
+    def test_malformed_unrelated_status_cannot_hide_in_a_silent_database(self):
+        self.plant_library()
+        self.plant(stanza("busybox", "1.36.1-r0", "invented bogus installed"))
+        self.assert_unknown("tensorrt", "malformed")
+
+    def test_recognised_status_vocabulary_preserves_version_and_silence(self):
+        for status in ("install ok installed", "install user installed",
+                       "unknown hold,noprune,prefer,obsolete,user installed"):
+            with self.subTest(status=status):
+                self.plant(stanza("cuda-cudart", "13.2.86-1", status))
+                self.assertEqual(runtime_version(MISSING, "cuda", self.root)["value"], "13.2.86")
+        for status in ("deinstall ok not-installed", "purge ok config-files"):
+            with self.subTest(status=status):
+                self.plant(stanza("cuda-cudart", "13.2.86-1", status))
+                self.assertIsNone(opkg_version("cuda", self.root))
+        for status in ("install ok half-configured", "install ok post-inst-failed",
+                       "deinstall ok removal-failed"):
+            with self.subTest(status=status):
+                self.plant(stanza("cuda-cudart", "13.2.86-1", status))
+                self.assert_unknown("cuda", "not recorded as fully installed")
+
     def test_several_versions_stay_unknown_despite_a_library_name(self):
         self.plant_library()
         self.plant(stanza("tensorrt", "11.4.1.31-1") + "\n" + stanza("libnvinfer10", "10.3.0.30-1"))
