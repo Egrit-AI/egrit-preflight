@@ -380,9 +380,18 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
         after = None if after_raw is None else parse_inventory(after_raw, "--after")
     if kind == NIX:
         old, new = parse_export(old_raw, "--from"), parse_export(new_raw, "--to")
+        common = set(old) & set(new)
+        # A common canonical path must not contradict its other declaration.
+        # Unknown sizes are not measurements; reference order is immaterial.
+        for path in common:
+            before, after_info = old[path], new[path]
+            sizes = before["nar_size"], after_info["nar_size"]
+            if (set(before["references"]) != set(after_info["references"])
+                    or (None not in sizes and sizes[0] != sizes[1])):
+                raise Refused("The exports disagree on the declarations for a common path")
         added = sorted(set(new) - set(old))
         delta = {"added": len(added), "removed": len(set(old) - set(new)), "changed": None,
-                 "unchanged": len(set(old) & set(new))}
+                 "unchanged": len(common)}
         checks, added_bytes = _nix_checks(old, new, added, inventory, after)
         delta["added_declared_bytes"] = added_bytes
         layers = _layers(_store_name(path) for path in added)
