@@ -172,13 +172,13 @@ OLD_MANIFEST = b"busybox cortexa57 1.36.1-r0\nmyapp cortexa57 1.0-r0\nkernel-ima
 
 
 def clients(config="observed", largest=2, declared=True, state="observed", slots=2, bootable=2, alternatives=1,
-            version=2, detected=("rauc",), container=False, **extra):
+            version=2, detected=("rauc",), container=False, context="unestablished", **extra):
     rauc = {"config": config, "slots": slots, "bootable_slots": bootable, "largest_bootable_class": largest,
             "booted_slot": {"state": state, "declared_in_config": declared, "alternatives": alternatives}, **extra}
     section = {"schema_version": version, "scope": "fixture", "detected": detected,
                "clients": {"rauc": rauc, "swupdate": dict.fromkeys(("sw_versions", "hwrevision", "config"), "missing"),
                            "mender": dict.fromkeys(("artifact_info", "config", "device_type"), "missing")}}
-    return json.dumps({"inventory": {"facts": {"container": {"value": container}}},
+    return json.dumps({"inventory": {"context": context, "facts": {"container": {"value": container}}},
                        "update_clients": section}).encode("utf-8")
 
 
@@ -227,6 +227,7 @@ class YoctoUpdateTests(unittest.TestCase):
                         dict(detected=()), dict(detected=None), dict(unexpected=1),
                         dict(detected=("mender", "rauc")), dict(detected=("rauc", "rauc")),
                         dict(container=True), dict(container=None), dict(container=0),
+                        dict(context="container"), dict(context=None),
                         dict(slots=None), dict(slots=1), dict(slots=0), dict(slots=-2), dict(slots=True), dict(slots=2.0),
                         dict(slots="2"), dict(slots=65, bootable=2), dict(slots=10**30, bootable=10**30, largest=10**30),
                         dict(bootable=None), dict(bootable=1), dict(bootable=3), dict(largest=3), dict(largest=2, bootable=1),
