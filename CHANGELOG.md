@@ -5,6 +5,20 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+Found by running `update` and the inventory readers against real files for the first time (2026-12-24, #268): two
+NixOS system closure exports from the public cache, and RAUC's own reference and test configuration.
+
+- `update` and `device --inventory --nix-closure` read Nix's JSON format 2,
+  `{"info": {...}, "storeDir": "/nix/store", "version": 2}`. Nix 2.34 prints it with `--json-format 2` and warns that
+  `--json` without a format will become an error. Before, such an export was refused. Another store directory or
+  version is still refused.
+- `update`: `libnvme` (an NVMe library in every NixOS system closure) no longer counts as an NVIDIA stack name. The
+  pattern was `libnv`; it is now `libnvinfer`, `libnvvpi` or `libnvidia`.
+- `update`: the summary for a missing inventory reads "No inventory taken before the update was supplied".
+- `device --inventory`: RAUC's `system.conf` is looked for in `/etc/rauc`, `/run/rauc` and `/usr/lib/rauc`, in that
+  order, first file found only, as RAUC's reference states. Before, only `/etc/rauc` was read, so a board with its
+  configuration under `/usr/lib/rauc` showed no RAUC.
+
 ## 0.8.0 (2026-12-24)
 
 - `device` and `device --inventory` where `dpkg-query` is not present (#268): an opkg status file,

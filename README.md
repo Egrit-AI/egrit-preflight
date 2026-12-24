@@ -390,7 +390,7 @@ It distinguishes present regular files/directories, missing, denied, error and a
 Even if every listed path is present, closure completeness, store database validity, content identity, signature
 trust and offline execution remain unverified. The records describe only the filesystem visible to the process.
 `--nix-closure` also accepts the JSON written by `nix path-info --json --recursive` on the operator's own machine,
-in either the array form or the object form keyed by path (bare store names are accepted), up to 4 MiB, 1,024 paths
+in the array form, the object form keyed by path or JSON format 2 (bare store names are accepted), up to 4 MiB, 1,024 paths
 and 65,536 references. The receipt's `format` is then `nix-path-info-json` and its `references` object says whether
 every reference stays inside the export (`self-contained`) or names unlisted paths (`missing`, with their path
 digests), and whether any declared `closureSize` agrees with the listed `narSize` values. A missing reference makes

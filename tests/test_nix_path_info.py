@@ -51,6 +51,18 @@ class PathInfoExportTests(unittest.TestCase):
         with patch("egrit_preflight.nix.run", side_effect=AssertionError("ran Nix")):
             return inspect_closure_paths(self.export, self.root)
 
+    def test_json_format_2_wrapper_is_read_like_the_object_form(self):
+        # The shape Nix 2.34 prints with --json-format 2, seen on a real export on 2026-12-24.
+        self.present(APP, LIB, LIBC)
+        wrapped = {"info": {path[len("/nix/store/"):]: entry for path, entry in object_form().items()},
+                   "storeDir": "/nix/store", "version": 2}
+        plain, result = self.inspect(object_form()), self.inspect(wrapped)
+        self.assertEqual((result["state"], result["references"], result["entries"]),
+                         (plain["state"], plain["references"], plain["entries"]))
+        for changed in ({"version": 3}, {"version": True}, {"storeDir": "/gnu/store"}, {"info": []}, {"more": 1}):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.inspect(dict(wrapped, **changed))["state"], "error")
+
     def test_self_contained_export_with_consistent_sizes(self):
         self.present(APP, LIB, LIBC)
         result = self.inspect(object_form())

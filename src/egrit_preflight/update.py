@@ -39,7 +39,7 @@ PLATFORM_LAYERS = (
     ("bootloader", re.compile(r"u-boot|uefi|edk2|grub|systemd-boot|extlinux|cboot|optee|trusted-firmware|"
                               r"tegra-(boot|flash)")),
     ("firmware", re.compile(r"firmware|device-?tree|(^|-)dtbs?(-|$)")),
-    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv|nvgpu|jetpack")),
+    ("nvidia", re.compile(r"nvidia|l4t|tegra|cuda|cudnn|tensorrt|(^|-)vpi[0-9]*(-|$)|libnv(infer|vpi|idia)|nvgpu|jetpack")),
 )
 
 LIMITATIONS = (
@@ -84,11 +84,8 @@ def parse_export(raw, what):
                           parse_constant=nix._reject_constant)
     except (ValueError, RecursionError):
         raise Refused(f"{what}: not valid JSON, or a repeated field")
-    if isinstance(data, list):
-        items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
-    elif isinstance(data, dict):
-        items = list(data.items())
-    else:
+    items = nix.export_items(data)
+    if items is None:
         raise Refused(f"{what}: not a path-info export")
     if not items or len(items) > EXPORT_MAX_PATHS:
         raise Refused(f"{what}: no paths, or more than {EXPORT_MAX_PATHS}")
@@ -225,7 +222,7 @@ NEEDS_INVENTORY = "Supply the board's saved 'device --inventory --json' record w
 
 def _binding(check_id, declared_root, inventory, which, flag):
     if inventory is None:
-        return o.check(check_id, o.UNKNOWN, f"No {which} inventory was supplied.",
+        return o.check(check_id, o.UNKNOWN, f"No inventory taken {which} was supplied.",
                        remediation=f"Supply a 'device --inventory --json' record taken {which} with {flag}.")
     observed = _system_sha256(inventory)
     if declared_root is None or observed is None:

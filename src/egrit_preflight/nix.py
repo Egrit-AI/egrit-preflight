@@ -335,6 +335,25 @@ def _size(value):
     return value if type(value) is int and 0 <= value < 2 ** 63 else None
 
 
+def export_items(data):
+    """(path or name, entry) pairs from parsed `nix path-info --json` output, or None if it is not one.
+
+    Three shapes are read: an array of objects with a `path` field, an object keyed by path (JSON format 1), and
+    format 2, `{"info": {...}, "storeDir": "/nix/store", "version": 2}`, which Nix 2.34 prints with
+    `--json-format 2` and says will become the default. Another store directory or version is not read.
+    """
+    if isinstance(data, list):
+        return [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
+    if not isinstance(data, dict):
+        return None
+    if "info" in data and set(data) == {"info", "storeDir", "version"}:
+        if (type(data["version"]) is not int or data["version"] != 2 or data["storeDir"] != "/nix/store"
+                or not isinstance(data["info"], dict)):
+            return None
+        return list(data["info"].items())
+    return list(data.items())
+
+
 def _parse_path_info(raw):
     """Paths, references and sizes from `nix path-info --json --recursive` output, or None if unrecognised.
 
@@ -345,11 +364,8 @@ def _parse_path_info(raw):
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         return None
-    if isinstance(data, list):
-        items = [(item.get("path") if isinstance(item, dict) else None, item) for item in data]
-    elif isinstance(data, dict):
-        items = list(data.items())
-    else:
+    items = export_items(data)
+    if items is None:
         return None
     if not items or len(items) > CLOSURE_MAX_PATHS:
         return None

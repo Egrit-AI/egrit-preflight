@@ -4,7 +4,9 @@ Looks for the fixed files RAUC, SWUpdate and Mender keep, and for the slot the k
 run: no client, no D-Bus call, no bootloader query. A marker file shows that a client was installed or configured,
 not that it works; a declared slot is a line in a configuration file, not a partition that holds a bootable system.
 Slot, artifact and product names never reach the result: states and counts only. File locations are the clients'
-usual ones, written from memory on 2026-12-23 and not checked against a board. The rules for RAUC's slot sections were
+usual ones, written from memory on 2026-12-23 and not checked against a board; RAUC's configuration directories
+and `rauc.slot=` were checked against its reference on 2026-12-24, and its own test configuration is read correctly
+once its relative device paths are made absolute. The rules for RAUC's slot sections were
 read from RAUC's reference and its source on 2026-12-23; a configuration RAUC itself would refuse is ambiguous here.
 """
 
@@ -16,7 +18,8 @@ from . import safe
 SCHEMA_VERSION = 2  # 1 was never released: it could not say which slot stands beside the booted one.
 SCOPE = ("Marker and configuration files visible to this process. No update client was run. A declared slot is a "
          "configuration entry, not a bootable system, and nothing here shows that an update or a rollback works.")
-RAUC_CONFIG = "/etc/rauc/system.conf"
+# RAUC loads system.conf from the first of these directories that holds one (its reference, read 2026-12-24).
+RAUC_CONFIGS = ("/etc/rauc/system.conf", "/run/rauc/system.conf", "/usr/lib/rauc/system.conf")
 CMDLINE = "/proc/cmdline"
 MARKERS = {
     "swupdate": {"sw_versions": "/etc/sw-versions", "hwrevision": "/etc/hwrevision", "config": "/etc/swupdate.cfg"},
@@ -187,7 +190,11 @@ def _booted_slot(root, live, slots):
 def _rauc(root, live):
     result = {"config": "missing", "slots": None, "bootable_slots": None, "largest_bootable_class": None,
               "booted_slot": {"state": "unknown", "declared_in_config": None, "alternatives": None}}
-    text, state = _text(root, RAUC_CONFIG, encoding="utf-8")
+    for path in RAUC_CONFIGS:
+        # Only the first file found counts, as for RAUC: one that cannot be read is not passed over for the next.
+        text, state = _text(root, path, encoding="utf-8")
+        if state != "missing":
+            break
     result["config"] = state
     slots = None
     if text is not None:

@@ -232,6 +232,31 @@ checked out `45600a094350bc8d470a3ef38fec58f727780306` and ran
 These are historical unit-suite results, not a Docker Desktop run on an Intel
 Mac or physical Jetson evidence, and not a release qualification.
 
+## `update` and the inventory readers run against real files (2026-12-24)
+
+Run on an x86_64 Linux container with Nix 2.34.6, at `main` `646970a` plus the fixes this run led to (#268). Not a
+board, not NixOS and not aarch64.
+
+- **Real NixOS system closures.** `nix path-info --json --recursive --store https://cache.nixos.org` exported two
+  system closures listed in the public channels' `store-paths.xz`: `nixos-system-nixos-26.05.16219.d2459b10f99a`
+  (1,235 paths) and `nixos-system-nixos-27.05pre1143916.23bf3288d87f` (1,237 paths). `update --from` the first `--to`
+  the second parsed both and reported 1,225 paths added, 1,223 removed, 12 unchanged and 3,991,890,496 declared
+  bytes to add; every reference was listed, every path carried a `cache.nixos.org-1` signature, and each export had
+  one root. With this container's own `device --inventory --json`, `update.staging_space` passed against 63.7 GB
+  observed at `/nix/store`; rollback, cache keys and base stayed `UNKNOWN`, as they should on a machine with no
+  system generation and no explicit trusted keys.
+- **What the real exports showed.** Three defects, fixed in the same change: JSON format 2 was refused; `libnvme`
+  counted as an NVIDIA name; one summary was badly worded. One limit, not changed: a minimal NixOS system closure has
+  more paths than the 1,024 that `device --inventory --nix-closure` accepts, so that reader takes workload closures
+  only, and a store-name version cannot come from a whole system export.
+- **RAUC.** Its reference (read from the project's repository) confirms `/etc/rauc/system.conf`, the search order
+  `/etc/rauc`, `/run/rauc`, `/usr/lib/rauc`, and `rauc.slot=<bootname or slot name>`. The reader parsed the A/B example
+  from its documentation, and its own test configuration (six slots, three boot names) once the test file's relative
+  device paths were made absolute. A slot name on the command line (`rauc.slot=rootfs.1`) reads `ambiguous`, so the
+  rollback check stays `UNKNOWN` there; only a boot name is matched.
+- **Not done.** No real Yocto image manifest, opkg status file, SWUpdate or Mender file, CUDA or TensorRT store name,
+  or `update.applied` after a real update. Yocto's download and documentation hosts were not reachable.
+
 ## Not verified
 
 - Docker Desktop on an Intel Mac, Windows or Linux, and any Docker Desktop run by the maintainers (the macOS runners
