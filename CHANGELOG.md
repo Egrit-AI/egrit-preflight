@@ -56,6 +56,10 @@ repository; entries after it refer to this repository.
   `trtexec` printed, and power rails and GPU load where `tegrastats` answers, for the small model and the public
   ResNet-50, each figure with its instrument and unknown with a reason where there is none. Nothing is tuned and no
   root is used. Indicative on a shared board; not run on a board yet.
+- Board kit: `measure.py` says what its readings are. The process memory figure is now
+  `process_resident_highest_sample`, marked as a lower bound with the number of samples and how many had a process
+  that could not be read; `wall_seconds` is replaced by an `observer` object giving the elapsed time, the sampling
+  interval and their limits; tegrastats summaries say `highest_sample`, not `peak`.
 - Board kit: results leave as one file. The kit writes `egrit-kit-results.tar` and prints its SHA-256, sends it with
   one HTTP PUT when `KIT_UPLOAD_URL` is set (the address is never printed or stored), and `kit_transfer.py` gives a
   text form and a receiver check that verifies the hash, every member and the log's seal.
