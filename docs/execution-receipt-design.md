@@ -53,7 +53,7 @@ fields beyond those listed.
 | `place.target_id` | The target the run was on or was for | A name of up to 128 characters, or `null` |
 | `producer.tool` | The tool that made the run and wrote the receipt | `name` and `version` |
 | `producer.supplier` | Who supplied the receipt | A role: `vendor`, `isv`, `operator`, `tool` or `third-party`; never a person |
-| `producer.as_of` | The date of the run | A real calendar date, `YYYY-MM-DD` |
+| `producer.as_of` | The date the producer states for the run. Declared, not a trusted time, and no measure of freshness | A real calendar date, `YYYY-MM-DD` |
 | `producer.log_sha256` | SHA-256 of the raw run log, kept elsewhere | Optional |
 
 `isolation.method` values proposed: `network-namespace-loopback-only`, `network-namespace-no-interfaces`,
@@ -150,7 +150,9 @@ reader can tell.
 - That the run happened. It is a document.
 - That the isolation was complete. A namespace with no interfaces denies the network; it says nothing about other
   channels, and the receipt does not describe them.
-- That the workload is correct, fast enough, or safe. Only that it ran to an exit status.
+- That the workload is correct, fast enough, or safe. The receipt only claims an exit status.
+- That the receipt is recent, or who wrote it. `producer.as_of` is the date the producer states for the run: a
+  declared, historical date, not a trusted time. This draft defines no expiry, no signature and no root of trust.
 - That it would run the same on a Jetson, when the run was off-target.
 - That the target is the one named, when the run was on-target.
 - That anything about GPU, CUDA or TensorRT works. A network-denied CPU run is not a GPU pass.
