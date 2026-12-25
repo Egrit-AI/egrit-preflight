@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `update`: `--execution-receipt FILE` reads a network-denied execution receipt for the candidate file, in a new
+  format `egrit-preflight.execution-receipt/1`, with `--execution-receipt-pin` for its expected SHA-256 (#293). The
+  receipt is a declaration: `execution_verified` stays `false`, an off-target run is `REQUIRES_HARDWARE`, and a
+  stated place never passes. With a receipt the result is `egrit-preflight.update-assessment/2`; without one it is
+  version 1, unchanged. Invented receipts only; no lab receipt has been read.
+
 ## 0.8.1 (2026-12-24)
 
 Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted
