@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 
 from . import nix, receipt, safe, update_client
 from . import outcomes as o
@@ -556,10 +557,35 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None, receipt_raw=Non
 
 
 def _read_receipt(path):
-    # Where the reader can tell: a link is refused, so a receipt is the file that was named.
-    if os.path.islink(path):
-        raise Refused(f"--execution-receipt: not a regular file of at most {receipt.MAX_BYTES} bytes")
-    return _read(path, receipt.MAX_BYTES, "--execution-receipt")
+    """The receipt's bytes. Where the platform allows, a link as the named file is refused at the open itself."""
+    what, limit = "--execution-receipt", receipt.MAX_BYTES
+    refusal = Refused(f"{what}: not a regular file of at most {limit} bytes")
+    try:
+        if os.path.islink(path):  # For a platform without O_NOFOLLOW.
+            raise refusal
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        raise Refused(f"{what}: file not found")
+    except PermissionError:
+        raise Refused(f"{what}: permission denied")
+    except (OSError, ValueError):
+        raise refusal
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise refusal
+        data = b""
+        while len(data) <= limit:
+            more = os.read(fd, limit + 1 - len(data))
+            if not more:
+                break
+            data += more
+    except OSError:
+        raise refusal
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise refusal
+    return data
 
 
 def assess_files(old_path, new_path, inventory_path=None, after_path=None, receipt_path=None, receipt_pin=None):

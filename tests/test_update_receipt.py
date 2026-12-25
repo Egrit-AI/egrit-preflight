@@ -295,13 +295,18 @@ class ReceiptCliTests(unittest.TestCase):
                 Path(paths[name]).write_bytes(data)
             link = os.path.join(tmp, "link")
             os.symlink(paths["real"], link)
-            for bad in (link, tmp, os.path.join(tmp, "absent")):
+            fifo = os.path.join(tmp, "fifo")
+            os.mkfifo(fifo)
+            for bad in (link, fifo, tmp, os.path.join(tmp, "absent")):
                 with self.subTest(bad=os.path.basename(bad)):
                     out, err = io.StringIO(), io.StringIO()
                     code = cli.main(["update", "--from", paths["old"], "--to", paths["new"],
                                      "--execution-receipt", bad], out=out, err=err)
                     self.assertEqual((code, out.getvalue()), (2, ""))
                     self.assertIn("--execution-receipt", err.getvalue())
+            out = io.StringIO()
+            self.assertEqual(cli.main(["update", "--from", paths["old"], "--to", paths["new"],
+                                       "--execution-receipt", paths["real"]], out=out, err=io.StringIO()), 0)
 
 
 @unittest.skipIf(Draft202012Validator is None, "needs the jsonschema package (installed in the CI verifier job)")

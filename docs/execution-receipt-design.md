@@ -180,6 +180,13 @@ What the first reader settled that this draft left open:
 - The subject digest is the SHA-256 of the `--to` file. `artifact` is refused by `update`, which is given none.
 - `subject.platform` is checked for shape only. The files `update` reads declare no platform to compare it with.
 - No name, version, platform, date or log digest from a receipt is copied into the result.
+- Without a pin, `receipt.binding` is `UNKNOWN` and so is `overall` at best, but `receipt.completed` and
+  `receipt.isolation` still report what the receipt says. The draft's "nothing downstream can pass" holds for the
+  result as a whole, not for each check.
+- A check left `UNKNOWN` carries evidence `none`, as everywhere else in Preflight; the draft's "with evidence
+  `declared`" holds for a check that reaches an answer.
+- An on-target claim gives `UNKNOWN` and an off-target one `REQUIRES_HARDWARE`, so with every other field equal an
+  on-target receipt gives the weaker `overall`. Neither is ever better than supplying no receipt.
 
 ## Open questions as first put to the operator
 

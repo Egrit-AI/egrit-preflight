@@ -97,7 +97,8 @@ somebody supplied, so a met check is graded `declared`, never `observed`.
 
 A lab may have run the candidate with the network denied and kept a record of it. `--execution-receipt FILE` reads
 such a record beside the assessment. Preflight did not see the run. The receipt is a document somebody supplied, so
-everything read from it is graded `declared`, and `execution_verified` is `false` whatever the receipt says. The
+the section is graded `declared`, a check that reaches an answer from it is `declared` and never `observed`, a check
+left `UNKNOWN` carries evidence `none`, and `execution_verified` is `false` whatever the receipt says. The
 format is Preflight's own, `egrit-preflight.execution-receipt/1`; a lab writes or converts its record to it. The
 reasoning is in [execution-receipt-design.md](execution-receipt-design.md).
 
@@ -145,8 +146,11 @@ A run on an x86 lab machine is off-target for any Jetson. It is not Jetson evide
 
 A program that shows a version 2 result to a person should present the receipt as a supplied declaration, not as
 a verified run, and should show `observed-on-target` as the producer's claim, not as qualified evidence. The schema
-ties `overall`, `requires_hardware`, `claims` and `pinned` to the checks, so a result that passes the schema cannot
-claim more than its checks support. Neither the schema nor a pin shows who wrote a result or a receipt.
+ties `overall` to every check's outcome, `pinned` to `receipt.binding`, and `claims` and the listing of
+`receipt.place` in `requires_hardware` to that check. It does not tie the two copies of the receipt's digest to each
+other, fix the `limitations` text or the wording of a summary, or tie `update.platform_layers` to
+`requires_hardware` (as in version 1). A reader that needs those should work them out from the checks. Neither the
+schema nor a pin shows who wrote a result or a receipt.
 
 No board name, tool name, version, platform, date or log digest from a receipt appears in the result.
 
@@ -159,7 +163,7 @@ path, reference or package; a malformed signature, `narHash` or manifest line; `
 supplied with manifests; and an inventory record without the section its kind of input needs. A receipt is refused
 when it is not valid JSON, repeats a field, lacks a field or carries one the format does not define, holds a value
 outside its listed words or range, gives a date that does not exist, contradicts itself (`completed: false` with an
-exit status, or `true` without one), is over 1 MiB, is a link or not a regular file, disagrees with its pin, or
+exit status, or `true` without one), is over 1 MiB, is named by a path whose last part is a symbolic link, is not a regular file, disagrees with its pin, or
 names a subject other than the `--to` file. A pin without a receipt is refused too.
 
 ## What it does not establish
