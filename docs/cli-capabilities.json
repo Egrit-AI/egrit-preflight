@@ -887,6 +887,20 @@
           "required_by_parser": false
         },
         {
+          "arity": 1,
+          "flags": [
+            "--execution-receipt"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--execution-receipt-pin"
+          ],
+          "required_by_parser": false
+        },
+        {
           "arity": 0,
           "flags": [
             "--strict"

@@ -151,6 +151,11 @@ def build_parser():
                     help="a saved 'device --inventory --json' record from the board, taken before the update")
     up.add_argument("--after", metavar="FILE",
                     help="a saved 'device --inventory --json' record taken after the update was applied (Nix)")
+    up.add_argument("--execution-receipt", metavar="FILE",
+                    help="a network-denied execution receipt for the --to file; read as a declaration, never as "
+                         "verified execution. The result is then update-assessment/2")
+    up.add_argument("--execution-receipt-pin", metavar="SHA256",
+                    help="the receipt's expected SHA-256, obtained separately; a receipt that disagrees is refused")
     up.add_argument("--strict", action="store_true", help="exit 3 if nothing failed but something is UNKNOWN")
 
     device = sub.add_parser("device", help="read local JetPack and Jetson Linux versions")
@@ -839,12 +844,13 @@ def _run(args, out, err, hooks):
 
     if args.command == "update":
         try:
-            result = update.assess_files(args.update_from, args.update_to, args.inventory, args.after)
+            result = update.assess_files(args.update_from, args.update_to, args.inventory, args.after,
+                                         args.execution_receipt, args.execution_receipt_pin)
         except update.Refused as exc:
             print(safe.clean(f"egrit-preflight update: {exc}; no assessment was produced."), file=err)
             return 2
         print(json.dumps(result, indent=2), file=out)
-        return _exit(result["checks"], args.strict)
+        return _exit(result["checks"] + result.get("execution_receipt", {}).get("checks", []), args.strict)
 
     if args.command == "gpu-probe":
         if not args.yes:

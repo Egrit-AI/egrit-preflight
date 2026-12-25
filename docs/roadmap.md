@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-12-24 (receipt contract proposal linked, #293) · 2026-12-23 (releases to v0.7.0 recorded; M5 added for update assessment, #268) · 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Five milestones, small issues, each with a measurable acceptance criterion. Status is the
+Last updated: 2026-12-25 (first receipt reader, #293) · 2026-12-24 (receipt contract proposal linked, #293) · 2026-12-23 (releases to v0.7.0 recorded; M5 added for update assessment, #268) · 2026-11-30 (releases v0.1.0 to v0.2.1 recorded). Five milestones, small issues, each with a measurable acceptance criterion. Status is the
 state of the development version, not a promise of dates.
 
 ## M1: Packaging and Developer Experience
@@ -38,7 +38,7 @@ Tracked in #268. Preflight reports evidence about an update; it never fetches, s
 - [x] Yocto image manifest delta with the same platform-layer check. *AC: space and rollback stay `UNKNOWN`; tested with synthetic manifests.*
 - [x] Stack versions on a board without a dpkg database, from a supplied Nix closure's store names or an opkg status file. *AC: each value names its basis; several versions stay unknown; planted files tested in `tests/test_nix_store_name_versions.py` and `tests/test_opkg.py`. An `rpm` database is not read.*
 - [x] Read-only update-client evidence on a Yocto board (RAUC, SWUpdate, Mender). *AC: markers and declared RAUC slots only; no client is run; `tests/test_update_client.py`. SWUpdate and Mender slot layouts are not read.*
-- [ ] Validate a network-denied execution receipt offline. *AC: needs the lab's receipt format; nothing is run. A proposed contract, not yet approved, is in [execution-receipt-design.md](execution-receipt-design.md) (#293).*
+- [ ] Validate a network-denied execution receipt offline. *AC: `update --execution-receipt` reads Preflight's own receipt format as a declaration ([update.md](update.md#execution-receipt), #293); `execution_verified` stays false. Open until a receipt written by a real lab has been read.*
 - [ ] One `update` assessment against exports from a real NixOS Jetson, and one against real Yocto manifests. *AC: recorded in verification.md; needs hardware (#3).*
 
 The three gates in M4 (CI green, real ARM64 execution in CI, clean install in CI) passed before `v0.1.0` was tagged on

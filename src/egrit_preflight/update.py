@@ -12,12 +12,15 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 
-from . import nix, safe, update_client
+from . import nix, receipt, safe, update_client
 from . import outcomes as o
 
 FORMAT = "egrit-preflight.update-assessment/1"
+FORMAT_2 = "egrit-preflight.update-assessment/2"  # Only when an execution receipt is supplied (#293).
+SUBJECT_KINDS = {"nix-path-info": "closure-export", "yocto-image-manifest": "image-manifest"}
 NIX = "nix-path-info"
 YOCTO = "yocto-image-manifest"
 
@@ -61,8 +64,7 @@ LIMITATIONS = (
 )
 
 
-class Refused(ValueError):
-    """An input that cannot be assessed. The caller reports the reason and produces no assessment."""
+Refused = receipt.Refused  # An input that cannot be assessed: the caller reports the reason and produces no assessment.
 
 
 def _sha256(data):
@@ -473,8 +475,13 @@ def _platform_check(layers, subject, one):
                    detail="A statement about names only; a renamed component is not recognised.")
 
 
-def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
-    """An `update-assessment/1` dictionary from the bytes of the current and candidate declarations."""
+def assess(old_raw, new_raw, inventory_raw=None, after_raw=None, receipt_raw=None, receipt_pin=None):
+    """An `update-assessment/1` dictionary from the bytes of the current and candidate declarations.
+
+    With an execution receipt the result is `update-assessment/2`: the same fields, an `execution_receipt` section
+    and an `overall` that also counts the receipt's checks. Without one, the result is version 1, unchanged."""
+    if receipt_raw is None and receipt_pin is not None:
+        raise Refused("--execution-receipt-pin needs --execution-receipt")
     kind = kind_of(old_raw)
     if kind_of(new_raw) != kind:
         raise Refused("--from and --to are not the same kind of file")
@@ -513,15 +520,15 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
         layers = _layers(added + changed)
         checks.append(_platform_check(layers, "Added or changed packages", "added or changed package"))
 
-    def receipt(raw, entries):
+    def supplied(raw, entries):
         return {"sha256": _sha256(raw), "entries": entries}
 
-    return {
+    result = {
         "format": FORMAT,
         "kind": kind,
         "inputs": {
-            "from": receipt(old_raw, len(old)),
-            "to": receipt(new_raw, len(new)),
+            "from": supplied(old_raw, len(old)),
+            "to": supplied(new_raw, len(new)),
             "inventory": None if inventory_raw is None else {"sha256": _sha256(inventory_raw)},
             "after": None if after_raw is None else {"sha256": _sha256(after_raw)},
         },
@@ -533,9 +540,31 @@ def assess(old_raw, new_raw, inventory_raw=None, after_raw=None):
         "hardware_verified": False,
         "limitations": list(LIMITATIONS),
     }
+    if receipt_raw is None:
+        return result
+    section = receipt.assess(receipt_raw, receipt_pin, _sha256(new_raw), SUBJECT_KINDS[kind])
+    counted = checks + section["checks"]
+    result.update({
+        "format": FORMAT_2,
+        "execution_receipt": section,
+        "overall": o.overall(counted),
+        "requires_hardware": [c["id"] for c in counted if c["outcome"] == o.REQUIRES_HARDWARE],
+        "limitations": list(LIMITATIONS + receipt.LIMITATIONS),
+    })
+    result["inputs"]["execution_receipt"] = {"sha256": section["sha256"]}
+    return result
 
 
-def assess_files(old_path, new_path, inventory_path=None, after_path=None):
+def _read_receipt(path):
+    # Where the reader can tell: a link is refused, so a receipt is the file that was named.
+    if os.path.islink(path):
+        raise Refused(f"--execution-receipt: not a regular file of at most {receipt.MAX_BYTES} bytes")
+    return _read(path, receipt.MAX_BYTES, "--execution-receipt")
+
+
+def assess_files(old_path, new_path, inventory_path=None, after_path=None, receipt_path=None, receipt_pin=None):
+    if receipt_path is None and receipt_pin is not None:
+        raise Refused("--execution-receipt-pin needs --execution-receipt")
     first = _read(old_path, EXPORT_MAX_BYTES, "--from")
     limit = EXPORT_MAX_BYTES if kind_of(first) == NIX else MANIFEST_MAX_BYTES
     if len(first) > limit:
@@ -545,4 +574,6 @@ def assess_files(old_path, new_path, inventory_path=None, after_path=None):
         _read(new_path, limit, "--to"),
         None if inventory_path is None else _read(inventory_path, INVENTORY_MAX_BYTES, "--inventory"),
         None if after_path is None else _read(after_path, INVENTORY_MAX_BYTES, "--after"),
+        None if receipt_path is None else _read_receipt(receipt_path),
+        receipt_pin,
     )
