@@ -471,7 +471,7 @@
       ]
     },
     "weakest_requirement_grade": {
-      "description": "The weakest way a requirement is known among matched checks that compared one: ungraded below declared below estimated below observed-place-unknown below observed-off-target below observed-on-target; null when none did. A place is what the declaration said",
+      "description": "The weakest way a requirement is known among matched checks that compared one: ungraded below declared below estimated below observed-place-unknown below observed-off-target below observed-on-target; null when none did. A place is what the declaration said. The schema binds it to the checks",
       "enum": [
         "observed-on-target",
         "observed-off-target",
@@ -483,7 +483,7 @@
       ]
     },
     "weakest_fact_grade": {
-      "description": "The weakest grade the facts document gave among matched checks that compared a fact: ungraded below declared below observed; null when none did. A facts document names no observation place",
+      "description": "The weakest grade the facts document gave among matched checks that compared a fact: ungraded below declared below observed; null when none did. A facts document names no observation place. The schema binds it to the checks",
       "enum": [
         "observed",
         "declared",
@@ -988,6 +988,851 @@
                 "const": "runtime_dependencies"
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "const": "ungraded"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "ungraded"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "type": "object",
+                      "properties": {
+                        "grade": {
+                          "const": "declared"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "declared"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "type": "object",
+                      "properties": {
+                        "grade": {
+                          "const": "estimated"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "declared"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "estimated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "type": "object",
+                      "properties": {
+                        "grade": {
+                          "const": "observed"
+                        }
+                      },
+                      "not": {
+                        "required": [
+                          "observed_on"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "declared"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "estimated"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "observed-place-unknown"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "type": "object",
+                      "required": [
+                        "observed_on"
+                      ],
+                      "properties": {
+                        "grade": {
+                          "const": "observed"
+                        },
+                        "observed_on": {
+                          "const": "off-target"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "declared"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "estimated"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "observed"
+                          }
+                        },
+                        "not": {
+                          "required": [
+                            "observed_on"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "observed-off-target"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "requirement_evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "requirement_evidence": {
+                      "type": "object",
+                      "required": [
+                        "observed_on"
+                      ],
+                      "properties": {
+                        "grade": {
+                          "const": "observed"
+                        },
+                        "observed_on": {
+                          "const": "target"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "declared"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "estimated"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "observed"
+                          }
+                        },
+                        "not": {
+                          "required": [
+                            "observed_on"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "requirement_evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "requirement_evidence": {
+                        "type": "object",
+                        "required": [
+                          "observed_on"
+                        ],
+                        "properties": {
+                          "grade": {
+                            "const": "observed"
+                          },
+                          "observed_on": {
+                            "const": "off-target"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "const": "observed-on-target"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "checks": {
+              "contains": {
+                "required": [
+                  "requirement_evidence"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "match"
+                  },
+                  "requirement_evidence": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "weakest_requirement_grade": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "evidence": {
+                      "const": "ungraded"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_fact_grade": {
+            "const": "ungraded"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "evidence": {
+                      "type": "object",
+                      "properties": {
+                        "grade": {
+                          "const": "declared"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_fact_grade": {
+            "const": "declared"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "required": [
+                    "evidence"
+                  ],
+                  "properties": {
+                    "outcome": {
+                      "const": "match"
+                    },
+                    "evidence": {
+                      "type": "object",
+                      "properties": {
+                        "grade": {
+                          "const": "observed"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "evidence": {
+                        "const": "ungraded"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "required": [
+                      "evidence"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "const": "match"
+                      },
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "grade": {
+                            "const": "declared"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "weakest_fact_grade": {
+            "const": "observed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "checks": {
+              "contains": {
+                "required": [
+                  "evidence"
+                ],
+                "properties": {
+                  "outcome": {
+                    "const": "match"
+                  },
+                  "evidence": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "weakest_fact_grade": {
+            "type": "null"
           }
         }
       }

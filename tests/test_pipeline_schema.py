@@ -293,6 +293,8 @@ class PipelineSchemaParity(unittest.TestCase):
         self.assertEqual({g for _, g in seen}, set(pipeline.REQUIREMENT_ORDER))
         empty = pipeline.assess(D, D, result_format=pipeline.RESULT_4)
         self.assertTrue(validator.is_valid(empty))
+        for field, word in (("weakest_requirement_grade", "ungraded"), ("weakest_fact_grade", "ungraded")):
+            self.assertFalse(validator.is_valid(dict(empty, **{field: word})))
         self.assertIsNone(empty["weakest_requirement_grade"])
 
     def test_version_4_schema_refuses_a_match_that_rests_on_an_estimate(self):
@@ -309,6 +311,11 @@ class PipelineSchemaParity(unittest.TestCase):
         fixture.declaration["provenance"]["resources"] = ENTRY
         supported = fixture.run_version_4()
         self.assertEqual((supported["decision"], supported["estimate_only_matches"]), ("static-match", []))
+
+        fixture.declaration["provenance"] = {key: dict(OBSERVED, observed_on="off-target") for key in pipeline.REQUIRED}
+        off_target = fixture.run_version_4()
+        self.assertEqual(off_target["weakest_requirement_grade"], "observed-off-target")
+        self.assertTrue(validator.is_valid(off_target))
 
         def forged(doc, check_id, change):
             doc = copy.deepcopy(doc)
@@ -331,6 +338,16 @@ class PipelineSchemaParity(unittest.TestCase):
             ("estimate slipped under a static match",
              forged(supported, "resources", lambda c: c.update(requirement_evidence=estimate))),
             ("version 3 combined grade kept", dict(result, weakest_match_grade="estimated")),
+            # A summary is bound to the checks: each of these is a listed word, and still refused.
+            ("requirement summary stronger than the checks", dict(result, weakest_requirement_grade="observed-off-target")),
+            ("requirement summary weaker than the checks", dict(result, weakest_requirement_grade="declared")),
+            ("requirement summary emptied", dict(result, weakest_requirement_grade=None)),
+            ("fact summary stronger than the checks", dict(result, weakest_fact_grade="observed")),
+            ("fact summary emptied", dict(result, weakest_fact_grade=None)),
+            ("place dropped in a check without the summary",
+             forged(off_target, "runtime_dependencies", lambda c: c["requirement_evidence"].pop("observed_on"))),
+            ("summary raised to on-target over an off-target check",
+             dict(off_target, weakest_requirement_grade="observed-on-target")),
             ("version 3 grade word", dict(result, weakest_requirement_grade="observed")),
             ("unknown requirement grade", dict(result, weakest_requirement_grade="observed-on-device")),
             ("place on the facts scale", dict(result, weakest_fact_grade="observed-on-target")),
