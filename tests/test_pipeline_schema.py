@@ -261,6 +261,112 @@ class PipelineSchemaParity(unittest.TestCase):
                 self.assertFalse(validator.is_valid(dict(result, weakest_match_grade="observed-on-target")))
         self.assertFalse(validator.is_valid(dict(result, format="egrit-preflight.pipeline-assessment/4")))
 
+    def test_version_4_schema_accepts_what_the_producer_writes(self):
+        # Bug class: the version 4 schema and the producer disagree, so a real result is refused by its own schema.
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-4.schema.json").read_text(encoding="utf-8")))
+        old = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8")))
+        variants = [None, ENTRY, ESTIMATE, OBSERVED, dict(OBSERVED, observed_on="off-target"),
+                    dict(OBSERVED, observed_on="target", instrument="tegrastats RAM")]
+        seen = set()
+        for first in variants:
+            for second in variants:
+                fixture = test_pipeline.PipelineTest()
+                fixture.setUp()
+                given = {key: {k: v for k, v in entry.items() if key == "resources" or k != "measures"}
+                         for key, entry in (("resources", first), ("runtime_dependencies", second)) if entry}
+                if given:
+                    fixture.declaration["provenance"] = given
+                for change in (lambda f: None, lambda f: f.facts["resources"].pop("memory_bytes"),
+                               lambda f: f.facts.update(platform="linux/amd64")):
+                    change(fixture)
+                    result = fixture.run_version_4()
+                    with self.subTest(first=first and first["grade"], second=second and second["grade"],
+                                      decision=result["decision"]):
+                        self.assertTrue(validator.is_valid(result), list(validator.iter_errors(result))[:1])
+                        # Neither format's schema takes the other's result.
+                        self.assertFalse(old.is_valid(result))
+                        self.assertFalse(validator.is_valid(fixture.run_assessment()))
+                    seen.add((result["decision"], result["weakest_requirement_grade"]))
+        self.assertEqual({d for d, _ in seen}, {"static-match", "unresolved", "reject"})
+        self.assertEqual({g for _, g in seen}, set(pipeline.REQUIREMENT_ORDER))
+        empty = pipeline.assess(D, D, result_format=pipeline.RESULT_4)
+        self.assertTrue(validator.is_valid(empty))
+        for field, word in (("weakest_requirement_grade", "ungraded"), ("weakest_fact_grade", "ungraded")):
+            self.assertFalse(validator.is_valid(dict(empty, **{field: word})))
+        self.assertIsNone(empty["weakest_requirement_grade"])
+
+    def test_version_4_schema_refuses_a_match_that_rests_on_an_estimate(self):
+        # Bug class: a result is edited so that an estimate gives a static match, or a place becomes a stronger grade.
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "schema" / "pipeline-assessment-4.schema.json").read_text(encoding="utf-8")))
+        fixture = test_pipeline.PipelineTest()
+        fixture.setUp()
+        fixture.declaration["provenance"] = {"resources": ESTIMATE,
+                                             "runtime_dependencies": dict(OBSERVED, observed_on="off-target")}
+        result = fixture.run_version_4()
+        self.assertTrue(validator.is_valid(result))
+        self.assertEqual((result["decision"], result["estimate_only_matches"]), ("unresolved", ["resources"]))
+        fixture.declaration["provenance"]["resources"] = ENTRY
+        supported = fixture.run_version_4()
+        self.assertEqual((supported["decision"], supported["estimate_only_matches"]), ("static-match", []))
+
+        fixture.declaration["provenance"] = {key: dict(OBSERVED, observed_on="off-target") for key in pipeline.REQUIRED}
+        off_target = fixture.run_version_4()
+        self.assertEqual(off_target["weakest_requirement_grade"], "observed-off-target")
+        self.assertTrue(validator.is_valid(off_target))
+
+        def forged(doc, check_id, change):
+            doc = copy.deepcopy(doc)
+            change(next(c for c in doc["checks"] if c["id"] == check_id))
+            return doc
+
+        estimate = next(c for c in result["checks"] if c["id"] == "resources")["requirement_evidence"]
+        controls = [
+            ("static match over an estimate", dict(result, decision="static-match")),
+            ("static match with the estimate unlisted", dict(result, decision="static-match", estimate_only_matches=[])),
+            ("estimate unlisted", dict(result, estimate_only_matches=[])),
+            ("wrong check listed", dict(result, estimate_only_matches=["runtime_dependencies"])),
+            ("extra check listed", dict(result, estimate_only_matches=["resources", "runtime_dependencies"])),
+            ("a check that has no requirement listed", dict(result, estimate_only_matches=["resources", "inputs"])),
+            ("listed twice", dict(result, estimate_only_matches=["resources", "resources"])),
+            ("list missing", {k: v for k, v in result.items() if k != "estimate_only_matches"}),
+            ("reject without a mismatch", dict(result, decision="reject")),
+            ("estimate listed where none matched", dict(supported, estimate_only_matches=["resources"])),
+            ("unresolved with everything supported", dict(supported, decision="unresolved")),
+            ("estimate slipped under a static match",
+             forged(supported, "resources", lambda c: c.update(requirement_evidence=estimate))),
+            ("version 3 combined grade kept", dict(result, weakest_match_grade="estimated")),
+            # A summary is bound to the checks: each of these is a listed word, and still refused.
+            ("requirement summary stronger than the checks", dict(result, weakest_requirement_grade="observed-off-target")),
+            ("requirement summary weaker than the checks", dict(result, weakest_requirement_grade="declared")),
+            ("requirement summary emptied", dict(result, weakest_requirement_grade=None)),
+            ("fact summary stronger than the checks", dict(result, weakest_fact_grade="observed")),
+            ("fact summary emptied", dict(result, weakest_fact_grade=None)),
+            ("place dropped in a check without the summary",
+             forged(off_target, "runtime_dependencies", lambda c: c["requirement_evidence"].pop("observed_on"))),
+            ("summary raised to on-target over an off-target check",
+             dict(off_target, weakest_requirement_grade="observed-on-target")),
+            ("version 3 grade word", dict(result, weakest_requirement_grade="observed")),
+            ("unknown requirement grade", dict(result, weakest_requirement_grade="observed-on-device")),
+            ("place on the facts scale", dict(result, weakest_fact_grade="observed-on-target")),
+            ("estimate on the facts scale", dict(result, weakest_fact_grade="estimated")),
+            ("estimated grade on the facts side",
+             forged(result, "resources", lambda c: c.update(evidence={"grade": "estimated", "supplier": "tool",
+                                                                      "as_of": "2026-12-23"}))),
+            ("place on the facts side",
+             forged(result, "resources", lambda c: c.update(evidence={"grade": "observed", "supplier": "tool",
+                                                                      "as_of": "2026-12-23", "observed_on": "target"}))),
+            ("unknown place", forged(result, "runtime_dependencies",
+                                     lambda c: c["requirement_evidence"].update(observed_on="nearby"))),
+            ("hardware verified by a claimed place", dict(result, hardware_verified=True)),
+            ("version 3 format name", dict(result, format="egrit-preflight.pipeline-assessment/3")),
+        ]
+        for label, doc in controls:
+            with self.subTest(case=label):
+                self.assertFalse(validator.is_valid(doc))
+
     def test_result_schema_requires_exact_end_of_identity_tokens(self):
         schema = json.loads((ROOT / "schema" / "pipeline-assessment-3.schema.json").read_text(encoding="utf-8"))
         validator = Draft202012Validator(schema)

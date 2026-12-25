@@ -26,7 +26,15 @@ GRADES = ("observed", "declared")  # strongest first
 REQUIRED = ("runtime_dependencies", "resources")
 # Strongest first. An estimate is a named tool's prediction: above a bare statement, below a measurement.
 REQUIREMENT_GRADES = ("observed", "estimated", "declared")
-ORDER = ("observed", "estimated", "declared", "ungraded")  # strongest first, both sides
+ORDER = ("observed", "estimated", "declared", "ungraded")  # strongest first, both sides; version 3 results
+# pipeline-assessment/4 (#282), asked for by name. Version 3 stays the default until its readers are confirmed.
+RESULT_4 = "egrit-preflight.pipeline-assessment/4"
+RESULTS = (RESULT, RESULT_4)
+# How a requirement is known in a version 4 result, strongest first. The place is the declaration's word, never
+# proof of a physical run. An observation that names no place is not one made on the target.
+REQUIREMENT_ORDER = ("observed-on-target", "observed-off-target", "observed-place-unknown", "estimated",
+                     "declared", "ungraded")
+FACT_ORDER = ("observed", "declared", "ungraded")  # strongest first; a facts document names no place
 MEASURES = ("typical", "worst-case")
 OBSERVED_ON = ("target", "off-target")
 INSTRUMENT = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
@@ -288,8 +296,22 @@ def _workload_manifest_check(workload, platform, expected):
     return "mismatch", "The workload record contains no manifest for the expected platform"
 
 
+def _requirement_grade(evidence):
+    """One requirement's place on the version 4 scale (#282)."""
+    if evidence == "ungraded":
+        return "ungraded"
+    if evidence["grade"] != "observed":
+        return evidence["grade"]
+    return {"target": "observed-on-target", "off-target": "observed-off-target"}.get(
+        evidence.get("observed_on"), "observed-place-unknown")
+
+
+def _weakest(grades, order):
+    return max(grades, key=order.index, default=None)
+
+
 def assess(workload, config, declaration=None, facts=None, *, declaration_pin=None, facts_pin=None,
-           expected_manifest=None, expected_platform=None, expected_target=None):
+           expected_manifest=None, expected_platform=None, expected_target=None, result_format=RESULT):
     """Compare exact, independently pinned local documents; unknown is not success.
 
     A pinned document whose bytes disagree with its pin, or that binds other workload or
@@ -300,7 +322,14 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
     needs is known (declared, estimated by a named tool, or observed). Each compared check reports
     those grades, and `weakest_match_grade` the weakest behind a match. A grade never changes an outcome.
     Resource keys have explicit units by contract; versions compare exactly.
+
+    `result_format` chooses the result: version 3 by default, unchanged, or `RESULT_4` (#282). Version 4
+    compares the same way and gives every check the same outcome. It differs in three things: it grades each
+    side on its own scale, it tells an observation on the target from one off it and from one that names no
+    place, and a match whose requirement is known only by an estimate cannot give a static match.
     """
+    if result_format not in RESULTS:
+        raise ValueError("unsupported result format")
     for pin in (declaration_pin, facts_pin):
         if pin is not None and not _digest(pin):
             raise ValueError("invalid expected digest")
@@ -385,20 +414,36 @@ def assess(workload, config, declaration=None, facts=None, *, declaration_pin=No
             add(key, "unknown", "Resolve document identity before comparison")
 
     outcomes = {c["outcome"] for c in checks}
-    graded = [c[side] for c in checks if c["outcome"] == "match"
-              for side in ("evidence", "requirement_evidence") if side in c]
-    weakest = max(("ungraded" if e == "ungraded" else e["grade"] for e in graded),
-                  key=ORDER.index, default=None)
+    matched = [c for c in checks if c["outcome"] == "match"]
     facts_verified = next(c for c in checks if c["id"] == "facts")["outcome"] == "match"
     target_verified = facts_verified and expected_target is not None and f["target_id"] == expected_target
-    return {"format": RESULT, "scope": "static-declarations", "hardware_verified": False,
-            "execution_authorised": False, "workload_digest": workload_id, "config_digest": config_id,
-            "declaration_digest": digest(declaration) if declaration is not None else None,
-            "facts_digest": digest(facts) if facts is not None else None,
-            "expected_declaration_digest": declaration_pin, "expected_facts_digest": facts_pin,
-            "expected_manifest_digest": expected_manifest,
-            "expected_platform": expected_platform,
-            "expected_target_id": expected_target,
-            "target_id": f["target_id"] if target_verified else None,
-            "checks": checks, "weakest_match_grade": weakest, "decision": "reject" if "mismatch" in outcomes else
-            "unresolved" if "unknown" in outcomes else "static-match"}
+    result = {"format": result_format, "scope": "static-declarations", "hardware_verified": False,
+              "execution_authorised": False, "workload_digest": workload_id, "config_digest": config_id,
+              "declaration_digest": digest(declaration) if declaration is not None else None,
+              "facts_digest": digest(facts) if facts is not None else None,
+              "expected_declaration_digest": declaration_pin, "expected_facts_digest": facts_pin,
+              "expected_manifest_digest": expected_manifest,
+              "expected_platform": expected_platform,
+              "expected_target_id": expected_target,
+              "target_id": f["target_id"] if target_verified else None,
+              "checks": checks}
+    decision = "reject" if "mismatch" in outcomes else "unresolved" if "unknown" in outcomes else "static-match"
+    if result_format == RESULT:
+        graded = [c[side] for c in matched for side in ("evidence", "requirement_evidence") if side in c]
+        result["weakest_match_grade"] = _weakest(("ungraded" if e == "ungraded" else e["grade"] for e in graded),
+                                                 ORDER)
+    else:
+        result["weakest_requirement_grade"] = _weakest(
+            (_requirement_grade(c["requirement_evidence"]) for c in matched if "requirement_evidence" in c),
+            REQUIREMENT_ORDER)
+        result["weakest_fact_grade"] = _weakest(
+            ("ungraded" if c["evidence"] == "ungraded" else c["evidence"]["grade"]
+             for c in matched if "evidence" in c), FACT_ORDER)
+        # An estimate is a prediction, not a supported fact: alone it does not establish a match (#282).
+        estimates = sorted(c["id"] for c in matched
+                           if _requirement_grade(c.get("requirement_evidence", "ungraded")) == "estimated")
+        result["estimate_only_matches"] = estimates
+        if estimates and decision == "static-match":
+            decision = "unresolved"
+    result["decision"] = decision
+    return result
