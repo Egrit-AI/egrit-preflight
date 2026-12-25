@@ -1,13 +1,27 @@
 """Compare declared engine-build facts with a saved device inventory, offline."""
 import hashlib
+import json
 import os
 import stat
 
 from . import outcomes as o, safe
 
 
+def _unique_object(pairs):
+    """Refuse ambiguous declaration fields, including nested JSON objects."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON key in engine comparison input")
+        obj[key] = value
+    return obj
+
+
 def document(path):
-    data = safe.loads(safe.read_small_file(path).decode("utf-8"))
+    try:
+        data = json.loads(safe.read_small_file(path).decode("utf-8"), object_pairs_hook=_unique_object)
+    except (json.JSONDecodeError, RecursionError):
+        raise ValueError("expected a JSON object") from None
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     return data
