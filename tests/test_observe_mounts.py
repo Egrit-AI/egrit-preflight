@@ -94,6 +94,37 @@ class MountEvidenceTests(unittest.TestCase):
             with self.assertRaises(Refused):
                 observe(root)
 
+    def test_incomplete_mount_table_cannot_attest_an_earlier_release_mount(self):
+        upper = RELEASE_BIND_RO.replace("1201 ", "1202 ")
+        controls = (
+            upper.split(" - ")[0] + "\n",  # upper layer missing filesystem tail
+            upper.replace("/dev/mmcblk0p1 rw", "/dev/mmcblk0p1"),
+            upper.rstrip("\n"),             # truncated final row
+            upper.replace("1202 1100", "bad 1100"),
+            upper.replace("179:1", "bogus"),
+            upper.replace("179:1 ", "179:1  "),
+            upper.replace("1202 ", "1201 "),  # duplicate mount id
+            upper.replace("1202 ", "1202\v"),
+        )
+        for malformed in controls:
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as d:
+                root = container_root(d, OVERLAY_ROOT + RELEASE_BIND_RO + malformed)
+                self.assertIsNone(mount_evidence(root))
+                with self.assertRaises(Refused):
+                    observe(root)
+                facts = {"container": {"value": True, "status": "observed"},
+                         "jetson_linux": {"value": "36.5.2", "status": "observed"}}
+                self.assertEqual(scope_facts(facts, root)["jetson_linux"]["scope"], "unknown")
+
+    def test_empty_or_undecodable_mount_table_is_unknown(self):
+        for invalid in (b"", b"\xff\n"):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as d:
+                root = container_root(d, "")
+                (root / "proc/self/mountinfo").write_bytes(invalid)
+                self.assertIsNone(mount_evidence(root))
+                with self.assertRaises(Refused):
+                    observe(root)
+
     def test_no_release_file_refuses(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(Refused) as caught:
@@ -135,6 +166,9 @@ class MountEvidenceTests(unittest.TestCase):
         mounts = parse_mountinfo("garbage\n" + RELEASE_BIND_RO.replace("/etc/nv_tegra_release /etc",
                                                                         "/a\\040b /etc"))
         self.assertEqual(mounts[0]["root"], "/a b")
+        strict_mounts = parse_mountinfo(RELEASE_BIND_RO.replace("/etc/nv_tegra_release /etc", "/a\\040b /etc"),
+                                        strict=True)
+        self.assertEqual(strict_mounts[0]["root"], "/a b")
         with tempfile.TemporaryDirectory() as d:
             root = container_root(d, CASES["read-only bind from a block device"])
             self.assertEqual(mount_evidence(root)["nvidia_or_tegra_read_only_bind_mounts"], 4)

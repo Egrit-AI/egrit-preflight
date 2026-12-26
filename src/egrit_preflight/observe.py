@@ -76,13 +76,25 @@ def _unescape(field):
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
 
 
-def parse_mountinfo(text):
-    """Mounts from /proc/self/mountinfo text: dicts of mount_point, options, fstype and source. Malformed lines skipped."""
-    mounts = []
-    for line in text.splitlines():
+def parse_mountinfo(text, *, strict=False):
+    """Mounts from /proc/self/mountinfo. Tolerant display parsing skips malformed lines; evidence requires a whole table."""
+    if strict and (not text or not text.endswith("\n") or re.search(r"[\x00-\x09\x0b-\x1f\x7f]", text)):
+        raise ValueError("mountinfo is incomplete or malformed")
+    mounts, ids = [], set()
+    # Kernel mountinfo rows are LF-delimited; do not let splitlines invent a row from another character.
+    lines = text.split("\n")[:-1] if strict else text.splitlines()
+    for line in lines:
         head, sep, tail = line.partition(" - ")
-        fields, rest = head.split(), tail.split()
-        if not sep or len(fields) < 6 or len(rest) < 2:
+        fields, rest = (head.split(" "), tail.split(" ")) if strict else (head.split(), tail.split())
+        if strict:
+            if (not sep or len(fields) < 6 or len(rest) != 3 or not all(fields) or not all(rest)
+                    or not re.fullmatch(r"[0-9]+", fields[0])
+                    or not re.fullmatch(r"[0-9]+", fields[1])
+                    or not re.fullmatch(r"[0-9]+:[0-9]+", fields[2])
+                    or fields[0] in ids):
+                raise ValueError("mountinfo has an invalid or repeated mount row")
+            ids.add(fields[0])
+        elif not sep or len(fields) < 6 or len(rest) < 2:
             continue
         mounts.append({"root": _unescape(fields[3]), "mount_point": _unescape(fields[4]),
                        "options": fields[5].split(","), "fstype": rest[0], "source": _unescape(rest[1])})
@@ -103,11 +115,15 @@ def _read_only_block(mount):
 def mount_evidence(root=Path("/")):
     """What mountinfo shows about host files: the release file's mount if it qualifies, and a count of the
     read-only block-device bind mounts whose path names tegra or nvidia (the NVIDIA Container Toolkit's CSV pattern).
-    Returns None when mountinfo cannot be read. No path other than the release file is reported."""
+    Returns None when mountinfo cannot be read as a complete table. No path other than the release file is reported."""
     raw = _read(root, "/proc/self/mountinfo")
     if raw is None:
         return None
-    mounts = parse_mountinfo(raw.decode("utf-8", errors="replace"))
+    try:
+        mounts = parse_mountinfo(raw.decode("utf-8"), strict=True)
+    except (UnicodeDecodeError, ValueError):
+        # A skipped upper mount could otherwise promote a hidden lower row as current host evidence.
+        return None
     on_release = [m for m in mounts if m["mount_point"] == RELEASE_FILE]
     # The last mount on a path is the one that is visible.
     release = on_release[-1] if on_release else None
