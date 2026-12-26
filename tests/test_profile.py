@@ -89,6 +89,19 @@ class Fixtures(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=name):
                     call(json.loads(text))
 
+    def test_profile_refuses_non_finite_exponent_overflow(self):
+        current = json.dumps(next(iter(valid().values())))
+        for token in ("1e999", "-1e999"):
+            with self.subTest(token=token):
+                raw = current.replace("{", '{"fixture": {"reading": ' + token + '},', 1)
+                loaded, problems = profile.load_profile(raw)
+                self.assertIsNone(loaded)
+                self.assertEqual(problems, ["profile has a non-finite JSON number"])
+        finite = current.replace("{", '{"fixture": {"reading": 1e50},', 1)
+        loaded, problems = profile.load_profile(finite)
+        self.assertEqual(problems, [])
+        self.assertEqual(loaded["fixture"]["reading"], 1e50)
+
     def test_vendor_profile_refuses_repeated_json_object_members(self):
         document = next(doc for doc in valid().values()
                         if any(statements for statements in doc["facts"].values()))

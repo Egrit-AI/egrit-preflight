@@ -13,6 +13,7 @@ configuration revision it is about. Reading is fail closed, and three rules hold
 """
 
 import json
+import math
 import re
 from datetime import date
 
@@ -42,17 +43,24 @@ CONTRADICTORY = "contradictory"
 NOT_ESTABLISHED = "not established"
 
 
-class _DuplicateKey(ValueError):
-    """An ambiguous profile object."""
+class _InvalidJSON(ValueError):
+    """A profile decoder refusal with a fixed diagnostic."""
 
 
 def _unique_object(pairs):
     result = {}
     for name, value in pairs:
         if name in result:
-            raise _DuplicateKey
+            raise _InvalidJSON("profile has a duplicate JSON object key")
         result[name] = value
     return result
+
+
+def _finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise _InvalidJSON("profile has a non-finite JSON number")
+    return value
 
 
 def load_profile(data):
@@ -68,9 +76,10 @@ def load_profile(data):
         raise ValueError(f"non-standard JSON constant {name}")
 
     try:
-        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant, object_pairs_hook=_unique_object)
-    except _DuplicateKey:
-        return None, ["profile has a duplicate JSON object key"]
+        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant,
+                         parse_float=_finite_float, object_pairs_hook=_unique_object)
+    except _InvalidJSON as exc:
+        return None, [str(exc)]
     except RecursionError:
         return None, ["profile is nested too deeply"]
     except (ValueError, UnicodeDecodeError) as exc:
