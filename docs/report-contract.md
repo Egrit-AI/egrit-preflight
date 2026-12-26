@@ -233,7 +233,8 @@ positive driver response; unexpected no-device visibility or failed cleanup stop
 14. When `--target` was a target-record pack, `target.record.pack` names the entry that was checked: `pack_id`,
     `record_id`, `issued_at`, `expires_at`, `content_sha256` (what the pack declares of its own content) and
     `archive_sha256` (`sha256:` plus the digest of the pack file as read). The two digests are different things and are
-    never interchanged. `provenance.inputs.target_record_sha256` is the digest of the same read the checks used, so for
+    never interchanged. The expiry time must be after the issue time. `provenance.inputs.target_record_sha256` is the
+    digest of the same read the checks used, so for
     a pack it equals `archive_sha256`. For a single record there is no `pack` key. The field is additive, is not in the
     allowlist below, and changes no check.
 

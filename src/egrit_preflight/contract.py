@@ -152,8 +152,10 @@ def check_report(doc):
             if isinstance(origin, dict) and set(origin) == PACK_KEYS:
                 need(all(isinstance(origin[k], str) and PACK_ID_RE.fullmatch(origin[k]) for k in ("pack_id", "record_id")),
                      "target.record.pack ids must be lowercase words joined by hyphens or dots")
-                need(all(_utc_timestamp(origin[k])
-                         for k in ("issued_at", "expires_at")), "target.record.pack dates must be UTC times")
+                if need(all(_utc_timestamp(origin[k]) for k in ("issued_at", "expires_at")),
+                        "target.record.pack dates must be UTC times"):
+                    need(origin["issued_at"] < origin["expires_at"],
+                         "target.record.pack expires_at must be after issued_at")
                 need(isinstance(origin["content_sha256"], str) and HEX64_RE.fullmatch(origin["content_sha256"]),
                      "target.record.pack.content_sha256 must be 64 lower-case hexadecimal characters")
                 inputs = (doc.get("provenance") or {}).get("inputs") if isinstance(doc.get("provenance"), dict) else None

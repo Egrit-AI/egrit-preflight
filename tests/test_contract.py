@@ -71,6 +71,12 @@ class Fixtures(unittest.TestCase):
                 loaded, problems = contract.load_report(json.dumps(document))
                 self.assertIsNone(loaded)
                 self.assertIn("target.record.pack dates must be UTC times", problems)
+        for expires_at in ("2024-02-29T00:00:00Z", "2024-02-28T23:59:59Z"):
+            with self.subTest(expires_at=expires_at):
+                document["target"]["record"]["pack"] = dict(origin, expires_at=expires_at)
+                loaded, problems = contract.load_report(json.dumps(document))
+                self.assertIsNone(loaded)
+                self.assertIn("target.record.pack expires_at must be after issued_at", problems)
 
     def test_unrepresentable_json_numbers_are_refused_in_imported_reports(self):
         document = next(iter(valid().values()))
