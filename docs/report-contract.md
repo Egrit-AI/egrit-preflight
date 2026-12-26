@@ -231,6 +231,7 @@ positive driver response; unexpected no-device visibility or failed cleanup stop
     at most 64 characters, such as `jetson-orin-nano-8gb-devkit`. It is what the `--target` file's own `module_id`
     says, or `null` when the file has none or a malformed one; it is never derived from the record's `name`. A report
     written before this field existed has no `module_id` key and stays valid; a consumer reads that as not stated.
+    The record's `jetpack`, `jetson_linux` and `status` fields, when present, are text or `null`.
 14. When `--target` was a target-record pack, `target.record.pack` names the entry that was checked: `pack_id`,
     `record_id`, `issued_at`, `expires_at`, `content_sha256` (what the pack declares of its own content) and
     `archive_sha256` (`sha256:` plus the digest of the pack file as read). The two digests are different things and are

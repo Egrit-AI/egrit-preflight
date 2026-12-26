@@ -366,3 +366,7 @@ def _check_environment_shape(doc, need):
     if isinstance(target, dict):
         record = target.get("record")
         need(record is None or isinstance(record, dict), "target.record must be null or an object")
+        if isinstance(record, dict):
+            for field in ("jetpack", "jetson_linux", "status"):
+                value = record.get(field)
+                need(value is None or isinstance(value, str), f"target.record.{field} must be null or text")

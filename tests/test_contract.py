@@ -78,6 +78,23 @@ class Fixtures(unittest.TestCase):
                 self.assertIsNone(loaded)
                 self.assertIn("target.record.pack expires_at must be after issued_at", problems)
 
+    def test_imported_target_release_fields_are_scalar_before_projection(self):
+        report = json.loads(valid()["declared-target"])
+        record = report["target"]["record"]
+        self.assertIsInstance(record, dict)
+        self.assertEqual(contract.load_report(json.dumps(report)), (report, []))
+        for name in ("jetpack", "jetson_linux", "status"):
+            for value in ({"unexpected": "text"}, [1], True):
+                with self.subTest(name=name, value=value):
+                    report["target"]["record"] = dict(record, **{name: value})
+                    loaded, problems = contract.load_report(json.dumps(report))
+                    self.assertIsNone(loaded)
+                    self.assertIn(f"target.record.{name} must be null or text", problems)
+                    with self.assertRaises(contract.Rejected):
+                        contract.allowlisted_view(report)
+        report["target"]["record"] = dict(record, status=None)
+        self.assertEqual(contract.load_report(json.dumps(report)), (report, []))
+
     def test_imported_attestation_fields_are_typed_before_projection(self):
         report = json.loads(valid()["pass-observed"])
         original = report["image"]["provenance"]["attestations"]
