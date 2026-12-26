@@ -78,6 +78,15 @@ class Fixtures(unittest.TestCase):
                 self.assertIsNone(loaded)
                 self.assertIn("target.record.pack expires_at must be after issued_at", problems)
 
+    def test_report_reader_refuses_non_text_input_as_a_result(self):
+        for value in (None, [], {}, 123, memoryview(b"{}")):
+            with self.subTest(value=type(value).__name__):
+                report, problems = contract.load_report(value)
+                self.assertIsNone(report)
+                self.assertEqual(problems, ["report must be UTF-8 bytes or text"])
+        text = next(iter(valid().values()))
+        self.assertEqual(contract.load_report(bytearray(text.encode())), contract.load_report(text))
+
     def test_imported_target_release_fields_are_scalar_before_projection(self):
         report = json.loads(valid()["declared-target"])
         record = report["target"]["record"]

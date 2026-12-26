@@ -61,6 +61,8 @@ class Rejected(Exception):
 
 def load_report(data):
     """Parse report bytes or text. Returns (document, problems); the document is None if anything is wrong."""
+    if not isinstance(data, (str, bytes, bytearray)):
+        return None, ["report must be UTF-8 bytes or text"]
     try:
         raw = data.encode("utf-8") if isinstance(data, str) else data
     except UnicodeEncodeError:
