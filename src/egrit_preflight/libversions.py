@@ -102,8 +102,19 @@ def _library_versions(root, library, folders):
     return versions, major_only
 
 
+def _unique_version_fields(pairs):
+    document = {}
+    for key, value in pairs:
+        if key in document:
+            raise ValueError("repeated field in CUDA version file")
+        document[key] = value
+    return document
+
+
 def _read_version_json(path):
-    document = json.loads(safe.read_small_file(path, limit=65536).decode("utf-8"))
+    # An ambiguous file is not a version receipt, even when the repeated values agree.
+    document = json.loads(safe.read_small_file(path, limit=65536).decode("utf-8"),
+                          object_pairs_hook=_unique_version_fields)
     values = []
     # cuda_cudart is the runtime the package query names; cuda is the toolkit release it came with.
     for key in ("cuda_cudart", "cuda"):
