@@ -73,7 +73,7 @@ stated. A statement has:
 |---|---|
 | `value` | The value exactly as the source writes it, or `null`. Never `"not established"` or a guess. |
 | `evidence` | `declared` (somebody said so), `observed` (read from a device) or `none` (with a `null` value only). |
-| `source_url` | An `https` URL. Required for `declared`; may be `null` for `observed`. |
+| `source_url` | An `https` URL with a hostname and no user information. Required for `declared`; may be `null` for `observed`. |
 | `retrieved` | A calendar date in ASCII `YYYY-MM-DD`: the day the source was read, or the day of the observation. Required with a value. |
 | `applies_to` | The `hardware_revision` and `software_revision` the source is about; `null` where it names none. |
 

@@ -15,6 +15,7 @@ configuration revision it is about. Reading is fail closed, and three rules hold
 import json
 import math
 import re
+from urllib.parse import urlsplit
 from datetime import date
 
 from . import outcomes as o
@@ -98,6 +99,17 @@ def _text_or_null(value):
     return value is None or _text(value)
 
 
+def _source_url(value):
+    if not isinstance(value, str) or URL_RE.fullmatch(value) is None:
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return bool(parts.hostname) and parts.username is None and parts.password is None and port != 0
+
+
 def _check_source(where, item, problems, needs_value):
     """The source half of a statement or an equivalence: grade, URL and date agree with each other."""
     for key in ("evidence", "source_url", "retrieved"):
@@ -108,7 +120,7 @@ def _check_source(where, item, problems, needs_value):
         problems.append(f"{where}.evidence must be one of {list(EVIDENCE)}")
         return
     url, retrieved = item.get("source_url"), item.get("retrieved")
-    if url is not None and not (isinstance(url, str) and URL_RE.fullmatch(url)):
+    if url is not None and not _source_url(url):
         problems.append(f"{where}.source_url must be an https URL or null")
     if retrieved is not None:
         try:

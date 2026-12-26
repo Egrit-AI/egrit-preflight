@@ -89,6 +89,22 @@ class Fixtures(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=name):
                     call(json.loads(text))
 
+    def test_declared_profile_source_url_requires_an_https_authority_without_userinfo(self):
+        document = next(doc for doc in valid().values()
+                        if any(s["source_url"] for group in doc["facts"].values() for s in group))
+        statement = next(s for group in document["facts"].values() for s in group if s["source_url"])
+        for url in ("https:///path", "https://[broken", "https://vendor.example:xyz/path",
+                    "https://vendor.example:65536/path", "https://person:fixture@vendor.example/path",
+                    "https://@vendor.example/path"):
+            with self.subTest(url=url):
+                statement["source_url"] = url
+                loaded, problems = profile.load_profile(json.dumps(document))
+                self.assertIsNone(loaded)
+                self.assertTrue(any("source_url must be an https URL or null" in p for p in problems))
+                self.assertNotIn(url, repr(problems))
+        statement["source_url"] = "https://vendor.example:443/spec?part=one#section"
+        self.assertEqual(profile.load_profile(json.dumps(document)), (document, []))
+
     def test_profile_reader_declines_unsupported_input_types_as_a_result(self):
         for value in (None, [], {}, 123, memoryview(b"{}")):
             with self.subTest(value_type=type(value).__name__):
