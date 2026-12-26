@@ -65,6 +65,8 @@ def _finite_float(token):
 
 def load_profile(data):
     """Parse profile bytes or text. Returns (document, problems); the document is None if anything is wrong."""
+    if not isinstance(data, (str, bytes, bytearray)):
+        return None, ["profile must be UTF-8 bytes or text"]
     try:
         raw = data.encode("utf-8") if isinstance(data, str) else data
     except UnicodeEncodeError:

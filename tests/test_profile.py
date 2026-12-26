@@ -89,6 +89,15 @@ class Fixtures(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=name):
                     call(json.loads(text))
 
+    def test_profile_reader_declines_unsupported_input_types_as_a_result(self):
+        for value in (None, [], {}, 123, memoryview(b"{}")):
+            with self.subTest(value_type=type(value).__name__):
+                document, problems = profile.load_profile(value)
+                self.assertIsNone(document)
+                self.assertEqual(problems, ["profile must be UTF-8 bytes or text"])
+        text = json.dumps(next(iter(valid().values())))
+        self.assertEqual(profile.load_profile(bytearray(text.encode())), profile.load_profile(text))
+
     def test_profile_refuses_non_finite_exponent_overflow(self):
         current = json.dumps(next(iter(valid().values())))
         for token in ("1e999", "-1e999"):
