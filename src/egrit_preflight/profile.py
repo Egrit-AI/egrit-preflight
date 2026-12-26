@@ -14,6 +14,7 @@ configuration revision it is about. Reading is fail closed, and three rules hold
 
 import json
 import re
+from datetime import date
 
 from . import outcomes as o
 
@@ -31,7 +32,7 @@ FACTS = ("architecture", "os_distribution", "os_build", "abi", "jetpack", "jetso
 EVIDENCE = (o.OBSERVED, o.DECLARED, o.NONE)
 ARM64 = ("aarch64", "arm64")
 
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 URL_RE = re.compile(r"https://[^\s\x00-\x1f\x7f]{1,1000}")
 INTERFACE_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,59}")
 
@@ -80,18 +81,23 @@ def _check_source(where, item, problems, needs_value):
     if evidence not in EVIDENCE:
         problems.append(f"{where}.evidence must be one of {list(EVIDENCE)}")
         return
-    url, date = item.get("source_url"), item.get("retrieved")
+    url, retrieved = item.get("source_url"), item.get("retrieved")
     if url is not None and not (isinstance(url, str) and URL_RE.fullmatch(url)):
         problems.append(f"{where}.source_url must be an https URL or null")
-    if date is not None and not (isinstance(date, str) and DATE_RE.fullmatch(date)):
-        problems.append(f"{where}.retrieved must be YYYY-MM-DD or null")
+    if retrieved is not None:
+        try:
+            if not isinstance(retrieved, str) or not DATE_RE.fullmatch(retrieved):
+                raise ValueError
+            date.fromisoformat(retrieved)
+        except ValueError:
+            problems.append(f"{where}.retrieved must be YYYY-MM-DD or null")
     if evidence == o.NONE:
         if needs_value:
             problems.append(f"{where}: a value needs evidence 'declared' or 'observed'")
         return
     if not needs_value:
         problems.append(f"{where}: evidence {evidence!r} needs a value; a missing value has evidence 'none'")
-    if date is None:
+    if retrieved is None:
         problems.append(f"{where}: evidence {evidence!r} needs a retrieved date")
     if evidence == o.DECLARED and url is None:
         problems.append(f"{where}: a declared value needs a source_url")

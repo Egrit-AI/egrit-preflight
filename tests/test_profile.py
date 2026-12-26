@@ -89,6 +89,19 @@ class Fixtures(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=name):
                     call(json.loads(text))
 
+    def test_statement_retrieval_dates_must_be_calendar_dates(self):
+        case = next(doc for doc in valid().values()
+                    if any(s["retrieved"] for statements in doc["facts"].values() for s in statements))
+        statement = next(s for statements in case["facts"].values() for s in statements if s["retrieved"])
+        for value in ("2026-02-29", "2026-04-31", "2026-00-01", "0000-01-01", "２０２６-０１-０１"):
+            with self.subTest(value=value):
+                statement["retrieved"] = value
+                doc, problems = profile.load_profile(json.dumps(case))
+                self.assertIsNone(doc)
+                self.assertTrue(any(".retrieved must be YYYY-MM-DD or null" in problem for problem in problems))
+        statement["retrieved"] = "2024-02-29"
+        self.assertEqual(profile.load_profile(json.dumps(case)), (case, []))
+
     def test_every_fixture_is_synthetic_and_names_no_real_vendor_or_host(self):
         for name, doc in valid().items():
             self.assertIs(doc["synthetic"], True, name)
