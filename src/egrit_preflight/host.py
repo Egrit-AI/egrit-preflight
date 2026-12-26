@@ -3,9 +3,13 @@
 import json
 import os
 import platform
+import re
 from pathlib import Path
 
+from . import safe
+
 BINFMT_AARCH64 = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")
+MAX_BINFMT_BYTES = 16 * 1024
 
 QEMU_MANUAL_SETUP = (
     "Register QEMU for arm64 yourself, once, as an administrator (Egrit-Preflight never does this for you):\n"
@@ -58,13 +62,21 @@ def detect_host(system=None, machine=None):
 def binfmt_status(path=BINFMT_AARCH64):
     """The handler's state, or None when it could not be established."""
     try:
-        text = path.read_text()
+        text = safe.read_small_file(path, limit=MAX_BINFMT_BYTES).decode("utf-8")
     except (FileNotFoundError, NotADirectoryError):
         return "absent"
     except (OSError, UnicodeError):
         return None
-    first = text.splitlines()[:1]
-    return first[0] if first in (["enabled"], ["disabled"]) else None
+    # A kernel handler receipt is complete LF-delimited text. Do not treat
+    # control characters as line breaks, or accept a second state as metadata.
+    if not text.endswith("\n") or re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", text):
+        return None
+    states = ("enabled", "disabled")
+    lines = text.split("\n")
+    first = lines[0]
+    if first not in states or any(line in states for line in lines[1:]):
+        return None
+    return first
 
 
 def execution_mode(host, daemon_arch, binfmt):
