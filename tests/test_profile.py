@@ -89,6 +89,21 @@ class Fixtures(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=name):
                     call(json.loads(text))
 
+    def test_vendor_profile_refuses_repeated_json_object_members(self):
+        document = next(doc for doc in valid().values()
+                        if any(statements for statements in doc["facts"].values()))
+        text = json.dumps(document)
+        for raw in (
+                text.replace('"synthetic": true', '"synthetic": false, "synthetic": true', 1),
+                text.replace('"synthetic": true', '"synthetic": true, "synthetic": true', 1),
+                text.replace('"evidence":', '"evidence": "fixture-only", "evidence":', 1)):
+            with self.subTest(raw_prefix=raw[:100]):
+                loaded, problems = profile.load_profile(raw)
+                self.assertIsNone(loaded)
+                self.assertEqual(problems, ["profile has a duplicate JSON object key"])
+                self.assertNotIn("fixture-only", repr(problems))
+        self.assertEqual(profile.load_profile(text), (document, []))
+
     def test_statement_retrieval_dates_must_be_calendar_dates(self):
         case = next(doc for doc in valid().values()
                     if any(s["retrieved"] for statements in doc["facts"].values() for s in statements))

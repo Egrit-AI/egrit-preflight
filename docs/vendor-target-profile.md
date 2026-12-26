@@ -77,6 +77,7 @@ stated. A statement has:
 | `retrieved` | A calendar date in ASCII `YYYY-MM-DD`: the day the source was read, or the day of the observation. Required with a value. |
 | `applies_to` | The `hardware_revision` and `software_revision` the source is about; `null` where it names none. |
 
+The reader refuses duplicate JSON object keys at any depth.
 Every statement key is required, including `source_url` and `retrieved` when their values are `null`.
 Equivalence statements also require explicit provenance keys; an observed equivalence may use `source_url: null`.
 

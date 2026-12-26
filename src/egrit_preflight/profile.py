@@ -42,6 +42,19 @@ CONTRADICTORY = "contradictory"
 NOT_ESTABLISHED = "not established"
 
 
+class _DuplicateKey(ValueError):
+    """An ambiguous profile object."""
+
+
+def _unique_object(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise _DuplicateKey
+        result[name] = value
+    return result
+
+
 def load_profile(data):
     """Parse profile bytes or text. Returns (document, problems); the document is None if anything is wrong."""
     try:
@@ -55,7 +68,9 @@ def load_profile(data):
         raise ValueError(f"non-standard JSON constant {name}")
 
     try:
-        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant)
+        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant, object_pairs_hook=_unique_object)
+    except _DuplicateKey:
+        return None, ["profile has a duplicate JSON object key"]
     except RecursionError:
         return None, ["profile is nested too deeply"]
     except (ValueError, UnicodeDecodeError) as exc:
