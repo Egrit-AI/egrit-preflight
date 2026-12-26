@@ -43,6 +43,35 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(problems, [], name)
             self.assertEqual(validate(doc, SCHEMA), [], name)
 
+    def test_imported_report_utc_timestamps_must_be_real_instants(self):
+        fixture = json.loads(next(iter(valid().values())))
+        for value in ("2026-02-29T12:00:00Z", "2026-04-31T00:00:00Z", "2026-12-26T24:00:00Z",
+                      "2026-12-26T08:60:00Z", "2026-12-26T08:00:60Z", "００００-01-01T00:00:00Z"):
+            with self.subTest(value=value):
+                report = dict(fixture, timestamp=value)
+                loaded, problems = contract.load_report(json.dumps(report))
+                self.assertIsNone(loaded)
+                self.assertTrue(any("timestamp must be UTC to the second" in problem for problem in problems))
+        report = dict(fixture, timestamp="2024-02-29T23:59:59Z")
+        self.assertEqual(contract.load_report(json.dumps(report)), (report, []))
+
+    def test_imported_pack_provenance_dates_must_be_real_instants(self):
+        document = next(d for d in (json.loads(value) for value in valid().values())
+                        if isinstance(d["target"]["record"], dict))
+        archive_digest = "sha256:" + "a" * 64
+        origin = {"pack_id": "fixture", "record_id": "fixture-target", "issued_at": "2024-02-29T00:00:00Z",
+                  "expires_at": "2024-03-01T00:00:00Z", "content_sha256": "b" * 64,
+                  "archive_sha256": archive_digest}
+        document["target"]["record"]["pack"] = origin
+        document["provenance"].setdefault("inputs", {})["target_record_sha256"] = archive_digest
+        self.assertEqual(contract.load_report(json.dumps(document)), (document, []))
+        for key in ("issued_at", "expires_at"):
+            with self.subTest(key=key):
+                document["target"]["record"]["pack"] = dict(origin, **{key: "2024-02-30T00:00:00Z"})
+                loaded, problems = contract.load_report(json.dumps(document))
+                self.assertIsNone(loaded)
+                self.assertIn("target.record.pack dates must be UTC times", problems)
+
     def test_unrepresentable_json_numbers_are_refused_in_imported_reports(self):
         document = next(iter(valid().values()))
         for raw in (

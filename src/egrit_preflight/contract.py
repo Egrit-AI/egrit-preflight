@@ -8,6 +8,7 @@ Reading is fail closed: a report that is too large, not valid JSON, from an unsu
 any rule below is rejected whole. Nothing is partly accepted.
 """
 
+from datetime import datetime
 import json
 import math
 import re
@@ -24,7 +25,7 @@ OVERALL = ("PASS", "FAIL", "UNKNOWN")
 SECTIONS = ("doctor", "image", "smoke")
 PROVENANCE_STATUSES = ("listed", "none-published", "no-manifest-list", "no-arm64-manifest", "unreadable")
 
-TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 CHECK_ID_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}")
 MODULE_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")  # the same rule as image.MODULE_ID_RE
@@ -97,6 +98,16 @@ def load_report(data):
     return (None, problems) if problems else (doc, [])
 
 
+def _utc_timestamp(value):
+    if not isinstance(value, str) or TIMESTAMP_RE.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value[:-1])
+    except ValueError:
+        return False
+    return True
+
+
 def check_report(doc):
     """Every reason the document is not an acceptable report. An empty list means it is."""
     if not isinstance(doc, dict):
@@ -116,7 +127,7 @@ def check_report(doc):
     if need(isinstance(tool, dict), "tool must be an object"):
         need(tool.get("name") == "egrit-preflight", "tool.name must be 'egrit-preflight'")
         need(isinstance(tool.get("version"), str) and 0 < len(tool["version"]) <= 40, "tool.version must be a string")
-    need(isinstance(doc.get("timestamp"), str) and bool(TIMESTAMP_RE.fullmatch(doc["timestamp"])),
+    need(_utc_timestamp(doc.get("timestamp")),
          "timestamp must be UTC to the second, like 2026-10-26T12:00:00Z")
     need(doc.get("hardware_verified") is False,
          "hardware_verified must be false: this tool never verifies hardware")
@@ -141,7 +152,7 @@ def check_report(doc):
             if isinstance(origin, dict) and set(origin) == PACK_KEYS:
                 need(all(isinstance(origin[k], str) and PACK_ID_RE.fullmatch(origin[k]) for k in ("pack_id", "record_id")),
                      "target.record.pack ids must be lowercase words joined by hyphens or dots")
-                need(all(isinstance(origin[k], str) and TIMESTAMP_RE.fullmatch(origin[k])
+                need(all(_utc_timestamp(origin[k])
                          for k in ("issued_at", "expires_at")), "target.record.pack dates must be UTC times")
                 need(isinstance(origin["content_sha256"], str) and HEX64_RE.fullmatch(origin["content_sha256"]),
                      "target.record.pack.content_sha256 must be 64 lower-case hexadecimal characters")
