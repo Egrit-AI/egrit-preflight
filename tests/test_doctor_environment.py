@@ -126,6 +126,35 @@ class DoctorEnvironmentTests(unittest.TestCase):
                    "proc/sys/kernel/unprivileged_userns_clone": "0\n"}) as root:
             self.assertEqual(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"], "not allowed")
 
+    def test_malformed_namespace_sysctl_receipts_do_not_establish_allowance(self):
+        limit_path = "proc/sys/user/max_user_namespaces"
+        clone_path = "proc/sys/kernel/unprivileged_userns_clone"
+        for bad in ("-1", "+15000", "15_000", "１５０００", " 15000 ", "15000\n1\n",
+                    "0\v", "01", str(2**64), "9" * 100):
+            with self.subTest(limit=bad), Root({limit_path: bad, clone_path: "1\n"}) as root:
+                self.assertIsNone(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"])
+        for bad in ("", "2", "-1", "yes", "０", "1\n0\n", " 1 ", "01", "1\v"):
+            with self.subTest(clone=bad), Root({limit_path: "15000\n", clone_path: bad}) as root:
+                self.assertIsNone(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"])
+
+    def test_namespace_sysctls_distinguish_missing_optional_flag_from_unreadable(self):
+        limit_path = "proc/sys/user/max_user_namespaces"
+        clone_path = "proc/sys/kernel/unprivileged_userns_clone"
+        for limit, clone, expected in (("15000", None, "allowed"), ("15000\r\n", "1\r\n", "allowed"),
+                                       ("15000\n", "0\n", "not allowed"), ("0\n", None, "not allowed"),
+                                       ("0\n", "bad", "not allowed"), (None, "1\n", None)):
+            files = {path: val for path, val in ((limit_path, limit), (clone_path, clone)) if val is not None}
+            with self.subTest(limit=limit, clone=clone), Root(files) as root:
+                self.assertEqual(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"], expected)
+        with Root({limit_path: "15000\n", clone_path: "1\n"}) as root:
+            read = doctor.safe.read_small_file
+            def unreadable(path, *args, **kwargs):
+                if path == root / clone_path:
+                    raise PermissionError("fixture")
+                return read(path, *args, **kwargs)
+            with patch.object(doctor.safe, "read_small_file", side_effect=unreadable):
+                self.assertIsNone(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"])
+
     def test_non_jetson_arm64_host(self):
         with Root() as root:
             r = doctor_in(root, NO_DOCKER)
