@@ -285,10 +285,13 @@ class CaptureManifestValidationTests(unittest.TestCase):
                 self.assertEqual(validate_evidence(encode(manifest))["code"], "invalid_evidence")
 
     def test_refuses_a_run_reference_to_the_manifest_itself(self):
-        # The writer's manifest takes this reserved filename rather than the step payload.
-        data = self.manifest({"manifest": {"overall": "UNKNOWN"}}, {})
-        self.assertIn("manifest.json", json.loads(data)["files"])
-        self.assertEqual(validate_evidence(data)["code"], "invalid_evidence")
+        # A malformed external manifest may still refer to its own reserved
+        # filename even though the writer now refuses that step name.
+        data = json.loads(self.mixed())
+        row = data["steps"].pop("device-inventory")
+        data["steps"]["manifest"] = dict(row, file="manifest.json")
+        data["files"]["manifest.json"] = data["files"].pop("device-inventory.json")
+        self.assertEqual(validate_evidence(encode(data))["code"], "invalid_evidence")
 
     def test_is_metadata_only_and_refuses_unsupported_version_or_pin(self):
         manifest = json.loads(self.mixed())

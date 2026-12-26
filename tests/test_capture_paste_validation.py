@@ -80,6 +80,34 @@ def deny_io():
 
 
 class CapturePasteValidation(unittest.TestCase):
+    def test_writer_rejects_result_filenames_restore_cannot_reconstruct(self):
+        cases = (
+            {"manifest": {}}, {"MANIFEST": {}},
+            {"result": {}, "RESULT": {}}, {"CON": {}}, {"lpt1.foo": {}},
+            {"x" * 60: {}}, {"bad\n": {}}, {"good": {}, "z bad": {}},
+            {123: {}},
+        )
+        for results in cases:
+            with self.subTest(names=list(results)), in_memory_directories() as (directories, files):
+                steps = {"image": capture.not_run("fixture")}
+                original_steps = dict(steps)
+                with self.assertRaises(ValueError):
+                    capture.write_bundle(Path("output"), results, steps, {"kind": "fixture"}, NOW)
+                self.assertEqual(directories, set())
+                self.assertEqual(files, {})
+                self.assertEqual(steps, original_steps)
+
+    def test_writer_accepts_portable_maximum_length_and_distinct_result_names(self):
+        with in_memory_directories() as (_, all_files):
+            source = Path("source")
+            results = {"x" * 59: {"label": "long"}, "result-1": {"label": "normal"},
+                       "Result-2": {"label": "case retained"}}
+            steps = {}
+            digest, _ = capture.write_bundle(source, results, steps, {"kind": "fixture"}, NOW)
+            self.assertEqual(set(steps), set(results))
+            files = {p.name: b for p, b in all_files.items() if p.parent == source}
+            self.assertEqual(capture.decode_paste(text(capture.paste_lines(source))), (digest, files))
+
     def test_writer_roundtrip_decodes_without_io_and_ignores_surrounding_console(self):
         with in_memory_directories() as (_, all_files):
             inputs = []
