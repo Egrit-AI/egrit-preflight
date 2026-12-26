@@ -203,6 +203,47 @@ class Command(unittest.TestCase):
 
 
 class NoLibrary(unittest.TestCase):
+    def test_non_text_trust_root_role_and_algorithm_are_structurally_refused(self):
+        # Local operator-supplied metadata is JSON. No signature library
+        # should be consulted for a malformed root, even with a shaped signature.
+        controls = (
+            (verify.check_receipt,
+             dict(A_RECEIPT, signature={"alg": "ed25519", "key_id": "test", "value": "AA=="}),
+             {"role": "receipt", "alg": "ed25519", "public_key": "AA=="}),
+            (verify.check_pack_signature,
+             dict(pack.seal(a_pack()), signature={"alg": "ES256", "key_id": "test", "value": "AA"}),
+             {"role": "pack", "alg": "ES256", "x": "AA", "y": "AA"}),
+        )
+        with mock.patch.object(verify, "_verify", side_effect=AssertionError("verification attempted")):
+            for checker, record, good_root in controls:
+                for field in ("role", "alg"):
+                    for value in ([], ["receipt"], {}, {"alg": "ed25519"}, 7, False, None):
+                        with self.subTest(checker=checker.__name__, field=field, value=value):
+                            result = checker(record, {"test": dict(good_root, **{field: value})})
+                            self.assertEqual((result["state"], result["reason"], result["key_id"]),
+                                             ("untrusted", "malformed_root", "test"))
+
+    def test_cli_reports_documented_malformed_local_root(self):
+        receipt = dict(A_RECEIPT, signature={"alg": "ed25519", "key_id": "test", "value": "AA=="})
+        root = {"role": "receipt", "alg": "ed25519", "public_key": "AA=="}
+        with tempfile.TemporaryDirectory() as directory:
+            record_path = os.path.join(directory, "receipt.json")
+            root_path = os.path.join(directory, "roots.json")
+            with open(record_path, "w", encoding="utf-8") as f:
+                json.dump(receipt, f)
+            for field in ("role", "alg"):
+                for value in ([], {}):
+                    with self.subTest(field=field, value=value):
+                        with open(root_path, "w", encoding="utf-8") as f:
+                            json.dump({"test": dict(root, **{field: value})}, f)
+                        out, err = io.StringIO(), io.StringIO()
+                        with mock.patch.object(verify, "_verify", side_effect=AssertionError("verification attempted")):
+                            code = cli.main(["verify", "receipt", record_path, "--trust-roots", root_path, "--json"],
+                                            out=out, err=err)
+                        self.assertEqual((code, err.getvalue()), (1, ""))
+                        result = json.loads(out.getvalue())
+                        self.assertEqual((result["state"], result["reason"]), ("untrusted", "malformed_root"))
+
     def test_without_a_signature_library_nothing_is_trusted(self):
         # Prevents a missing library reading as a pass, or a bad record hiding behind "unverifiable".
         roots = {"receipt-1": {"role": "receipt", "alg": "ed25519", "public_key": base64.b64encode(b"k" * 32).decode()}}

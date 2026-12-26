@@ -136,7 +136,8 @@ def _entry_problem(entry, role):
     if not isinstance(entry, dict):
         return "malformed_root"
     held, alg = entry.get("role"), entry.get("alg")
-    if held not in ROLE_ALGS or alg not in ROOT_FIELDS or ROLE_ALGS[held] != alg:
+    if (not isinstance(held, str) or not isinstance(alg, str)
+            or held not in ROLE_ALGS or alg not in ROOT_FIELDS or ROLE_ALGS[held] != alg):
         return "malformed_root"
     fields = set(entry) - {"revoked"}
     if fields != ROOT_FIELDS[alg] or any(not isinstance(entry[f], str) or not entry[f] for f in fields):
