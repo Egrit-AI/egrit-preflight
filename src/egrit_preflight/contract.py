@@ -69,8 +69,18 @@ def load_report(data):
     def refuse_constant(name):
         raise ValueError(f"non-standard JSON constant {name}")
 
+    def unique_object(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise Rejected("report has a duplicate JSON object key")
+            result[name] = value
+        return result
+
     try:
-        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant)
+        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant, object_pairs_hook=unique_object)
+    except Rejected as exc:
+        return None, [str(exc)]
     except RecursionError:
         return None, ["report is nested too deeply"]
     except (ValueError, UnicodeDecodeError) as exc:

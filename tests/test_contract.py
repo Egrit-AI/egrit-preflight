@@ -43,6 +43,21 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(problems, [], name)
             self.assertEqual(validate(doc, SCHEMA), [], name)
 
+    def test_duplicate_json_object_keys_are_refused_at_every_depth(self):
+        text = next(iter(valid().values()))
+        document = json.loads(text)
+        for raw in (
+                text.replace('"hardware_verified":', '"hardware_verified": true, "hardware_verified":', 1),
+                text.replace('"hardware_verified":', '"hardware_verified": false, "hardware_verified":', 1),
+                text.replace('"tool": {', '"tool": {"name": "fixture-only",', 1),
+                json.dumps(document).replace('"tool": {', '"tool": {"name": "fixture-only",', 1)):
+            with self.subTest(raw_prefix=raw[:80]):
+                loaded, problems = contract.load_report(raw)
+                self.assertIsNone(loaded)
+                self.assertEqual(problems, ["report has a duplicate JSON object key"])
+                self.assertNotIn("fixture-only", repr(problems))
+        self.assertEqual(contract.load_report(text), (document, []))
+
     def test_the_fixtures_cover_the_cases_a_consumer_must_handle(self):
         docs = {n: json.loads(t) for n, t in valid().items()}
         outcomes = {c["outcome"] for d in docs.values() for c in d["checks"]}

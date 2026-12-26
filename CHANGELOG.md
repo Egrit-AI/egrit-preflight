@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Report imports refuse duplicate JSON object keys at any depth (#304). Report schema versions are unchanged.
+
 ## 0.8.1 (2026-12-24)
 
 Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted
