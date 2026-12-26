@@ -311,10 +311,18 @@ def _registry_names(image):
         problems.append("image.platforms entries must be os/architecture[/variant] tokens")
     prov = image.get("provenance")
     for att in (prov.get("attestations") if isinstance(prov, dict) and isinstance(prov.get("attestations"), list) else []):
-        types = att.get("predicate_types") if isinstance(att, dict) else None
-        if isinstance(types, list) and not all(isinstance(t, str) and PREDICATE_RE.fullmatch(t) for t in types):
-            problems.append("image.provenance predicate_types must be printable ASCII without spaces")
+        if not isinstance(att, dict):
+            problems.append("image.provenance attestation must be an object")
             break
+        if "subject_digest" in att and not (isinstance(att["subject_digest"], str)
+                                            and DIGEST_RE.fullmatch(att["subject_digest"])):
+            problems.append("image.provenance attestation subject_digest must be a SHA-256 digest")
+            break
+        if "predicate_types" in att:
+            types = att["predicate_types"]
+            if not isinstance(types, list) or not all(isinstance(t, str) and PREDICATE_RE.fullmatch(t) for t in types):
+                problems.append("image.provenance attestation predicate_types must be an array of printable ASCII tokens")
+                break
     return problems
 
 

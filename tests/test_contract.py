@@ -78,6 +78,21 @@ class Fixtures(unittest.TestCase):
                 self.assertIsNone(loaded)
                 self.assertIn("target.record.pack expires_at must be after issued_at", problems)
 
+    def test_imported_attestation_fields_are_typed_before_projection(self):
+        report = json.loads(valid()["pass-observed"])
+        original = report["image"]["provenance"]["attestations"]
+        self.assertEqual(contract.load_report(json.dumps(report)), (report, []))
+        for item in (None, "invalid-row", {"subject_digest": ["sha256"]},
+                     {"subject_digest": "not-a-digest"}, {"predicate_types": "https://fixture.example/type"},
+                     {"predicate_types": [False]}):
+            with self.subTest(item=item):
+                report["image"]["provenance"]["attestations"] = [*original, item]
+                loaded, problems = contract.load_report(json.dumps(report))
+                self.assertIsNone(loaded)
+                self.assertTrue(any("attestation" in problem for problem in problems))
+                with self.assertRaises(contract.Rejected):
+                    contract.allowlisted_view(report)
+
     def test_unrepresentable_json_numbers_are_refused_in_imported_reports(self):
         document = next(iter(valid().values()))
         for raw in (

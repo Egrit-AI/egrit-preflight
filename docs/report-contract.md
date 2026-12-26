@@ -224,8 +224,9 @@ positive driver response; unexpected no-device visibility or failed cleanup stop
     that checked nothing, or left out the check it cannot run, never reads as a clean `PASS`.
 12. The image names a registry controls and the allowlist below exports are short tokens: `image.architecture` is
     `null` or 1 to 32 of `a-z0-9_-`; each `image.platforms` entry is `os/architecture[/variant]` of such tokens; each
-    attestation's `predicate_types` entry is 1 to 200 printable ASCII characters without spaces. A report with an
-    escape sequence, a bidi override or an oversized value there is rejected.
+    attestation is an object. Its `subject_digest`, when present, is a SHA-256 digest. Its `predicate_types`, when
+    present, is an array of 1-to-200-character printable ASCII tokens without spaces. A report with an escape
+    sequence, a bidi override or an oversized value there is rejected.
 13. `target.record.module_id`, when present, is `null` or a module id: lowercase letters and digits joined by hyphens,
     at most 64 characters, such as `jetson-orin-nano-8gb-devkit`. It is what the `--target` file's own `module_id`
     says, or `null` when the file has none or a malformed one; it is never derived from the record's `name`. A report
