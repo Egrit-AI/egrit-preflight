@@ -5,6 +5,8 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Report imports refuse exponent overflow that would decode to a non-finite number (#307).
+
 - Report imports refuse duplicate JSON object keys at any depth (#304). Report schema versions are unchanged.
 
 ## 0.8.1 (2026-12-24)

@@ -9,6 +9,7 @@ any rule below is rejected whole. Nothing is partly accepted.
 """
 
 import json
+import math
 import re
 
 SUPPORTED_SCHEMA_VERSIONS = ("1",)
@@ -69,6 +70,12 @@ def load_report(data):
     def refuse_constant(name):
         raise ValueError(f"non-standard JSON constant {name}")
 
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise Rejected("report has a non-finite JSON number")
+        return value
+
     def unique_object(pairs):
         result = {}
         for name, value in pairs:
@@ -78,7 +85,8 @@ def load_report(data):
         return result
 
     try:
-        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant, object_pairs_hook=unique_object)
+        doc = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant,
+                         parse_float=finite_float, object_pairs_hook=unique_object)
     except Rejected as exc:
         return None, [str(exc)]
     except RecursionError:

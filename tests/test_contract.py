@@ -43,6 +43,20 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(problems, [], name)
             self.assertEqual(validate(doc, SCHEMA), [], name)
 
+    def test_unrepresentable_json_numbers_are_refused_in_imported_reports(self):
+        document = next(iter(valid().values()))
+        for raw in (
+                document.replace("{", '{"fixture_reading": 1e999,', 1),
+                document.replace("{", '{"fixture_reading": {"value": -1e999},', 1)):
+            with self.subTest(raw_prefix=raw[:60]):
+                loaded, problems = contract.load_report(raw)
+                self.assertIsNone(loaded)
+                self.assertEqual(problems, ["report has a non-finite JSON number"])
+        finite = document.replace("{", '{"fixture_reading": {"value": 1e50},', 1)
+        loaded, problems = contract.load_report(finite)
+        self.assertEqual(problems, [])
+        self.assertEqual(loaded["fixture_reading"]["value"], 1e50)
+
     def test_duplicate_json_object_keys_are_refused_at_every_depth(self):
         text = next(iter(valid().values()))
         document = json.loads(text)

@@ -46,7 +46,8 @@ and independent host and Docker daemon isolation separately when those claims ma
 A reader should do these in order and reject the whole report at the first failure. Nothing is partly accepted.
 
 1. Refuse input larger than 1 MiB (a real report is 4 to 15 KB).
-2. Parse strict JSON. Refuse duplicate object keys at any depth, `NaN`, `Infinity`, invalid UTF-8 and very deep nesting.
+2. Parse strict JSON. Refuse duplicate object keys at any depth, non-finite numbers (including exponent overflow),
+   invalid UTF-8 and very deep nesting.
 3. Read `schema_version`. If it is not one you support (today: `"1"`), reject. Do not guess.
 4. Validate against the schema, then apply the rules below that a schema cannot express.
 5. Ignore properties you do not know. Never turn an unknown `outcome` or `evidence` value into `PASS`: reject it.
