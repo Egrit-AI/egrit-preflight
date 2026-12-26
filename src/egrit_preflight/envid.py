@@ -14,10 +14,12 @@ removed or renamed, so a reader that does not know them is unaffected.
 
 import hashlib
 import os
+import re
 import socket
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import safe
 from .context import CONTAINER_MARKERS, container_markers
 from .observe import mount_evidence
 
@@ -34,10 +36,9 @@ KERNEL_FACTS = {"model": "/proc/device-tree/model", "kernel": "the running kerne
 KERNEL_REASON = "kernel interface, which a container shares with the device"
 
 
-def _read(path):
+def _read(path, limit=4096):
     try:
-        with open(path, encoding="ascii", errors="replace") as stream:
-            return stream.read(4096)
+        return safe.read_small_file(path, limit=limit).decode("ascii", errors="replace")
     except OSError:
         return ""
 
@@ -45,15 +46,25 @@ def _read(path):
 def _started_at(root, clock_ticks):
     """When process 1 started: the container's start inside a container, the boot on a host. None if unreadable."""
     stat = _read(root / "proc/1/stat")
-    boot = next((line.split()[1] for line in _read(root / "proc/stat").splitlines() if line.startswith("btime ")),
-                None)
+    # More CPU rows can make /proc/stat larger than 4 KiB; a bounded complete read
+    # avoids treating a prefix as a complete boot time, even if that prefix parses.
+    boot_rows = [line for line in _read(root / "proc/stat", limit=safe.MAX_FILE_BYTES).split("\n")
+                 if line == "btime" or line.startswith(("btime ", "btime\t"))]
+    if len(boot_rows) != 1 or type(clock_ticks) is not int or clock_ticks <= 0:
+        return None
+    boot = re.fullmatch(r"btime[ \t]+([0-9]+)[ \t]*", boot_rows[0])
+    if boot is None:
+        return None
     try:
         # Field 22 (starttime) counts from the closing parenthesis of the command name, which may contain spaces.
-        ticks = int(stat[stat.rindex(")") + 2:].split()[19])
-        seconds = int(boot) + ticks / clock_ticks
-    except (ValueError, IndexError, TypeError):
+        ticks = stat[stat.rindex(")") + 2:].split()[19]
+        if not re.fullmatch(r"[0-9]+", ticks):
+            return None
+        # Whole seconds are sufficient; avoid floating-point rounding in the timestamp.
+        seconds = int(boot[1]) + int(ticks) // clock_ticks
+        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, IndexError, TypeError, OverflowError, OSError):
         return None
-    return datetime.fromtimestamp(int(seconds), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def environment(root=Path("/"), hostname=None, clock_ticks=None):
