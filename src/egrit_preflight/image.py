@@ -41,7 +41,9 @@ def valid_reference(ref):
 
 def version_tuple(text):
     """Up to six numeric components of at most nine digits (a longer run is not a version)."""
-    m = re.match(r"\D*(\d{1,9}(?:\.\d{1,9}){0,5})(?!\d)", str(text or "")[:200])
+    if not isinstance(text, str):
+        return ()
+    m = re.match(r"\D*(\d{1,9}(?:\.\d{1,9}){0,5})(?!\d)", text[:200])
     return tuple(int(p) for p in m.group(1).split(".")) if m else ()
 
 
@@ -619,7 +621,7 @@ def _compare_target(ref, target, target_ok, result, checks, packages=None, suppl
     _target_architecture(target, checks)
     jp = _get(target, "software", "jetpack")
     jl = _get(target, "software", "jetson_linux")
-    if jp is None:
+    if not isinstance(jp, str):
         checks.append(o.check("target.jetpack", o.UNKNOWN, "Target record does not state a JetPack version.",
                               remediation="Add software.jetpack to the target record."))
     else:
