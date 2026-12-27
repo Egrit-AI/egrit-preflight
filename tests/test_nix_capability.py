@@ -19,11 +19,11 @@ from tests.test_capture import Session
 
 
 def _ok(stdout="", stderr="", returncode=0):
-    return SimpleNamespace(argv=[], returncode=returncode, stdout=stdout, stderr=stderr, timed_out=False, truncated=False)
+    return SimpleNamespace(argv=[], returncode=returncode, stdout=stdout, stderr=stderr, timed_out=False, truncated=False, not_found=False)
 
 
 def _timeout():
-    return SimpleNamespace(argv=[], returncode=-1, stdout="", stderr="", timed_out=True, truncated=False)
+    return SimpleNamespace(argv=[], returncode=-1, stdout="", stderr="", timed_out=True, truncated=False, not_found=False)
 
 
 class NixCapabilityTests(unittest.TestCase):
@@ -296,6 +296,24 @@ class NixCapabilityTests(unittest.TestCase):
         fact_bad = self._collect_on_mock_host(lambda *a, **k: _ok("garbage output\n"))
         self.assertEqual(fact_bad["value"]["nix_version"], None)
         self.assertEqual(fact_bad["value"]["nix_version_state"], "error")
+
+    def test_version_observation_requires_complete_typed_receipt(self):
+        self._make_nix_bin()
+        base = dict(argv=[], returncode=0, stdout="nix (Nix) 2.24.9\n", stderr="",
+                    timed_out=False, truncated=False, not_found=False)
+        for change in ({}, {"returncode": False}, {"returncode": 0.0},
+                       {"not_found": True}, {"not_found": None}, {"not_found": 0},
+                       {"timed_out": None}, {"timed_out": 0},
+                       {"truncated": None}, {"truncated": 0},
+                       {"stdout": b"nix (Nix) 2.24.9"}, {"stdout": None},
+                       {"stderr": b"bad"}, {"stderr": None}):
+            with self.subTest(change=change):
+                receipt = SimpleNamespace(**{**base, **change})
+                fact = self._collect_on_mock_host(lambda *args, **kwargs: receipt)
+                value = fact["value"]
+                self.assertTrue(value["nix_installed"])
+                self.assertEqual(value["nix_version"], None if change else "2.24.9")
+                self.assertEqual(value["nix_version_state"], "error" if change else "observed")
 
     def test_multiline_version_output_does_not_establish_a_version(self):
         self._make_nix_bin()

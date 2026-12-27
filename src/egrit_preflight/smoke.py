@@ -94,6 +94,15 @@ def declared_volumes(ref, runner, *, platform=PLATFORM):
            if platform == "linux/amd64" else "{{json .Config.Volumes}}")
     for extra in (["--platform", platform], []):
         r = runner(["docker", "image", "inspect", *extra, "--format", fmt, ref], 30)
+        # Do not parse incomplete inspect output, or fall back after a
+        # malformed receipt: no volume declaration has been established.
+        if (type(getattr(r, "returncode", None)) is not int
+                or getattr(r, "timed_out", None) is not False
+                or getattr(r, "truncated", None) is not False
+                or getattr(r, "not_found", None) is not False
+                or not isinstance(getattr(r, "stdout", None), str)
+                or not isinstance(getattr(r, "stderr", None), str)):
+            return None, "unreadable"
         if r.returncode == 0:
             out = r
             break
@@ -104,12 +113,12 @@ def declared_volumes(ref, runner, *, platform=PLATFORM):
     text = out.stdout.strip()
     if platform == "linux/amd64":
         prefix = '"linux" "amd64" '
-        if out.timed_out or out.truncated or out.not_found or not text.startswith(prefix):
+        if not text.startswith(prefix):
             return None, "unreadable"
         text = text[len(prefix):]
         if not text:
             return None, "unreadable"
-    if text in ("", "null"):  # Docker prints null when the image declares no volumes
+    if text == "null":  # Docker prints null when the image declares no volumes
         return [], None
     data = safe.loads(text)  # anything else that does not parse is unknown, never "no volumes"
     if not isinstance(data, dict) or len(data) > MAX_VOLUMES:
