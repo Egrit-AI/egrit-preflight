@@ -105,6 +105,31 @@ class Fixtures(unittest.TestCase):
         statement["source_url"] = "https://vendor.example:443/spec?part=one#section"
         self.assertEqual(profile.load_profile(json.dumps(document)), (document, []))
 
+    def test_profile_source_url_rejects_malformed_host_syntax(self):
+        document = next(doc for doc in valid().values()
+                        if any(s["source_url"] for group in doc["facts"].values() for s in group))
+        statement = next(s for group in document["facts"].values() for s in group if s["source_url"])
+        for url in ("https://foo|bar.example/", "https://%zz.example/", "https://foo<bar.example/",
+                    "https://vendor.example:", "https://foo%2ebar.example/", "https://.example/",
+                    "https://foo..example/", "https://-foo.example/", "https://foo-.example/",
+                    "https://foo_bar.example/", "https://vendor.example../",
+                    "https://" + "x" * 64 + ".example/", "https://vendor.example\\path",
+                    "https://vendor.example/\x85path", "https://[2001:db8::1]suffix/",
+                    "https://[2001:db8::1]:/", "https://[2001:db8::1]:65536/",
+                    "https://[fe80::1%25eth0]/", "https://[192.0.2.1]/"):
+            with self.subTest(url=url):
+                statement["source_url"] = url
+                loaded, problems = profile.load_profile(json.dumps(document))
+                self.assertIsNone(loaded)
+                self.assertTrue(any("source_url must be an https URL or null" in p for p in problems))
+                self.assertNotIn(url, repr(problems))
+        for url in ("https://vendor.example:443/spec?part=one#section", "https://vendor.example./",
+                    "https://192.0.2.1/", "https://[2001:db8::1]/", "https://[2001:db8::1]:8443/",
+                    "https://例え.テスト/", "https://xn--r8jz45g.xn--zckzah/"):
+            with self.subTest(url=url):
+                statement["source_url"] = url
+                self.assertEqual(profile.load_profile(json.dumps(document)), (document, []))
+
     def test_profile_reader_declines_unsupported_input_types_as_a_result(self):
         for value in (None, [], {}, 123, memoryview(b"{}")):
             with self.subTest(value_type=type(value).__name__):

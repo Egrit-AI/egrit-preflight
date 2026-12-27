@@ -12,6 +12,7 @@ configuration revision it is about. Reading is fail closed, and three rules hold
 - a statement graded `observed` is exported as `declared`, because a version 1 report has no observed target check.
 """
 
+import ipaddress
 import json
 import math
 import re
@@ -36,6 +37,7 @@ ARM64 = ("aarch64", "arm64")
 
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 URL_RE = re.compile(r"https://[^\s\x00-\x1f\x7f]{1,1000}")
+HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 INTERFACE_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,59}")
 
 STATED = "stated"
@@ -100,14 +102,30 @@ def _text_or_null(value):
 
 
 def _source_url(value):
-    if not isinstance(value, str) or URL_RE.fullmatch(value) is None:
+    """Syntax only: DNS/IDNA host or bracketed IPv6, no retrieval or authentication."""
+    if (not isinstance(value, str) or URL_RE.fullmatch(value) is None
+            or not value.isprintable() or "\\" in value):
         return False
     try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
+        authority = urlsplit(value).netloc
+        if authority.startswith("["):
+            match = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\](?::([0-9]+))?", authority)
+            if not match:
+                return False
+            ipaddress.IPv6Address(match.group(1))
+        else:
+            match = re.fullmatch(r"([^:\[\]@%]+)(?::([0-9]+))?", authority)
+            if not match:
+                return False
+            host = match.group(1).encode("idna").decode("ascii")
+            if host.endswith("."):
+                host = host[:-1]
+            if len(host) > 253 or not all(HOST_LABEL.fullmatch(label) for label in host.split(".")):
+                return False
+        port = match.group(2)
+        return port is None or 1 <= int(port) <= 65535
+    except (ValueError, UnicodeError):
         return False
-    return bool(parts.hostname) and parts.username is None and parts.password is None and port != 0
 
 
 def _check_source(where, item, problems, needs_value):
