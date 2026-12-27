@@ -132,7 +132,7 @@ class Volumes(unittest.TestCase):
                 def runner(argv, timeout):
                     calls.append(list(argv))
                     if argv[:2] == ["docker", "info"]:
-                        return ok("27.0.1")
+                        return CmdResult(list(argv), 0, "27.0.1")
                     if argv[:3] == ["docker", "image", "inspect"]:
                         return result
                     return ok("aarch64")

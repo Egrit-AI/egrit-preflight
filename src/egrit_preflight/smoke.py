@@ -69,7 +69,8 @@ def build_run_argv(ref, test, name, module=None, volumes=()):
 
 def daemon_problem(runner):
     """Check the selected Docker endpoint before pulling or inspecting an image."""
-    result = runner(["docker", "info", "--format", "{{.ServerVersion}}"], 20)
+    requested = ("docker", "info", "--format", "{{.ServerVersion}}")
+    result = runner(list(requested), 20)
     # A successful exit with an incomplete/contradictory capture cannot
     # authorize image operations. Keep the existing UNKNOWN cause vocabulary
     # without inferring that the host lacks a daemon from malformed metadata.
@@ -80,8 +81,10 @@ def daemon_problem(runner):
             or not isinstance(getattr(result, "stderr", None), str)
             or not isinstance(getattr(result, "argv", None), (list, tuple))
             or not all(isinstance(arg, str) for arg in result.argv)
+            or tuple(result.argv) != requested
             or not callable(getattr(result, "record", None))
-            or (result.not_found and (result.returncode != 127 or result.timed_out or result.truncated))
+            or (result.not_found and (result.returncode != 127 or result.timed_out
+                                      or result.truncated or result.stdout != ""))
             or (result.timed_out and result.returncode != 124)
             or result.truncated
             or (result.returncode == 0 and not re.fullmatch(

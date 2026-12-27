@@ -31,7 +31,9 @@ class Smoke(unittest.TestCase):
                    {"truncated": 0}, {"truncated": None}, {"stdout": None},
                    {"stdout": b"27.0.1"}, {"stderr": None}, {"argv": None},
                    {"stdout": ""}, {"stdout": " "}, {"stdout": "27.0.1\nother"},
-                   {"stdout": " 27.0.1"}, {"stdout": "<no value>"}, {"stdout": "27.0.1\x00"}]
+                   {"stdout": " 27.0.1"}, {"stdout": "<no value>"}, {"stdout": "27.0.1\x00"},
+                   {"argv": []}, {"argv": ["docker", "--version"]},
+                   {"returncode": 127, "not_found": True}]
         for changes in invalid:
             for route in ("smoke", "linux/arm64", "linux/amd64"):
                 with self.subTest(changes=changes, route=route):
@@ -55,6 +57,30 @@ class Smoke(unittest.TestCase):
                         self.assertNotIn("availability", result)
                         self.assertFalse(result["command_attempted"])
                         self.assertFalse(result["probe_reported"])
+                    self.assertEqual(calls, [["docker", "info", "--format", "{{.ServerVersion}}"]])
+
+    def test_daemon_gate_preserves_bound_genuine_failure_and_tuple_receipt(self):
+        for route in ("smoke", "linux/arm64", "linux/amd64"):
+            for code, flags, message, cause in (
+                    (127, {"not_found": True}, "docker: command not found", "docker.cli.missing"),
+                    (124, {"timed_out": True}, "", "docker.daemon.timeout"),
+                    (1, {}, "permission denied", "docker.daemon.permission")):
+                with self.subTest(route=route, cause=cause):
+                    calls = []
+                    def scripted(argv, timeout):
+                        calls.append(list(argv))
+                        return CmdResult(tuple(argv), code, stderr=message, **flags)
+                    if route == "smoke":
+                        result = run_smoke(PINNED, pull=True, runner=scripted)
+                        check = by_id(result, cause)
+                        self.assertEqual(check["outcome"], "UNKNOWN")
+                        receipt = check
+                    else:
+                        result = probe(PINNED, platform=route, consent=True, pull=True, runner=scripted)
+                        self.assertEqual(result["cause"], cause)
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        receipt = result
+                    self.assertEqual("availability" in receipt, cause == "docker.cli.missing")
                     self.assertEqual(calls, [["docker", "info", "--format", "{{.ServerVersion}}"]])
 
     def test_daemon_gate_accepts_complete_version_then_reaches_scripted_image_gate(self):
@@ -88,7 +114,7 @@ class Smoke(unittest.TestCase):
                 def scripted(argv, timeout):
                     calls.append(list(argv))
                     if argv[:2] == ["docker", "info"]:
-                        return ok("27.0.1")
+                        return CmdResult(list(argv), 0, "27.0.1")
                     if argv[:3] == ["docker", "image", "inspect"]:
                         return ok("null")
                     if argv[:2] == ["docker", "run"]:
@@ -107,7 +133,7 @@ class Smoke(unittest.TestCase):
         def scripted(argv, timeout):
             calls.append(list(argv))
             if argv[:2] == ["docker", "info"]:
-                return ok("27.0.1")
+                return CmdResult(list(argv), 0, "27.0.1")
             if argv[:3] == ["docker", "image", "inspect"]:
                 return ok("null")
             if argv[:2] == ["docker", "run"]:
