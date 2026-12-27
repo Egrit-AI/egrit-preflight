@@ -354,6 +354,48 @@ class Amd64ProbeTests(unittest.TestCase):
                     self.assertFalse(run_calls(fake))
                     self.assertEqual(len(inspections), 2 if fallback else 1)
 
+    def test_unqualified_arm64_inspect_requires_platform_before_smoke_or_gpu(self):
+        from egrit_preflight.smoke import run_smoke
+        for route in ("smoke", "gpu"):
+            for payload in ("null", '{"/data":{}}', '"linux" "amd64" null',
+                            '"windows" "arm64" null'):
+                with self.subTest(route=route, payload=payload):
+                    fake = scripted(volume=payload)
+                    fake.rules.insert(2, (("docker", "image", "inspect", "--platform"),
+                                          bad("unknown flag: --platform")))
+                    if route == "smoke":
+                        result = run_smoke(REF, runner=fake, name="egrit-test")
+                        self.assertEqual(next(c for c in result["checks"] if c["id"] == "smoke.volumes")["outcome"],
+                                         "UNKNOWN")
+                        self.assertFalse(result["executed"])
+                    else:
+                        result = probe(REF, consent=True, runner=fake)
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertFalse(result["command_attempted"])
+                        self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+                    self.assertFalse(run_calls(fake))
+
+    def test_matching_unqualified_arm64_volume_receipt_keeps_scripted_run(self):
+        from egrit_preflight.smoke import run_smoke
+        for route in ("smoke", "gpu"):
+            with self.subTest(route=route):
+                fake = scripted(volume='"linux" "arm64" {"/data":{}}')
+                fake.rules.insert(2, (("docker", "image", "inspect", "--platform"),
+                                      bad("unknown flag: --platform")))
+                if route == "smoke":
+                    fake.rules.insert(0, (("docker", "run"), ok("aarch64\n")))
+                    result = run_smoke(REF, runner=fake, name="egrit-test")
+                    self.assertTrue(result["executed"])
+                    self.assertEqual(next(c for c in result["checks"] if c["id"] == "smoke.arch")["outcome"],
+                                     "PASS")
+                else:
+                    result = probe(REF, consent=True, runner=fake)
+                    self.assertEqual(result["outcome"], "PASS")
+                    self.assertFalse(result["hardware_verified"])
+                    self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+                self.assertEqual(len(run_calls(fake)), 1)
+                self.assertIn("/data:rw,noexec,nosuid,size=16m", run_calls(fake)[0])
+
     def test_would_not_inspect_arm64_volumes_for_amd64(self):
         for volume in ('"linux" "arm64" null', 'null', '"linux" "amd64"', '"linux" "amd64" []'):
             fake = scripted(volume=volume)

@@ -180,9 +180,48 @@ class Volumes(unittest.TestCase):
                             calls.append(list(argv))
                             if fallback and len(calls) == 1:
                                 return CmdResult(tuple(argv), 1, stderr="unknown flag: --platform")
-                            return CmdResult(tuple(argv), 0, prefix + payload)
+                            returned = '"linux" "arm64" ' if fallback and platform == "linux/arm64" else prefix
+                            return CmdResult(tuple(argv), 0, returned + payload)
                         self.assertEqual(declared_volumes(PINNED, runner, platform=platform), (expected, None))
                         self.assertEqual(len(calls), 2 if fallback else 1)
+
+    def test_volume_unsupported_platform_refuses_without_runner(self):
+        for platform in (None, [], False, "linux/386", "windows/arm64"):
+            with self.subTest(platform=platform):
+                self.assertEqual(declared_volumes(PINNED, lambda *_: self.fail("unexpected request"),
+                                                  platform=platform), (None, "unreadable"))
+
+    def test_arm64_fallback_requires_returned_linux_arm64_identity(self):
+        invalid = ("null", "{}", '{"/data":{}}', '"linux" "amd64" null',
+                   '"windows" "arm64" null', '"linux" "aarch64" null',
+                   '"linux" "ARM64" null', '"linux" null', '"arm64" null',
+                   'null "arm64" null', '"linux" null null', '"linux" "arm64"',
+                   '"linux" "arm64" ', '"linux" "arm64" null extra')
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                calls = []
+                def runner(argv, timeout):
+                    calls.append(list(argv))
+                    if len(calls) == 1:
+                        return CmdResult(list(argv), 1, stderr="unknown flag: --platform")
+                    return CmdResult(list(argv), 0, payload)
+                self.assertEqual(declared_volumes(PINNED, runner), (None, "unreadable"))
+                self.assertEqual(len(calls), 2)
+
+    def test_arm64_bound_fallback_with_matching_platform_keeps_volume_map(self):
+        for payload, volumes in (("null", []), ("{}", []), ('{"/data":{}}', ["/data"])):
+            with self.subTest(payload=payload):
+                calls = []
+                def runner(argv, timeout):
+                    calls.append(list(argv))
+                    if len(calls) == 1:
+                        return CmdResult(list(argv), 1, stderr="unknown flag: --platform")
+                    return CmdResult(tuple(argv), 0, '"linux" "arm64" ' + payload + "\n")
+                self.assertEqual(declared_volumes(PINNED, runner), (volumes, None))
+                self.assertEqual(calls[0], ["docker", "image", "inspect", "--platform", "linux/arm64",
+                                            "--format", "{{json .Config.Volumes}}", PINNED])
+                self.assertEqual(calls[1], ["docker", "image", "inspect", "--format",
+                                            "{{json .Os}} {{json .Architecture}} {{json .Config.Volumes}}", PINNED])
 
     def test_arm64_smoke_refuses_incomplete_volume_receipt_before_run(self):
         for result in (CmdResult([], 0, "null", truncated=True),
@@ -224,7 +263,7 @@ class Volumes(unittest.TestCase):
 
         def answer(argv):
             calls.append(list(argv))
-            return bad("unknown flag: --platform") if "--platform" in argv else ok('{"/data":{}}')
+            return bad("unknown flag: --platform") if "--platform" in argv else ok('"linux" "arm64" {"/data":{}}')
 
         fake = FakeRunner([(("docker", "image", "inspect"), answer)])
         self.assertEqual(declared_volumes(PINNED, fake), (["/data"], None))

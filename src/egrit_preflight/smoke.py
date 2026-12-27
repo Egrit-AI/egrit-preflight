@@ -166,12 +166,19 @@ def complete_command_receipt(result, requested):
 def declared_volumes(ref, runner, *, platform=PLATFORM):
     """The VOLUME paths the image declares, as (paths, None); or (None, check-ready reason) if they cannot be read."""
     out = None
-    # For the optional amd64 probe, even an older daemon's unqualified
-    # inspect must establish which platform's volume declaration it read.
-    # The digest may name a multi-platform index.
-    fmt = ("{{json .Os}} {{json .Architecture}} {{json .Config.Volumes}}"
-           if platform == "linux/amd64" else "{{json .Config.Volumes}}")
+    # A digest may name a multi-platform index. Keep the qualified ARM64
+    # inspect, but if an older daemon needs an unqualified query, require
+    # its returned platform as AMD64 already does for both query forms.
+    if not isinstance(platform, str):
+        return None, "unreadable"
+    platform_prefix = {"linux/arm64": '"linux" "arm64" ',
+                       "linux/amd64": '"linux" "amd64" '}.get(platform)
+    if platform_prefix is None:
+        return None, "unreadable"
     for extra in (["--platform", platform], []):
+        needs_platform = platform == "linux/amd64" or not extra
+        fmt = ("{{json .Os}} {{json .Architecture}} {{json .Config.Volumes}}"
+               if needs_platform else "{{json .Config.Volumes}}")
         requested = ("docker", "image", "inspect", *extra, "--format", fmt, ref)
         r = runner(list(requested), 30)
         # Do not parse incomplete or unrelated output, or fall back after
@@ -186,11 +193,10 @@ def declared_volumes(ref, runner, *, platform=PLATFORM):
         missing = re.search(r"No such image|not found", last.stderr, re.I)
         return None, ("missing" if missing else "unreadable")
     text = out.stdout.strip()
-    if platform == "linux/amd64":
-        prefix = '"linux" "amd64" '
-        if not text.startswith(prefix):
+    if needs_platform:
+        if not text.startswith(platform_prefix):
             return None, "unreadable"
-        text = text[len(prefix):]
+        text = text[len(platform_prefix):]
         if not text:
             return None, "unreadable"
     if text == "null":  # Docker prints null when the image declares no volumes
