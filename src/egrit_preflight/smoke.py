@@ -17,10 +17,28 @@ MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 # The module name is passed as an argument, never spliced into the code string.
 IMPORT_CODE = "import importlib,sys; importlib.import_module(sys.argv[1]); print('imported', sys.argv[1])"
 
+def _os_release_has_id(text, _module):
+    """Check the captured file reports one nonempty, unambiguous OS ID.
+
+    Do not execute shell syntax or turn VERSION_ID, comments or display strings
+    into an ID. This remains image-reported CPU smoke, not identity attestation.
+    """
+    lines = [line.removesuffix("\r").strip(" \t") for line in text.split("\n")]
+    # Count whitespace-prefixed or malformed ID attempts too; never discard
+    # a competing declaration simply because its assignment syntax is wrong.
+    assignments = [line for line in lines if re.match(r"ID[ \t]*=", line)]
+    if len(assignments) != 1 or not assignments[0].startswith("ID="):
+        return False
+    value = assignments[0][3:]
+    if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+        value = value[1:-1]
+    return re.fullmatch(r"[a-z0-9._-]+", value) is not None
+
+
 # name -> (argv run inside the image, check on stdout given the module, expectation). "{module}" is replaced.
 TESTS = {
     "arch": (["uname", "-m"], lambda out, m: out.strip() == "aarch64", "prints 'aarch64'"),
-    "os-release": (["cat", "/etc/os-release"], lambda out, m: "ID=" in out, "contains an ID= line"),
+    "os-release": (["cat", "/etc/os-release"], _os_release_has_id, "contains one valid ID= assignment"),
     "python-import": (["python3", "-I", "-B", "-c", IMPORT_CODE, "{module}"],
                       lambda out, m: out.strip() == f"imported {m}", "python3 imports the named module"),
 }

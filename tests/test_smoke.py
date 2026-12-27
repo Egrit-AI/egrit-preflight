@@ -101,6 +101,37 @@ class Smoke(unittest.TestCase):
                                      [["docker", "image", "inspect"]] * 2)
                     self.assertEqual(len(fake.calls), 4 if route == "linux/amd64" else 3)
 
+    def test_os_release_requires_one_real_id_assignment(self):
+        unacceptable = (
+            'VERSION_ID="22.04"\n', 'BUILD_ID=123\n', 'IMAGE_ID=ubuntu\n',
+            '# ID=ubuntu\n', 'PRETTY_NAME="Example ID=ubuntu"\n',
+            'XID=ubuntu\n', 'ID=\n', 'ID=""\n', "ID=''\n",
+            'ID="unfinished\n', 'ID=Ubuntu\n', 'ID=ubuntu desktop\n',
+            'ID=ubuntu # not a value\n', 'ID=ubuntu\nID=debian\n',
+            'ID=ubuntu\nID=ubuntu\n', 'ID=ubuntu\nID=\n',
+            'ID=ubuntu\n ID=debian\n', 'ID=ubuntu\n\tID=debian\n',
+            'ID=ubuntu\nID = debian\n',
+            'PREFIX=x\u2028ID=ubuntu\n', 'ID=ubuntu\x00\n',
+        )
+        for output in unacceptable:
+            with self.subTest(output=output):
+                res = run_smoke(PINNED, test="os-release", runner=runner(ok(output)), name="n")
+                self.assertEqual(by_id(res, "smoke.os-release")["outcome"], "FAIL")
+                self.assertTrue(res["executed"])
+                self.assertEqual(by_id(res, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
+    def test_os_release_valid_ids_keep_cpu_only_pass(self):
+        accepted = (
+            'ID=ubuntu\nVERSION_ID="22.04"\n', 'PRETTY_NAME="Debian GNU/Linux"\nID=debian',
+            'ID="alpine"\n', "ID='nixos'\r\n", 'ID=rocky-linux_9.2\n',
+            '# ID=other\nID=ubuntu\nID_LIKE=debian\n', '  ID=ubuntu\t\n',
+        )
+        for output in accepted:
+            with self.subTest(output=output):
+                res = run_smoke(PINNED, test="os-release", runner=runner(ok(output)), name="n")
+                self.assertEqual(by_id(res, "smoke.os-release")["outcome"], "PASS")
+                self.assertEqual(by_id(res, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
     def test_malformed_run_receipt_is_unknown_and_cleanup_attempted(self):
         for changes in ({"returncode": False}, {"returncode": 0.0},
                         {"not_found": True}, {"not_found": None}, {"not_found": 0},
