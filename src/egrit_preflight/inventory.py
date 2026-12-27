@@ -34,9 +34,10 @@ def _read(root, path):
 
 def _os_display_name(release):
     """Read PRETTY_NAME without treating shell quoting as observed text."""
-    for line in (release or "").splitlines():
-        if not line.startswith("PRETTY_NAME="):
-            continue
+    records = [line for line in (release or "").splitlines() if line.startswith("PRETTY_NAME=")]
+    if len(records) != 1:
+        return None
+    for line in records:
         value = line.partition("=")[2].strip()
         if value.startswith("'"):
             match = re.fullmatch(r"'([^']*)'", value)

@@ -65,6 +65,12 @@ class InventoryTests(unittest.TestCase):
                 ("ID=nixos\nPRETTY_NAME=''\n", None, "/etc/os-release", True),
                 ('ID=nixos\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
                 ('ID=nixos\nPRETTY_NAME="NixOS \\"Lab\\""\n', 'NixOS "Lab"', "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="Other fixture"\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="NixOS fixture"\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
+                ('ID=nixos\r\nPRETTY_NAME="NixOS fixture"\r\nPRETTY_NAME=\r\n', None, "/etc/os-release", True),
+                ('ID=nixos\r\nPRETTY_NAME="NixOS fixture"\r\n', "NixOS fixture", "/etc/os-release", True),
+                ('ID=nixos\n# PRETTY_NAME="ignored"\nPRETTY_NAME="NixOS fixture"\n', "NixOS fixture", "/etc/os-release", True),
             ):
                 with self.subTest(content=content):
                     if content is not None:
