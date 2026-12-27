@@ -118,6 +118,38 @@ class Image(unittest.TestCase):
         r = inspect_image(PINNED, target(software={"jetpack": "not established"}), runner=local())
         self.assertEqual(by_id(r, "target.jetpack")["outcome"], "UNKNOWN")
 
+    def test_non_text_target_versions_are_not_declarations(self):
+        # Target records are declarative JSON. Never turn numeric/container
+        # values into version strings (including embedded numeric text).
+        ref = "nvcr.io/nvidia/l4t-base:r36.4.0@" + DIGEST
+        env = ["CUDA_VERSION=12.6", "TENSORRT_VERSION=10.3"]
+        for malformed in (True, False, 36.4, 36, ["36.4.0"], {"version": "36.4.0"}):
+            with self.subTest(malformed=malformed):
+                t = target(software={"jetpack": malformed, "jetson_linux": malformed},
+                           runtimes={"cuda": malformed, "tensorrt": malformed})
+                r = inspect_image(ref, t, runner=local(env=env))
+                for cid in ("target.jetpack", "target.l4t", "runtime.cuda", "runtime.tensorrt"):
+                    with self.subTest(check=cid):
+                        self.assertEqual(by_id(r, cid)["outcome"], "UNKNOWN", cid)
+                self.assertEqual(version_tuple(malformed), ())
+
+        for malformed_cuda, malformed_trt in ((12.6, 10.3), (["12.6"], {"version": "10.3"})):
+            with self.subTest(cuda=malformed_cuda, tensorrt=malformed_trt):
+                t = target(runtimes={"cuda": malformed_cuda, "tensorrt": malformed_trt})
+                r = inspect_image(ref, t, runner=local(env=env))
+                for cid in ("runtime.cuda", "runtime.tensorrt"):
+                    with self.subTest(check=cid):
+                        self.assertEqual(by_id(r, cid)["outcome"], "UNKNOWN", cid)
+
+        t = target(software={"jetpack": "6.2", "jetson_linux": "36.4.3"},
+                   runtimes={"cuda": "12.6", "tensorrt": "10.3"})
+        r = inspect_image(ref, t, runner=local(env=env))
+        for cid in ("target.jetpack", "target.l4t"):
+            self.assertEqual(by_id(r, cid)["outcome"], "PASS", cid)
+            self.assertEqual(by_id(r, cid)["evidence"], "declared", cid)
+        for cid in ("runtime.cuda", "runtime.tensorrt"):
+            self.assertEqual(by_id(r, cid)["outcome"], "REQUIRES_HARDWARE", cid)
+
     def test_l4t_major_mismatch_fail_minor_unknown_match_declared_pass(self):
         t = target(software={"jetpack": "6.2", "jetson_linux": "36.4.3"})
         self.assertEqual(by_id(inspect_image("nvcr.io/nvidia/l4t-base:r35.4.1", t, runner=local()),

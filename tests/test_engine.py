@@ -44,3 +44,47 @@ class EngineComparison(unittest.TestCase):
             for field in ("module", "jetpack", "l4t", "tensorrt"):
                 self.assertEqual(checks["engine." + field]["outcome"], "UNKNOWN")
             self.assertEqual(checks["engine.inference"]["outcome"], "REQUIRES_HARDWARE")
+
+    def test_duplicate_keys_refused_before_hash_or_comparison(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            artifact = root / "sample.engine"
+            artifact.write_bytes(b"synthetic")
+            digest = "sha256:" + hashlib.sha256(b"synthetic").hexdigest()
+            build_path, target_path = root / "build", root / "target"
+            build = {"engine_sha256": digest, "module": "NX 16GB", "jetpack": "6.2",
+                     "l4t": "36.4.3", "tensorrt": "10.3"}
+            target = {"software": {"jetpack": "6.2", "jetson_linux": "36.4.3"},
+                      "inventory": {"facts": {"model": {"value": "NX 16GB"}}}, "runtimes": {"tensorrt": "10.3"}}
+            build_json, target_json = json.dumps(build), json.dumps(target)
+            args = ["engine", "--engine", str(artifact), "--build-record", str(build_path),
+                    "--target", str(target_path), "--strict", "--json"]
+            cases = (
+                (build_json.replace('"engine_sha256":', '"engine_sha256": "sha256:wrong", "engine_sha256":'),
+                 target_json),
+                (build_json.replace('"tensorrt":', '"tensorrt": "10.2", "tensorrt":'), target_json),
+                (build_json.replace('"tensorrt":', '"tensorrt": "10.3", "tensorrt":'), target_json),
+                (build_json, target_json.replace('"tensorrt":', '"tensorrt": "10.2", "tensorrt":')),
+                (build_json, target_json.replace('"software":', '"software": {}, "software":')),
+                (build_json, target_json.replace('"value":', '"value": "other board", "value":')),
+            )
+            for duplicate_build, duplicate_target in cases:
+                with self.subTest(build=duplicate_build, target=duplicate_target):
+                    build_path.write_text(duplicate_build)
+                    target_path.write_text(duplicate_target)
+                    out, err = io.StringIO(), io.StringIO()
+                    with patch("egrit_preflight.engine.digest", return_value=digest) as hashed:
+                        self.assertEqual(main(args, out=out, err=err), 2)
+                        hashed.assert_not_called()
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("duplicate JSON key", err.getvalue())
+            build_path.write_text(build_json)
+            target_path.write_text(target_json)
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(main(args, out=out, err=err), 0, err.getvalue())
+            checks = {c["id"]: c["outcome"] for c in json.loads(out.getvalue())["checks"]}
+            self.assertEqual(checks["engine.digest"], "PASS")
+            self.assertEqual(checks["engine.tensorrt"], "PASS")
+            self.assertEqual(checks["engine.inference"], "REQUIRES_HARDWARE")

@@ -60,18 +60,32 @@ def not_run(reason):
     return {"ran": False, "reason": reason, "file": None}
 
 
+def _valid_member_name(name):
+    """A portable member name that the paste decoder can reconstruct exactly."""
+    return (bool(NAME_RE.fullmatch(name)) and not name.endswith(".")
+            and name.split(".", 1)[0].upper() not in _DEVICE_STEMS)
+
+
 def write_bundle(directory, results, steps, env, now=None):
     """Write the bundle to a new directory. `results` maps a step name to a JSON-serialisable result.
 
     Returns (hash line value, list of paths written). Refuses an existing path.
     """
+    # Check every output filename before creating the destination or changing
+    # steps. The manifest is reserved; paste restore rejects case-folded collisions.
+    seen = {MANIFEST.lower(), SUMS.lower()}
+    for name in results:
+        if not isinstance(name, str):
+            raise ValueError(f"bad step name {name!r}")
+        filename = f"{name}.json"
+        if not _valid_member_name(filename) or filename.lower() in seen:
+            raise ValueError(f"bad or repeated step name {name!r}")
+        seen.add(filename.lower())
     directory = Path(directory)
     directory.mkdir(parents=False, exist_ok=False)
     written = [directory]
     files = {}
     for name, result in sorted(results.items()):
-        if not NAME_RE.match(name):
-            raise ValueError(f"bad step name {name!r}")
         data = (json.dumps(result, indent=2, sort_keys=True) + "\n").encode("utf-8")
         files[f"{name}.json"] = data
         steps[name] = {"ran": True, "reason": None, "file": f"{name}.json"}
@@ -160,8 +174,7 @@ def _paste_files(payload):
             raise Damaged("a paste member has a damaged name")
         name = payload[at:name_end].decode("ascii")
         key = name.lower()
-        if (not NAME_RE.fullmatch(name) or name.endswith(".") or name.split(".", 1)[0].upper() in _DEVICE_STEMS
-                or key in folded):
+        if not _valid_member_name(name) or key in folded:
             raise Damaged("the paste names a bad or repeated file")
         at = name_end + 1
         length_end = payload.find(b"\n", at, at + decimal_width + 1)
