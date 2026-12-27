@@ -109,12 +109,11 @@ def build_probe_argv(ref, name, access, volumes, *, platform="linux/arm64"):
 
 
 def _default_runtime(runner):
-    r = runner(["docker", "info", "--format", "{{.DefaultRuntime}}"], 20)
-    # Only a complete known runtime receipt can enable the separately consented
-    # default-runtime diagnostic. Padding or ill-typed capture metadata do not.
-    if (type(r.returncode) is int and r.returncode == 0
-            and r.not_found is False and r.timed_out is False and r.truncated is False
-            and isinstance(r.stdout, str)):
+    requested = ("docker", "info", "--format", "{{.DefaultRuntime}}")
+    r = runner(list(requested), 20)
+    # Only a complete known runtime receipt bound to this exact query can
+    # enable the separately consented default-runtime diagnostic.
+    if complete_command_receipt(r, requested) and r.returncode == 0:
         match = re.fullmatch(r"(runc|nvidia)(?:\r?\n)?", r.stdout)
         if match:
             return match.group(1)

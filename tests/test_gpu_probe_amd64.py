@@ -135,6 +135,81 @@ class Amd64ProbeTests(unittest.TestCase):
                 self.assertEqual(record["outcome"], "PASS")
                 self.valid(record)
 
+    def test_default_runtime_receipt_identity_and_complete_shape(self):
+        from types import SimpleNamespace
+        requested = ("docker", "info", "--format", "{{.DefaultRuntime}}")
+        mutations = ("other-command", "other-format", "empty-argv", "text-argv",
+                     "nontext-argv", "mutated-request", "missing-argv", "missing-receipt",
+                     "missing-status", "missing-flags", "missing-stderr", "bytes-stderr",
+                     "no-record", "contradictory-failure")
+        for consent in (False, True):
+            for mutation in mutations:
+                with self.subTest(consent=consent, mutation=mutation):
+                    fake = scripted()
+                    def runner(argv, timeout=30.0):
+                        observed = fake(argv, timeout)
+                        if tuple(argv) != requested:
+                            return observed
+                        if mutation == "missing-receipt":
+                            return None
+                        if mutation == "missing-status":
+                            return SimpleNamespace(argv=list(argv), stdout="nvidia")
+                        if mutation == "missing-flags":
+                            return SimpleNamespace(argv=list(argv), returncode=0, stdout="nvidia", stderr="")
+                        if mutation == "other-command":
+                            observed.argv = ["other", "info", "--format", "{{.DefaultRuntime}}"]
+                        elif mutation == "other-format":
+                            observed.argv[-1] = "{{.ServerVersion}}"
+                        elif mutation == "empty-argv":
+                            observed.argv = []
+                        elif mutation == "text-argv":
+                            observed.argv = " ".join(argv)
+                        elif mutation == "nontext-argv":
+                            observed.argv[-1] = None
+                        elif mutation == "mutated-request":
+                            argv[-1] = "{{.ServerVersion}}"
+                            observed.argv = list(argv)
+                        elif mutation == "missing-argv":
+                            del observed.argv
+                        elif mutation == "missing-stderr":
+                            observed.stderr = None
+                        elif mutation == "bytes-stderr":
+                            observed.stderr = b"bad"
+                        elif mutation == "no-record":
+                            observed.record = None
+                        elif mutation == "contradictory-failure":
+                            observed.not_found = True
+                        return observed
+                    record = probe(REF, consent=True, platform=PLATFORM,
+                                   check_default_runtime=consent, runner=runner)
+                    self.assertIsNone(record["default_runtime"])
+                    self.assertIs(record["default_runtime_consent"], consent)
+                    self.assertEqual(record["isolation_controls"]["default"]["observation"], "UNKNOWN")
+                    self.assertEqual(len(run_calls(fake)), 3)
+                    self.assertEqual(record["outcome"], "PASS")
+                    self.valid(record)
+
+    def test_explicit_default_runtime_receipt_known_and_exact_list_or_tuple(self):
+        requested = ("docker", "info", "--format", "{{.DefaultRuntime}}")
+        for runtime in ("runc", "nvidia"):
+            for sequence in (list, tuple):
+                for consent in (False, True):
+                    with self.subTest(runtime=runtime, sequence=sequence, consent=consent):
+                        fake = scripted(runtime=runtime)
+                        def runner(argv, timeout=30.0):
+                            observed = fake(argv, timeout)
+                            if tuple(argv) == requested:
+                                observed.argv = sequence(argv)
+                            return observed
+                        record = probe(REF, consent=True, platform=PLATFORM,
+                                       check_default_runtime=consent, runner=runner)
+                        self.assertEqual(record["default_runtime"], runtime)
+                        self.assertEqual(len(run_calls(fake)), 4 if consent else 3)
+                        self.assertEqual(record["isolation_controls"]["default"]["observation"],
+                                         "DRIVER_VISIBLE" if consent else "UNKNOWN")
+                        self.assertEqual(record["outcome"], "PASS")
+                        self.valid(record)
+
     def test_known_complete_default_runtime_and_separate_consent_preserved(self):
         for runtime in ("runc", "nvidia"):
             for tail in ("", "\n", "\r\n"):
