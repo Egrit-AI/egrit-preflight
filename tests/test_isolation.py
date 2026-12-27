@@ -221,7 +221,11 @@ class Cleanup(unittest.TestCase):
         target = "egrit-x"
         base = dict(returncode=0, stdout=target + "\n", stderr="", not_found=False,
                     timed_out=False, truncated=False)
-        for change in ({"returncode": False}, {"returncode": 0.0},
+        for change in ({"argv": []}, {"argv": ["docker", "rm", "-f", "another"]},
+                       {"argv": "docker rm -f egrit-x"}, {"argv": [None]},
+                       {"argv": ["docker", "rm", "-f", "another"], "returncode": 1,
+                        "stderr": "No such container: egrit-x"},
+                       {"returncode": False}, {"returncode": 0.0},
                        {"not_found": True}, {"not_found": None}, {"not_found": 0},
                        {"timed_out": True}, {"timed_out": None}, {"timed_out": 0},
                        {"truncated": True}, {"truncated": None}, {"truncated": 0},
@@ -237,7 +241,7 @@ class Cleanup(unittest.TestCase):
                        {"returncode": 1, "stderr": "Error: No such container: egrit-x", "truncated": True}):
             with self.subTest(change=change):
                 calls = []
-                result = CmdResult([], **{**base, **change})
+                result = CmdResult(**{"argv": ["docker", "rm", "-f", target], **base, **change})
                 def runner(argv, timeout):
                     calls.append((argv, timeout))
                     return result
@@ -254,10 +258,12 @@ class Cleanup(unittest.TestCase):
                 calls = []
                 def runner(argv, timeout):
                     calls.append(argv)
+                    result.argv = tuple(argv)
                     return result
                 self.assertTrue(_remove(runner, target))
                 self.assertEqual(calls, [["docker", "rm", "-f", target]])
-        receipts = iter([CmdResult([], 0, "", truncated=True), ok(target)])
+        receipts = iter([CmdResult(["docker", "rm", "-f", "another"], 0),
+                         CmdResult(["docker", "rm", "-f", target], 0, target)])
         self.assertTrue(_remove(lambda argv, timeout: next(receipts), target))
         with self.assertRaises(StopIteration):
             next(receipts)

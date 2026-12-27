@@ -233,6 +233,45 @@ class Amd64ProbeTests(unittest.TestCase):
         self.assertIn(name, result["reason"])
         self.valid(result)
 
+    def test_malformed_gpu_run_requires_owned_cleanup_receipt_or_retry(self):
+        for platform, stop in (("linux/arm64", 1), (PLATFORM, 1), (PLATFORM, 2),
+                               (PLATFORM, 3), (PLATFORM, 4)):
+            for variant in ("unrelated-success", "unrelated-absence", "mutated-request",
+                            "bound-success", "bound-absence", "retry-bound", "retry-unbound"):
+                with self.subTest(platform=platform, stop=stop, variant=variant):
+                    fake = scripted(volume=VOLUMES if platform == PLATFORM else "null")
+                    cleanup = []
+                    def runner(argv, timeout=30.0):
+                        observed = fake(argv, timeout)
+                        if argv[:2] == ["docker", "run"] and len(run_calls(fake)) == stop:
+                            return None
+                        if (argv[:2] == ["docker", "rm"] and len(run_calls(fake)) == stop):
+                            cleanup.append(list(argv))
+                            if variant == "bound-absence":
+                                return CmdResult(list(argv), 1, stderr="No such container: " + argv[-1])
+                            if variant == "bound-success" or (variant == "retry-bound" and len(cleanup) == 2):
+                                return CmdResult(tuple(argv), 0)
+                            if variant == "unrelated-absence":
+                                return CmdResult(["docker", "rm", "-f", "other"], 1,
+                                                 stderr="No such container: " + argv[-1])
+                            if variant == "mutated-request":
+                                argv[-1] = "other"
+                                return CmdResult(list(argv), 0)
+                            return CmdResult(["docker", "rm", "-f", "other"], 0)
+                        return observed
+                    result = probe(REF, consent=True, runner=runner, platform=platform,
+                                   check_default_runtime=(platform == PLATFORM))
+                    name = run_calls(fake)[-1][run_calls(fake)[-1].index("--name") + 1]
+                    removed = variant in ("bound-success", "bound-absence", "retry-bound")
+                    self.assertEqual(len(run_calls(fake)), stop)
+                    self.assertEqual(result["outcome"], "UNKNOWN")
+                    self.assertFalse(result["command_attempted"])
+                    self.assertIn("Cleanup reported removal" if removed else
+                                  "Cleanup is unresolved: docker rm -f " + name, result["reason"])
+                    self.assertEqual(cleanup, [["docker", "rm", "-f", name]] *
+                                     (1 if variant in ("bound-success", "bound-absence") else 2))
+                    self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+
     def test_unknown_platform_and_missing_consent_refuse_before_any_call(self):
         fake = FakeRunner([])
         for kwargs in ({"platform": "linux/386", "consent": True},

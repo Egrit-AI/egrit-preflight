@@ -437,17 +437,14 @@ def _post_run_digest(ref, runner):
 
 def _remove(runner, name):
     """Force-remove the container, once more if the first attempt fails. True if it is gone (or never existed)."""
+    requested = ("docker", "rm", "-f", name)
     for _ in range(2):
         try:
-            r = runner(["docker", "rm", "-f", name], 30)
+            r = runner(list(requested), 30)
         except Exception:
             continue
-        if (type(getattr(r, "returncode", None)) is not int
-                or getattr(r, "timed_out", None) is not False
-                or getattr(r, "truncated", None) is not False
-                or getattr(r, "not_found", None) is not False
-                or not isinstance(getattr(r, "stdout", None), str)
-                or not isinstance(getattr(r, "stderr", None), str)):
+        if (not complete_command_receipt(r, requested)
+                or r.timed_out or r.not_found):
             continue
         # A successful deletion or an exact daemon absence diagnostic for
         # this name may establish removal; an incomplete or unrelated
