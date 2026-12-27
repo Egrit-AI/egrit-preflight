@@ -340,11 +340,11 @@ def read_archive(stream, deadline=None, architecture="arm64"):
 
 
 def _parse_status(text, architecture):
-    """Return installed rows and whether repeated evidence fields made the database ambiguous."""
+    """Return installed rows and whether repeated evidence fields or identities made the database ambiguous."""
     package_architecture = PACKAGE_ARCHITECTURES.get(architecture)
     if package_architecture is None:
         return [], False
-    installed = []
+    installed, seen_packages = [], set()
     for stanza in re.split(r"\n\s*\n", text or ""):
         fields, seen = {}, set()
         for line in stanza.splitlines():
@@ -361,9 +361,15 @@ def _parse_status(text, architecture):
                 seen.add(folded)
             fields.setdefault(key, value.strip())
         name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
-        if (name and version and fields.get("Architecture") == package_architecture
-                and INSTALLED_RE.fullmatch(status) and PACKAGE_RE.fullmatch(name)
-                and VERSION_RE.fullmatch(version)):
+        if not (name and fields.get("Architecture") == package_architecture and PACKAGE_RE.fullmatch(name)):
+            continue
+        # Each package/architecture identity has one stanza in a coherent status database.
+        # Detect repeats before filtering installed rows: a removed or incomplete duplicate
+        # cannot silently disappear and turn conflicting evidence into an installed receipt.
+        if name in seen_packages:
+            return [], True
+        seen_packages.add(name)
+        if version and INSTALLED_RE.fullmatch(status) and VERSION_RE.fullmatch(version):
             installed.append((name, version))
     return installed, False
 
@@ -390,7 +396,7 @@ def runtime_versions(text, paths, architecture="arm64"):
     installed, ambiguous = _parse_status(text, architecture)
     if ambiguous:
         return {key: {"value": None, "packages": [], "database": paths,
-                      "reason": "the image's package database repeats a package evidence field",
+                      "reason": "the image's package database repeats a package evidence field or package identity",
                       "reason_code": "database_unreadable"} for key in RECOGNISED}
     out = {}
     for key, (pattern, shape) in RECOGNISED.items():
