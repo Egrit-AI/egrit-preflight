@@ -294,17 +294,24 @@ class DuplicateStatusFields(unittest.TestCase):
         removed = dpkg_status(("cuda-cudart-12-6", "12.6.99-1", "deinstall ok config-files"))
         changed = dpkg_status(("cuda-cudart-12-6", "12.6.99-1"))
         incomplete = installed.replace(b"Version: 12.6.68-1\n", b"")
+        folded = removed.replace(b"Package:", b"pAcKaGe:").replace(b"Architecture:", b"aRcHiTeCtUrE:")
         for first, second in ((installed, removed), (removed, installed), (installed, installed),
-                              (installed, changed), (installed, incomplete)):
+                              (installed, changed), (installed, incomplete), (installed, folded),
+                              (folded, installed)):
             for architecture in ("arm64", "amd64"):
                 with self.subTest(first=first, second=second, arch=architecture):
-                    text = (first + b"\n" + second).decode().replace("Architecture: arm64",
-                                                                    "Architecture: " + architecture)
+                    text = (first + b"\n" + second).decode().replace(
+                        "Architecture: arm64", "Architecture: " + architecture).replace(
+                        "aRcHiTeCtUrE: arm64", "aRcHiTeCtUrE: " + architecture)
                     self.assertEqual(parse_status(text, architecture), [])
                     versions = runtime_versions(text, ["/var/lib/dpkg/status"], architecture)
                     for entry in versions.values():
                         self.assertIsNone(entry["value"])
                         self.assertEqual(entry["reason_code"], "database_unreadable")
+        # Noncanonical headers alone still do not promote an installed observation.
+        folded_installed = installed.replace(b"Package:", b"pAcKaGe:").replace(
+            b"Architecture:", b"aRcHiTeCtUrE:")
+        self.assertEqual(parse_status(folded_installed.decode()), [])
         # Same package name but a different architecture is not a duplicate identity.
         foreign = removed.replace(b"Architecture: arm64", b"Architecture: amd64")
         text = (installed + b"\n" + foreign).decode()

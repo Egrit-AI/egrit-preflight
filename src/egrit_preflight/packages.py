@@ -346,7 +346,7 @@ def _parse_status(text, architecture):
         return [], False
     installed, seen_packages = [], set()
     for stanza in re.split(r"\n\s*\n", text or ""):
-        fields, seen = {}, set()
+        fields, seen = {}, {}
         for line in stanza.splitlines():
             if line[:1] in (" ", "\t") or ":" not in line:
                 continue
@@ -358,18 +358,21 @@ def _parse_status(text, architecture):
             if folded in {"package", "version", "status", "architecture"}:
                 if folded in seen:
                     return [], True
-                seen.add(folded)
+                seen[folded] = value.strip()
             fields.setdefault(key, value.strip())
-        name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
-        if not (name and fields.get("Architecture") == package_architecture and PACKAGE_RE.fullmatch(name)):
-            continue
         # Each package/architecture identity has one stanza in a coherent status database.
-        # Detect repeats before filtering installed rows: a removed or incomplete duplicate
-        # cannot silently disappear and turn conflicting evidence into an installed receipt.
-        if name in seen_packages:
-            return [], True
-        seen_packages.add(name)
-        if version and INSTALLED_RE.fullmatch(status) and VERSION_RE.fullmatch(version):
+        # Include case variants when detecting repeats, but retain the existing canonical
+        # header requirement for a positive installed observation.
+        identity = seen.get("package")
+        if identity and seen.get("architecture") == package_architecture and PACKAGE_RE.fullmatch(identity):
+            # Detect repeats before filtering installed rows, including removed or incomplete ones.
+            if identity in seen_packages:
+                return [], True
+            seen_packages.add(identity)
+        name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
+        if (name and version and fields.get("Architecture") == package_architecture
+                and INSTALLED_RE.fullmatch(status) and PACKAGE_RE.fullmatch(name)
+                and VERSION_RE.fullmatch(version)):
             installed.append((name, version))
     return installed, False
 
