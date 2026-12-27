@@ -11,7 +11,7 @@ import uuid
 from . import host as hostmod
 from . import outcomes as o
 from . import safe
-from .image import DIGEST_RE, valid_reference
+from .image import DIGEST_RE, repo_name, valid_reference
 from .runner import run as default_run
 
 MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -345,15 +345,51 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
                               command=r.record(), evidence=o.OBSERVED))
 
     if res["digest"] is None and res["executed"]:
-        d = runner(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref], 15)
-        if d.returncode == 0 and "@sha256:" in d.stdout:
-            res["digest"] = d.stdout.strip().split("@")[1]
+        res["digest"] = _post_run_digest(ref, runner)
     checks.append(o.check(
         "jetson.gpu", o.REQUIRES_HARDWARE,
         "A passing ARM64 CPU test is not evidence of NVIDIA CUDA, TensorRT or Jetson GPU compatibility.",
         detail="No GPU, device node or NVIDIA runtime was used.",
         available_when=o.WHEN_GPU_PROBE if hostmod.jetson_release_readable() else None))
     return res
+
+
+def _familiar_repository(ref):
+    """Normalize Docker Hub familiar names, without aliasing other registries."""
+    name = repo_name(ref)
+    first, slash, path = name.partition("/")
+    if slash and ("." in first or ":" in first or first == "localhost"):
+        if first not in ("docker.io", "index.docker.io"):
+            return name
+    else:
+        path = name
+    if "/" not in path:
+        path = "library/" + path
+    return "docker.io/" + path
+
+
+def _post_run_digest(ref, runner):
+    """A mutable tag lookup is advisory only; never a run-time identity proof."""
+    requested = ("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref)
+    d = runner(list(requested), 15)
+    if (type(getattr(d, "returncode", None)) is not int or d.returncode != 0
+            or any(getattr(d, flag, None) is not False for flag in ("not_found", "timed_out", "truncated"))
+            or not isinstance(getattr(d, "stdout", None), str)
+            or not isinstance(getattr(d, "stderr", None), str)
+            or not isinstance(getattr(d, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in d.argv)
+            or tuple(d.argv) != requested):
+        return None
+    value = d.stdout[:-2] if d.stdout.endswith("\r\n") else d.stdout.removesuffix("\n")
+    if not valid_reference(value):
+        return None
+    digest = DIGEST_RE.search(value)
+    if not digest:
+        return None
+    repository = value[:digest.start()]
+    if repo_name(repository) != repository or _familiar_repository(repository) != _familiar_repository(ref):
+        return None
+    return digest.group(1)
 
 
 def _remove(runner, name):

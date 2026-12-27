@@ -227,6 +227,56 @@ class Smoke(unittest.TestCase):
         self.assertEqual(by_id(r, "smoke.arch")["outcome"], "PASS")
         self.assertEqual(r["digest"], DIGEST, "digest is recorded after the run")
 
+    def test_mutable_digest_receipt_requires_typed_bound_single_same_repo_digest(self):
+        ref = "ubuntu:24.04"
+        requested = ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref]
+        positive = "ubuntu@" + DIGEST
+        invalid = (
+            {"stdout": "ubuntu@sha256:bad"}, {"stdout": "ubuntu@" + DIGEST + " trailing"},
+            {"stdout": "ubuntu@" + DIGEST + "\nother@" + DIGEST},
+            {"stdout": "other@" + DIGEST}, {"stdout": "ubuntu:tag@" + DIGEST},
+            {"stdout": "ubuntu@other@" + DIGEST}, {"stdout": " " + positive},
+            {"stdout": positive + "\n\n"}, {"stdout": positive + "\r"}, {"stdout": None}, {"stdout": positive.encode()},
+            {"returncode": False}, {"returncode": 0.0}, {"returncode": 1},
+            {"not_found": True}, {"not_found": None}, {"timed_out": True},
+            {"timed_out": 0}, {"truncated": True}, {"truncated": None},
+            {"stderr": None}, {"argv": []}, {"argv": ["docker", "info"]},
+        )
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                fake = runner(ok("aarch64\n"))
+                def scripted(argv, timeout):
+                    if argv == requested:
+                        fake.calls.append(list(argv))
+                        return CmdResult(**{"argv": list(argv), "returncode": 0,
+                                            "stdout": positive, **changes})
+                    return fake(argv, timeout)
+                result = run_smoke(ref, allow_mutable=True, runner=scripted, name="n")
+                self.assertIsNone(result["digest"])
+                self.assertEqual(by_id(result, "reference.pinned")["outcome"], "UNKNOWN")
+                self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+                self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
+    def test_mutable_digest_receipt_accepts_familiar_and_exact_registry_names(self):
+        for ref, repo in (("ubuntu:24.04", "ubuntu"), ("ubuntu", "docker.io/library/ubuntu"),
+                          ("library/ubuntu:24.04", "index.docker.io/library/ubuntu"),
+                          ("docker.io/team/image:tag", "team/image"),
+                          ("localhost:5000/org/image:tag", "localhost:5000/org/image"),
+                          ("nvcr.io/nvidia/l4t:tag", "nvcr.io/nvidia/l4t")):
+            for ending in ("", "\n", "\r\n"):
+                with self.subTest(ref=ref, repo=repo, ending=ending):
+                    fake = runner(ok("aarch64\n"))
+                    request = ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref]
+                    def scripted(argv, timeout):
+                        if argv == request:
+                            fake.calls.append(list(argv))
+                            return CmdResult(tuple(argv), 0, repo + "@" + DIGEST + ending)
+                        return fake(argv, timeout)
+                    result = run_smoke(ref, allow_mutable=True, runner=scripted, name="n")
+                    self.assertEqual(result["digest"], DIGEST)
+                    self.assertEqual(by_id(result, "reference.pinned")["outcome"], "UNKNOWN")
+                    self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+
     def test_invalid_reference_and_unknown_test(self):
         fake = runner(ok())
         self.assertEqual(run_smoke("--privileged", runner=fake)["checks"][0]["outcome"], "FAIL")
