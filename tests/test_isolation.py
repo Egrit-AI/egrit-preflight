@@ -97,10 +97,49 @@ class Volumes(unittest.TestCase):
         fake = FakeRunner([inspect_rule(volumes=text)])
         return declared_volumes(PINNED, fake), fake
 
-    def test_none_and_empty_mean_no_volumes(self):
-        for text in ("null", "{}", ""):
+    def test_explicit_null_and_empty_map_mean_no_volumes(self):
+        for text in ("null", "{}"):
             (v, why), _ = self.vols(text)
             self.assertEqual((v, why), ([], None), text)
+
+    def test_volume_inspect_requires_complete_typed_receipts(self):
+        for platform in ("linux/arm64", "linux/amd64"):
+            prefix = '"linux" "amd64" ' if platform == "linux/amd64" else ""
+            output = prefix + '{"/data":{}}'
+            for changes in ({}, {"returncode": False}, {"returncode": 0.0},
+                            {"not_found": True}, {"not_found": None}, {"not_found": 0},
+                            {"timed_out": True}, {"timed_out": None}, {"timed_out": 0},
+                            {"truncated": True}, {"truncated": None}, {"truncated": 0},
+                            {"stdout": None}, {"stdout": output.encode()}, {"stderr": None},
+                            {"stderr": b"bad"}, {"stdout": prefix}, {"stdout": prefix + "  "}):
+                with self.subTest(platform=platform, changes=changes):
+                    result = CmdResult([], **{"returncode": 0, "stdout": output, **changes})
+                    calls = []
+                    def runner(argv, timeout):
+                        calls.append(list(argv))
+                        return result
+                    expected = (None, "unreadable") if changes else (["/data"], None)
+                    self.assertEqual(declared_volumes(PINNED, runner, platform=platform), expected)
+                    self.assertEqual(len(calls), 1)
+
+    def test_arm64_smoke_refuses_incomplete_volume_receipt_before_run(self):
+        for result in (CmdResult([], 0, "null", truncated=True),
+                       CmdResult([], 0, "null", timed_out=True),
+                       CmdResult([], 0, "null", not_found=True),
+                       CmdResult([], False, "null"), ok("")):
+            with self.subTest(result=result):
+                calls = []
+                def runner(argv, timeout):
+                    calls.append(list(argv))
+                    if argv[:2] == ["docker", "info"]:
+                        return ok("27.0.1")
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return result
+                    return ok("aarch64")
+                r = run_smoke(PINNED, runner=runner, name="n")
+                self.assertEqual(by_id(r, "smoke.volumes")["outcome"], "UNKNOWN")
+                self.assertFalse(r["executed"])
+                self.assertFalse(any(c[:2] == ["docker", "run"] for c in calls))
 
     def test_declared_paths_are_returned_sorted_and_normalised(self):
         (v, why), _ = self.vols('{"/var/cache/x/":{},"/data":{},"/data/":{}}')
