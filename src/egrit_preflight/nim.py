@@ -1,5 +1,6 @@
 """Static NIM candidate assessment. Inputs are declarations; no container is run."""
 
+import ipaddress
 import re
 from datetime import date
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ ASSESSMENT_FORMAT = "egrit-preflight.nim-assessment/1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 MAX_EXACT_JSON_INTEGER = (1 << 53) - 1
+HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 
 def _version(value):
@@ -28,6 +30,28 @@ def _text(value, name):
     return value
 
 
+def _source_authority(authority):
+    """Accept DNS/IDNA names and bracketed IPv6, with an optional numeric port."""
+    if authority.startswith("["):
+        match = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\](?::([0-9]+))?", authority)
+        if not match:
+            return False
+        ipaddress.IPv6Address(match.group(1))
+    else:
+        match = re.fullmatch(r"([^:\[\]@%]+)(?::([0-9]+))?", authority)
+        if not match:
+            return False
+        # IDNA conversion is local only. No percent-encoded authority, empty labels,
+        # or punctuation that urlsplit alone may accept as a hostname.
+        host = match.group(1).encode("idna").decode("ascii")
+        if host.endswith("."):
+            host = host[:-1]
+        if len(host) > 253 or not all(HOST_LABEL.fullmatch(label) for label in host.split(".")):
+            return False
+    port = match.group(2)
+    return port is None or 1 <= int(port) <= 65535
+
+
 def _source_url(value):
     """Validate a declared reference; this does not fetch or authenticate it."""
     _text(value, "source_url")
@@ -36,10 +60,9 @@ def _source_url(value):
         raise ValueError("expected an https source_url")
     try:
         parsed = urlsplit(value)
-        port = parsed.port
-        if (not parsed.hostname or parsed.username is not None or parsed.password is not None or port == 0):
+        if not _source_authority(parsed.netloc):
             raise ValueError
-    except ValueError:
+    except (ValueError, UnicodeError):
         raise ValueError("expected an https source_url") from None
 
 

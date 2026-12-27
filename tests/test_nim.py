@@ -161,6 +161,27 @@ class NimCompatibility(unittest.TestCase):
         self.assertFalse(result["hardware_verified"])
         self.assertEqual({c["evidence"] for c in result["checks"]}, {"declared"})
 
+    def test_candidate_source_requires_a_valid_host_authority(self):
+        for bad in ("https://foo|bar.invalid/", "https://%zz.invalid/", "https://foo<bar.invalid/",
+                    "https://example.invalid:", "https://foo%2ebar.invalid/", "https://.invalid/",
+                    "https://foo..invalid/", "https://-foo.invalid/", "https://foo-.invalid/",
+                    "https://foo_bar.invalid/", "https://foo.invalid../", "https://" + "x" * 64 + ".invalid/",
+                    "https://[2001:db8::1]suffix/", "https://[2001:db8::1]:/",
+                    "https://[2001:db8::1]:65536/", "https://[192.0.2.1]/",
+                    "https://[fe80::1%25eth0]/", "https://[not-ipv6]/"):
+            with self.subTest(source=bad), self.assertRaisesRegex(ValueError, "source_url"):
+                assess(candidate(source_url=bad), target())
+        for source in ("https://example.invalid/docs?version=1#section",
+                       "https://example.invalid:443/", "https://example.invalid./",
+                       "https://192.0.2.1/", "https://[2001:db8::1]/",
+                       "https://[2001:db8::1]:8443/", "https://例え.テスト/",
+                       "https://xn--r8jz45g.xn--zckzah/", "https://例え.テスト:443/path"):
+            with self.subTest(source=source):
+                result = assess(candidate(source_url=source), target())
+                self.assertEqual(result["decision"], "static-candidate")
+                self.assertFalse(result["hardware_verified"])
+                self.assertEqual({c["evidence"] for c in result["checks"]}, {"declared"})
+
     def test_candidate_contract_is_closed(self):
         value = candidate(); value["extra"] = True
         with self.assertRaisesRegex(ValueError, "unexpected NIM candidate fields"):
