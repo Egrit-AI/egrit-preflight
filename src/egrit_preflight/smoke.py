@@ -207,6 +207,25 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     except BaseException:
         _remove(runner, name)  # Ctrl-C or an internal error must not leave the container running
         raise
+    # An incoherent result cannot establish execution or a test verdict.
+    # Do not record malformed streams/argv, and make the same bounded
+    # cleanup attempt as on an internal error.
+    if (type(getattr(r, "returncode", None)) is not int
+            or any(type(getattr(r, key, None)) is not bool
+                   for key in ("not_found", "timed_out", "truncated"))
+            or not isinstance(getattr(r, "stdout", None), str)
+            or not isinstance(getattr(r, "stderr", None), str)
+            or not isinstance(getattr(r, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in r.argv)
+            or not callable(getattr(r, "record", None))
+            or (r.not_found and (r.returncode != 127 or r.timed_out or r.truncated))
+            or (r.timed_out and r.returncode != 124)):
+        gone = _remove(runner, name)
+        checks.append(o.check(cid, o.UNKNOWN, "The Docker run receipt was malformed; execution is unverified. "
+                              + ("Cleanup reported removal." if gone else
+                                 f"Cleanup is unresolved: docker rm -f {name}")))
+        return res
+
     # Docker reserves status 125 for runner errors. It cannot witness the image command.
     launch_unverified = r.returncode == 125 and not r.timed_out
     res["executed"] = not r.not_found and not launch_unverified
@@ -240,6 +259,9 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     elif r.returncode != 0:
         checks.append(o.check(cid, o.FAIL, f"Test command exited with status {r.returncode}.",
                               detail=_tail(r.stderr), command=r.record(), evidence=o.OBSERVED))
+    elif r.truncated:
+        checks.append(o.check(cid, o.UNKNOWN, "The command completed but its output was truncated; "
+                                           "the test expectation is unverified.", command=r.record()))
     elif not TESTS[test][1](r.stdout, module):
         checks.append(o.check(cid, o.FAIL, f"Output did not meet the expectation ({expect_desc}).",
                               detail=r.stdout.strip()[-300:], command=r.record(), evidence=o.OBSERVED))

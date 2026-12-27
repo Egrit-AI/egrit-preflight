@@ -23,6 +23,51 @@ class Smoke(unittest.TestCase):
         self.assertEqual(by_id(r, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
         self.assertTrue(r["executed"])
 
+    def test_malformed_run_receipt_is_unknown_and_cleanup_attempted(self):
+        for changes in ({"returncode": False}, {"returncode": 0.0},
+                        {"not_found": True}, {"not_found": None}, {"not_found": 0},
+                        {"timed_out": True}, {"timed_out": None}, {"timed_out": 0},
+                        {"truncated": None}, {"truncated": 0},
+                        {"stdout": None}, {"stdout": b"aarch64"},
+                        {"stderr": None}, {"stderr": b""}, {"argv": None}):
+            with self.subTest(changes=changes):
+                calls = []
+                receipt = CmdResult(**{"argv": [], "returncode": 0, "stdout": "aarch64\n", **changes})
+                def scripted(argv, timeout):
+                    calls.append(list(argv))
+                    if argv[:2] == ["docker", "info"]:
+                        return ok("27.0.1")
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return ok("null")
+                    if argv[:2] == ["docker", "run"]:
+                        return receipt
+                    if argv[:2] == ["docker", "rm"]:
+                        return ok()
+                    self.fail("unexpected request")
+                result = run_smoke(PINNED, runner=scripted, name="n")
+                self.assertEqual(by_id(result, "smoke.arch")["outcome"], "UNKNOWN")
+                self.assertFalse(result["executed"])
+                self.assertIn(["docker", "rm", "-f", "n"], calls)
+                self.assertNotIn("command", result)
+
+    def test_truncated_success_is_unknown_not_pass(self):
+        calls = []
+        def scripted(argv, timeout):
+            calls.append(list(argv))
+            if argv[:2] == ["docker", "info"]:
+                return ok("27.0.1")
+            if argv[:3] == ["docker", "image", "inspect"]:
+                return ok("null")
+            if argv[:2] == ["docker", "run"]:
+                return CmdResult(list(argv), 0, "aarch64\n", truncated=True)
+            self.fail("unexpected request")
+        result = run_smoke(PINNED, runner=scripted, name="n")
+        check = by_id(result, "smoke.arch")
+        self.assertEqual(check["outcome"], "UNKNOWN")
+        self.assertTrue(result["executed"])
+        self.assertTrue(result["command"]["output_truncated"])
+        self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
+
     def test_wrong_output_fails(self):
         r = run_smoke(PINNED, runner=runner(ok("x86_64\n")), name="n")
         self.assertEqual(by_id(r, "smoke.arch")["outcome"], "FAIL")
