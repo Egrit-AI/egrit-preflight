@@ -67,9 +67,10 @@ def read_driver_version(root, live):
     # An interface capture has printable ASCII, tabs and real line endings.
     # Do not promote a version after a synthetic control-character line break
     # or hide malformed bytes in the unused build-information suffix.
-    lines = [line for line in capture.split("\n") if line.startswith("NVRM version:")]
+    lines = capture.split("\n")
     well_formed = all(c in "\n\t" or " " <= c <= "~" for c in capture)
-    match = DRIVER_LINE.fullmatch(lines[0]) if well_formed and len(lines) == 1 else None
+    another_version = any(line.lstrip(" \t").startswith("NVRM version:") for line in lines[1:])
+    match = DRIVER_LINE.fullmatch(lines[0]) if well_formed and not another_version else None
     if not match:
         return _layer(None, "observed", basis, source, "no single recognised NVRM version line")
     if not live:

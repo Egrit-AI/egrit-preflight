@@ -340,13 +340,13 @@ def read_archive(stream, deadline=None, architecture="arm64"):
 
 
 def _parse_status(text, architecture):
-    """Return installed rows and whether repeated evidence fields made the database ambiguous."""
+    """Return installed rows and whether repeated evidence fields or identities made the database ambiguous."""
     package_architecture = PACKAGE_ARCHITECTURES.get(architecture)
     if package_architecture is None:
         return [], False
-    installed = []
+    installed, seen_packages = [], set()
     for stanza in re.split(r"\n\s*\n", text or ""):
-        fields, seen = {}, set()
+        fields, seen = {}, {}
         for line in stanza.splitlines():
             if line[:1] in (" ", "\t") or ":" not in line:
                 continue
@@ -358,8 +358,17 @@ def _parse_status(text, architecture):
             if folded in {"package", "version", "status", "architecture"}:
                 if folded in seen:
                     return [], True
-                seen.add(folded)
+                seen[folded] = value.strip()
             fields.setdefault(key, value.strip())
+        # Each package/architecture identity has one stanza in a coherent status database.
+        # Include case variants when detecting repeats, but retain the existing canonical
+        # header requirement for a positive installed observation.
+        identity = seen.get("package")
+        if identity and seen.get("architecture") == package_architecture and PACKAGE_RE.fullmatch(identity):
+            # Detect repeats before filtering installed rows, including removed or incomplete ones.
+            if identity in seen_packages:
+                return [], True
+            seen_packages.add(identity)
         name, version, status = fields.get("Package"), fields.get("Version"), fields.get("Status", "")
         if (name and version and fields.get("Architecture") == package_architecture
                 and INSTALLED_RE.fullmatch(status) and PACKAGE_RE.fullmatch(name)
@@ -390,7 +399,7 @@ def runtime_versions(text, paths, architecture="arm64"):
     installed, ambiguous = _parse_status(text, architecture)
     if ambiguous:
         return {key: {"value": None, "packages": [], "database": paths,
-                      "reason": "the image's package database repeats a package evidence field",
+                      "reason": "the image's package database repeats a package evidence field or package identity",
                       "reason_code": "database_unreadable"} for key in RECOGNISED}
     out = {}
     for key, (pattern, shape) in RECOGNISED.items():

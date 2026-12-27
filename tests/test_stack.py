@@ -131,6 +131,23 @@ class StackEvidenceTests(unittest.TestCase):
                 self.assertEqual(driver["evidence"], "none")
                 self.assertTrue(driver["reason"])
 
+    def test_driver_version_must_be_first_and_unambiguous(self):
+        # An unrelated first line or a hidden second version is not the RM driver's first-line receipt.
+        for data in ("other receipt\n" + LEGACY_RM,
+                     "\n" + LEGACY_RM,
+                     "GCC version: gcc version 13.2\n" + OPEN_RM,
+                     LEGACY_RM + " " + OPEN_RM):
+            for live in (True, False):
+                with self.subTest(data=data, live=live), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    path = root / "proc/driver/nvidia/version"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(data)
+                    driver = read_driver_version(root, live=live)
+                    self.assertIsNone(driver["value"])
+                    self.assertEqual(driver["evidence"], "none")
+                    self.assertTrue(driver["reason"])
+
     def test_driver_capture_recognizes_lf_crlf_and_single_line(self):
         valid = LEGACY_RM.rstrip("\n").encode("ascii")
         for data in (valid, valid + b"\n", valid + b"\r\nGCC version:  13.2\r\n"):
