@@ -112,6 +112,10 @@ class Smoke(unittest.TestCase):
             'ID=ubuntu\n ID=debian\n', 'ID=ubuntu\n\tID=debian\n',
             'ID=ubuntu\nID = debian\n',
             'PREFIX=x\u2028ID=ubuntu\n', 'ID=ubuntu\x00\n',
+            'PRETTY_NAME="Example\nID=ubuntu\nexample"\n',
+            "NAME='Example\nID=ubuntu\nexample'\n",
+            'PRETTY_NAME=Example\\\nID=ubuntu\n',
+            'NAME="x"\\\nID=ubuntu\n', 'ID=ubuntu\nID\u000b=debian\n',
         )
         for output in unacceptable:
             with self.subTest(output=output):
@@ -125,6 +129,9 @@ class Smoke(unittest.TestCase):
             'ID=ubuntu\nVERSION_ID="22.04"\n', 'PRETTY_NAME="Debian GNU/Linux"\nID=debian',
             'ID="alpine"\n', "ID='nixos'\r\n", 'ID=rocky-linux_9.2\n',
             '# ID=other\nID=ubuntu\nID_LIKE=debian\n', '  ID=ubuntu\t\n',
+            'PRETTY_NAME="Example \\"quoted\\" OS"\nID=ubuntu\n',
+            "NAME='User friendly OS'\nID=ubuntu\n",
+            '# unmatched " quote in comment\nID=ubuntu\n',
         )
         for output in accepted:
             with self.subTest(output=output):
