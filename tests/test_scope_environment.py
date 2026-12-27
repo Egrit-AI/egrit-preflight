@@ -54,6 +54,47 @@ class EnvironmentIdTests(unittest.TestCase):
         self.assertEqual(env["kind"], "host")
         self.assertIn("does not authenticate", env["note"])
 
+    def test_malformed_start_receipts_do_not_supply_an_environment_time(self):
+        cases = (
+            ("btime  ", 5000, 100),
+            ("btime 1796380000 extra", 5000, 100),
+            ("btime 1796380000\nbtime 1796380001", 5000, 100),
+            ("btime 1796380000\nbtime 1796380000", 5000, 100),
+            ("btime -1", 5000, 100),
+            ("btime 99999999999999999999999", 5000, 100),
+            ("btime 1796380000", -5000, 100),
+            ("btime 1796380000", "+5000", 100),
+            ("btime 1796380000", "99999999999999999999999", 100),
+            ("btime 1796380000", 5000, 0),
+        )
+        for boot_row, ticks, clock_ticks in cases:
+            with self.subTest(boot_row=boot_row, ticks=ticks, clock_ticks=clock_ticks), \
+                    tempfile.TemporaryDirectory() as d:
+                files = proc(ticks=ticks)
+                files["proc/stat"] = "cpu  1 2 3 4\n" + boot_row + "\n"
+                env = envid.environment(root_with(Path(d), files), hostname="synthetic", clock_ticks=clock_ticks)
+                self.assertIsNone(env["started_at"])
+                self.assertIsNone(env["started_at_source"])
+                self.assertEqual(env["id_inputs"], ["hostname", "boot_id"])
+
+    def test_large_proc_stat_is_read_whole_or_not_used(self):
+        prefix = "cpu  1 2 3 4\n"
+        # Place the number across the old 4 KiB read boundary.
+        padding = "x" * (4090 - len(prefix)) + "\n"
+        data = prefix + padding + "btime 1796380000\n"
+        for stat_text, expected in ((data, "2026-12-04T10:27:30Z"),
+                                    ("btime 1796380000\n" + "x" * (1024 * 1024), None)):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as d:
+                files = proc()
+                files["proc/stat"] = stat_text
+                env = envid.environment(root_with(Path(d), files), hostname="synthetic", clock_ticks=100)
+                self.assertEqual(env["started_at"], expected)
+
+    def test_nonintegral_ticks_are_rounded_down_without_claiming_extra_precision(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = envid.environment(root_with(Path(d), proc(ticks=5099)), hostname="synthetic", clock_ticks=100)
+        self.assertEqual(env["started_at"], "2026-12-04T10:27:30Z")
+
     def test_nothing_readable_gives_no_id(self):
         with tempfile.TemporaryDirectory() as d:
             env = envid.environment(Path(d), hostname="")

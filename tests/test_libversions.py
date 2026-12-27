@@ -115,6 +115,25 @@ class LibraryVersionTests(Planted):
                 self.assertEqual(fact["source"], f"CUDA version file /usr/local/cuda/{name}")
                 path.unlink()
 
+    def test_cuda_json_with_repeated_keys_is_not_a_version_receipt(self):
+        for data in (
+            '{"cuda":{"version":"11.8"},"cuda":{"version":"12.6"}}',
+            '{"cuda_cudart":{"version":"11.8"},"cuda_cudart":{"version":"12.6"}}',
+            '{"cuda":{"version":"11.8","version":"12.6"}}',
+            '{"cuda_cudart":{"version":"12.6","version":"12.6"}}',
+            '{"cuda":{"version":"12.6"},"other":{"version":"1.0","version":"2.0"}}',
+        ):
+            with self.subTest(data=data):
+                path = self.plant("usr/local/cuda/version.json", data)
+                self.unknown("cuda", "could not be read as one")
+                path.unlink()
+
+    def test_malformed_cuda_json_does_not_promote_a_text_receipt(self):
+        self.plant("usr/local/cuda/version.json",
+                   '{"cuda":{"version":"11.8","version":"12.6"}}')
+        self.plant("usr/local/cuda/version.txt", "CUDA Version 12.6")
+        self.unknown("cuda", "could not be read as one")
+
     def test_unusable_cuda_version_files_are_unknown(self):
         for name, data in (("version.txt", "CUDA Version twelve"), ("version.txt", "CUDA Version 12.6.68\nextra"),
                            ("version.txt", b"\xff\xfe"), ("version.txt", "CUDA Version 12.6.68" + " " * 5000),

@@ -36,20 +36,33 @@ def _read_text(root, path):
         return None
 
 
+def _namespace_sysctl(root, path):
+    """Read one bounded ASCII decimal receipt; distinguish absent and unusable."""
+    try:
+        raw = safe.read_small_file(Path(root) / path.lstrip("/"), limit=64)
+    except FileNotFoundError:
+        return "absent", None
+    except OSError:
+        return "unusable", None
+    if not re.fullmatch(rb"(?:0|[1-9][0-9]{0,19})(?:\r?\n)?", raw):
+        return "unusable", None
+    value = int(raw)
+    return ("known", value) if value < 2**64 else ("unusable", None)
+
+
 def _user_namespaces(root):
     """'allowed', 'not allowed' or None, from the two sysctls; no namespace is created."""
-    limit = _read_text(root, "/proc/sys/user/max_user_namespaces")
-    clone = _read_text(root, "/proc/sys/kernel/unprivileged_userns_clone")
-    if limit is None:
+    state, limit = _namespace_sysctl(root, "/proc/sys/user/max_user_namespaces")
+    if state != "known":
         return None
-    try:
-        if int(limit.strip()) <= 0:
-            return "not allowed"
-    except ValueError:
-        return None
-    if clone is not None and clone.strip() == "0":
+    if limit == 0:
         return "not allowed"
-    return "allowed"
+    clone_state, clone = _namespace_sysctl(root, "/proc/sys/kernel/unprivileged_userns_clone")
+    if clone_state == "absent":
+        return "allowed"  # This additional switch is not exposed by every kernel.
+    if clone_state != "known" or clone not in (0, 1):
+        return None
+    return "allowed" if clone == 1 else "not allowed"
 
 
 def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_path=os.stat):

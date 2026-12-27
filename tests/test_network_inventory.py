@@ -28,6 +28,38 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual([v["http_status"] for v in fact["value"].values()], [200, 403, None, None])
         self.assertNotIn("private error", str(fact))
 
+    def test_only_complete_exact_https_status_receipts_are_observed(self):
+        bad_receipts = (
+            CmdResult([], 0, "200\n", not_found=True),
+            CmdResult([], False, "200\n"),
+            CmdResult([], 0.0, "200\n"),
+            CmdResult([], 0, "200\n", timed_out=None),
+            CmdResult([], 0, "200\n", truncated=None),
+            CmdResult([], 0, "200\n", not_found=0),
+            CmdResult([], 0, " 200\n"),
+            CmdResult([], 0, "200 \n"),
+            CmdResult([], 0, "200\v"),
+            CmdResult([], 0, "\n200\n"),
+            CmdResult([], 0, "200\n\n"),
+            CmdResult([], 0, None),
+            CmdResult([], 0, b"200\n"),
+            CmdResult([], 0, "200\n", truncated=True),
+            CmdResult([], 124, "200\n", timed_out=True),
+        )
+        for receipt in bad_receipts:
+            with self.subTest(receipt=receipt):
+                fact = check_network_hosts(lambda argv, timeout: receipt)
+                self.assertEqual(set(fact["value"]), set(HOSTS))
+                for finding in fact["value"].values():
+                    self.assertIsNone(finding["http_status"])
+                    reason = "request timed out" if receipt.timed_out is True else "HTTPS response not established"
+                    self.assertEqual(finding["reason"], reason)
+
+        for stdout, expected in (("200", 200), ("403\n", 403), ("503\r\n", 503)):
+            with self.subTest(stdout=stdout):
+                result = check_network_hosts(lambda argv, timeout: CmdResult(argv, 0, stdout))
+                self.assertEqual([v["http_status"] for v in result["value"].values()], [expected] * len(HOSTS))
+
     def test_inventory_default_never_invokes_probe(self):
         with ContainerCase() as root, patch("egrit_preflight.inventory.check_network_hosts") as probe:
             facts = collect_inventory(FakeRunner([]), root, context_hooks=hooks_2026_12_04())["inventory"]["facts"]
