@@ -117,10 +117,72 @@ class Volumes(unittest.TestCase):
                     calls = []
                     def runner(argv, timeout):
                         calls.append(list(argv))
+                        result.argv = list(argv)
                         return result
                     expected = (None, "unreadable") if changes else (["/data"], None)
                     self.assertEqual(declared_volumes(PINNED, runner, platform=platform), expected)
                     self.assertEqual(len(calls), 1)
+
+    def test_volume_inspection_command_identity_before_parse_or_fallback(self):
+        for platform in ("linux/arm64", "linux/amd64"):
+            output = ('"linux" "amd64" ' if platform == "linux/amd64" else "") + '{"/data":{}}'
+            for prior_failure in (False, True):
+                for kind in ("other-reference", "other-format", "other-platform",
+                             "unqualified", "empty", "text", "nontext", "mutated", "no-record",
+                             "unbound-failure"):
+                    with self.subTest(platform=platform, prior_failure=prior_failure, kind=kind):
+                        calls = []
+                        def runner(argv, timeout):
+                            calls.append(list(argv))
+                            if prior_failure and len(calls) == 1:
+                                return CmdResult(tuple(argv), 1, stderr="unknown flag: --platform")
+                            observed = CmdResult(list(argv), 0, output)
+                            if kind == "other-reference":
+                                observed.argv[-1] = "other:latest"
+                            elif kind == "other-format":
+                                observed.argv[argv.index("--format") + 1] = "{{.RepoTags}}"
+                            elif kind == "other-platform":
+                                if "--platform" in argv:
+                                    observed.argv[argv.index("--platform") + 1] = "linux/other"
+                                else:
+                                    observed.argv[3:3] = ["--platform", "linux/other"]
+                            elif kind == "unqualified":
+                                observed.argv = (argv[:3] + argv[5:] if "--platform" in argv else
+                                                 argv[:3] + ["--platform", platform] + argv[3:])
+                            elif kind == "empty":
+                                observed.argv = []
+                            elif kind == "text":
+                                observed.argv = " ".join(argv)
+                            elif kind == "nontext":
+                                observed.argv[-1] = None
+                            elif kind == "mutated":
+                                argv[-1] = "other:latest"
+                                observed.argv = list(argv)
+                            elif kind == "no-record":
+                                observed.record = None
+                            else:
+                                observed.argv[-1] = "other:latest"
+                                observed.returncode = 1
+                                observed.stderr = "No such image"
+                            return observed
+                        self.assertEqual(declared_volumes(PINNED, runner, platform=platform),
+                                         (None, "unreadable"))
+                        self.assertEqual(len(calls), 2 if prior_failure else 1)
+
+    def test_exact_volume_inspection_receipts_preserve_valid_map_and_fallback(self):
+        for platform in ("linux/arm64", "linux/amd64"):
+            prefix = '"linux" "amd64" ' if platform == "linux/amd64" else ""
+            for payload, expected in (("null", []), ("{}", []), ('{"/data":{}}', ["/data"])):
+                for fallback in (False, True):
+                    with self.subTest(platform=platform, payload=payload, fallback=fallback):
+                        calls = []
+                        def runner(argv, timeout):
+                            calls.append(list(argv))
+                            if fallback and len(calls) == 1:
+                                return CmdResult(tuple(argv), 1, stderr="unknown flag: --platform")
+                            return CmdResult(tuple(argv), 0, prefix + payload)
+                        self.assertEqual(declared_volumes(PINNED, runner, platform=platform), (expected, None))
+                        self.assertEqual(len(calls), 2 if fallback else 1)
 
     def test_arm64_smoke_refuses_incomplete_volume_receipt_before_run(self):
         for result in (CmdResult([], 0, "null", truncated=True),
@@ -134,6 +196,7 @@ class Volumes(unittest.TestCase):
                     if argv[:2] == ["docker", "info"]:
                         return CmdResult(list(argv), 0, "27.0.1")
                     if argv[:3] == ["docker", "image", "inspect"]:
+                        result.argv = list(argv)
                         return result
                     return ok("aarch64")
                 r = run_smoke(PINNED, runner=runner, name="n")

@@ -325,6 +325,35 @@ class Amd64ProbeTests(unittest.TestCase):
         self.assertEqual(len(run_calls(fake)), 1)
         self.assertTrue(validate_evidence(json.dumps(record))["valid"])
 
+    def test_unbound_volume_inspection_blocks_all_container_runs(self):
+        from egrit_preflight.smoke import run_smoke
+        for route in ("smoke", "arm64", "amd64"):
+            for fallback in (False, True):
+                with self.subTest(route=route, fallback=fallback):
+                    fake = scripted(volume=VOLUMES if route == "amd64" else "null")
+                    inspections = []
+                    def runner(argv, timeout=30.0):
+                        observed = fake(argv, timeout)
+                        if argv[:3] == ["docker", "image", "inspect"]:
+                            inspections.append(list(argv))
+                            if fallback and len(inspections) == 1:
+                                return CmdResult(list(argv), 1, stderr="unknown flag: --platform")
+                            observed.argv[-1] = "unrelated:latest"
+                        return observed
+                    if route == "smoke":
+                        result = run_smoke(REF, runner=runner, name="egrit-test")
+                        self.assertEqual(next(c for c in result["checks"] if c["id"] == "smoke.volumes")["outcome"],
+                                         "UNKNOWN")
+                        self.assertFalse(result["executed"])
+                    else:
+                        result = probe(REF, consent=True, platform="linux/" + route, runner=runner,
+                                       check_default_runtime=(route == "amd64"))
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertFalse(result["command_attempted"])
+                        self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+                    self.assertFalse(run_calls(fake))
+                    self.assertEqual(len(inspections), 2 if fallback else 1)
+
     def test_would_not_inspect_arm64_volumes_for_amd64(self):
         for volume in ('"linux" "arm64" null', 'null', '"linux" "amd64"', '"linux" "amd64" []'):
             fake = scripted(volume=volume)

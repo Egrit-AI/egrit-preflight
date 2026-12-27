@@ -154,11 +154,11 @@ class Smoke(unittest.TestCase):
                     if argv[:2] == ["docker", "info"]:
                         return CmdResult(list(argv), 0, "27.0.1")
                     if argv[:3] == ["docker", "image", "inspect"]:
-                        return ok("null")
+                        return CmdResult(list(argv), 0, "null")
                     if argv[:2] == ["docker", "run"]:
                         return receipt
                     if argv[:2] == ["docker", "rm"]:
-                        return ok()
+                        return CmdResult(list(argv), 0)
                     self.fail("unexpected request")
                 result = run_smoke(PINNED, runner=scripted, name="n")
                 self.assertEqual(by_id(result, "smoke.arch")["outcome"], "UNKNOWN")
@@ -173,7 +173,7 @@ class Smoke(unittest.TestCase):
             if argv[:2] == ["docker", "info"]:
                 return CmdResult(list(argv), 0, "27.0.1")
             if argv[:3] == ["docker", "image", "inspect"]:
-                return ok("null")
+                return CmdResult(list(argv), 0, "null")
             if argv[:2] == ["docker", "run"]:
                 return CmdResult(list(argv), 0, "aarch64\n", truncated=True)
             self.fail("unexpected request")

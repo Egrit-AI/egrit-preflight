@@ -172,15 +172,11 @@ def declared_volumes(ref, runner, *, platform=PLATFORM):
     fmt = ("{{json .Os}} {{json .Architecture}} {{json .Config.Volumes}}"
            if platform == "linux/amd64" else "{{json .Config.Volumes}}")
     for extra in (["--platform", platform], []):
-        r = runner(["docker", "image", "inspect", *extra, "--format", fmt, ref], 30)
-        # Do not parse incomplete inspect output, or fall back after a
-        # malformed receipt: no volume declaration has been established.
-        if (type(getattr(r, "returncode", None)) is not int
-                or getattr(r, "timed_out", None) is not False
-                or getattr(r, "truncated", None) is not False
-                or getattr(r, "not_found", None) is not False
-                or not isinstance(getattr(r, "stdout", None), str)
-                or not isinstance(getattr(r, "stderr", None), str)):
+        requested = ("docker", "image", "inspect", *extra, "--format", fmt, ref)
+        r = runner(list(requested), 30)
+        # Do not parse incomplete or unrelated output, or fall back after
+        # a malformed receipt: no matching volume declaration is established.
+        if not complete_command_receipt(r, requested) or r.timed_out or r.not_found:
             return None, "unreadable"
         if r.returncode == 0:
             out = r
