@@ -149,6 +149,13 @@ def _query_nix_version(runner, nix_bin):
     except OSError:
         return None, "error", "could not run nix version query"
 
+    if (type(getattr(result, "returncode", None)) is not int
+            or getattr(result, "not_found", None) is not False
+            or type(getattr(result, "timed_out", None)) is not bool
+            or type(getattr(result, "truncated", None)) is not bool
+            or not isinstance(getattr(result, "stdout", None), str)
+            or not isinstance(getattr(result, "stderr", None), str)):
+        return None, "error", "malformed nix version query receipt"
     if result.timed_out:
         return None, "timeout", "nix --version timed out"
     if result.returncode != 0:
