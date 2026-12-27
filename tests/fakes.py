@@ -44,7 +44,14 @@ def bad(stderr="error", code=1, stdout=""):
 
 
 def docker_ok(info=INFO_X86):
+    # Model Docker's exact Go-template response separately from JSON info.
+    try:
+        version = json.loads(info).get("ServerVersion")
+    except (AttributeError, ValueError, TypeError):
+        version = None
     return [(("docker", "--version"), ok("Docker version 27.0.1, build abc\n")),
+            (("docker", "info", "--format", "{{.ServerVersion}}"),
+             ok(version if isinstance(version, str) else "")),
             (("docker", "info"), ok(info)),
             (("docker", "buildx", "version"), ok("github.com/docker/buildx v0.15.1 abc\n"))]
 

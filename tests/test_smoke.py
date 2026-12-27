@@ -24,6 +24,57 @@ class Smoke(unittest.TestCase):
         self.assertEqual(by_id(r, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
         self.assertTrue(r["executed"])
 
+    def test_daemon_gate_refuses_malformed_or_empty_receipt_before_image_operations(self):
+        invalid = [{"returncode": False}, {"returncode": 0.0}, {"not_found": True},
+                   {"not_found": 0}, {"not_found": None}, {"timed_out": True},
+                   {"timed_out": 0}, {"timed_out": None}, {"truncated": True},
+                   {"truncated": 0}, {"truncated": None}, {"stdout": None},
+                   {"stdout": b"27.0.1"}, {"stderr": None}, {"argv": None},
+                   {"stdout": ""}, {"stdout": " "}, {"stdout": "27.0.1\nother"},
+                   {"stdout": " 27.0.1"}, {"stdout": "<no value>"}, {"stdout": "27.0.1\x00"}]
+        for changes in invalid:
+            for route in ("smoke", "linux/arm64", "linux/amd64"):
+                with self.subTest(changes=changes, route=route):
+                    calls = []
+                    def scripted(argv, timeout):
+                        calls.append(list(argv))
+                        if argv[:2] == ["docker", "info"]:
+                            return CmdResult(**{"argv": list(argv), "returncode": 0,
+                                                "stdout": "27.0.1", **changes})
+                        return bad("must not reach image operations")
+                    if route == "smoke":
+                        result = run_smoke(PINNED, pull=True, runner=scripted)
+                        check = by_id(result, "docker.daemon.unreachable")
+                        self.assertEqual(check["outcome"], "UNKNOWN")
+                        self.assertNotIn("availability", check)
+                        self.assertFalse(result["executed"])
+                    else:
+                        result = probe(PINNED, platform=route, consent=True, pull=True, runner=scripted)
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertEqual(result["cause"], "docker.daemon.unreachable")
+                        self.assertNotIn("availability", result)
+                        self.assertFalse(result["command_attempted"])
+                        self.assertFalse(result["probe_reported"])
+                    self.assertEqual(calls, [["docker", "info", "--format", "{{.ServerVersion}}"]])
+
+    def test_daemon_gate_accepts_complete_version_then_reaches_scripted_image_gate(self):
+        for version in ("27", "27.0.1", "27.0.1-ce\n", "28.1.0+vendor.2\r\n"):
+            for route in ("smoke", "linux/arm64", "linux/amd64"):
+                with self.subTest(version=version, route=route):
+                    fake = FakeRunner([(("docker", "info", "--format", "{{.DefaultRuntime}}"), ok("runc")),
+                                       (("docker", "info"), ok(version)),
+                                       (("docker", "image", "inspect"), bad("No such image"))])
+                    if route == "smoke":
+                        result = run_smoke(PINNED, runner=fake)
+                        self.assertFalse(result["executed"])
+                    else:
+                        result = probe(PINNED, platform=route, consent=True, runner=fake)
+                        self.assertFalse(result["command_attempted"])
+                        self.assertNotIn("cause", result)
+                    self.assertEqual([c[:3] for c in fake.calls[-2:]],
+                                     [["docker", "image", "inspect"]] * 2)
+                    self.assertEqual(len(fake.calls), 4 if route == "linux/amd64" else 3)
+
     def test_malformed_run_receipt_is_unknown_and_cleanup_attempted(self):
         for changes in ({"returncode": False}, {"returncode": 0.0},
                         {"not_found": True}, {"not_found": None}, {"not_found": 0},

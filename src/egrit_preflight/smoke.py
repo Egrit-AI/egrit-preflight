@@ -70,7 +70,26 @@ def build_run_argv(ref, test, name, module=None, volumes=()):
 def daemon_problem(runner):
     """Check the selected Docker endpoint before pulling or inspecting an image."""
     result = runner(["docker", "info", "--format", "{{.ServerVersion}}"], 20)
-    if result.returncode == 0 and not result.timed_out:
+    # A successful exit with an incomplete/contradictory capture cannot
+    # authorize image operations. Keep the existing UNKNOWN cause vocabulary
+    # without inferring that the host lacks a daemon from malformed metadata.
+    if (type(getattr(result, "returncode", None)) is not int
+            or any(type(getattr(result, flag, None)) is not bool
+                   for flag in ("not_found", "timed_out", "truncated"))
+            or not isinstance(getattr(result, "stdout", None), str)
+            or not isinstance(getattr(result, "stderr", None), str)
+            or not isinstance(getattr(result, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in result.argv)
+            or not callable(getattr(result, "record", None))
+            or (result.not_found and (result.returncode != 127 or result.timed_out or result.truncated))
+            or (result.timed_out and result.returncode != 124)
+            or result.truncated
+            or (result.returncode == 0 and not re.fullmatch(
+                r"[0-9][A-Za-z0-9._+~:-]{0,127}(?:\r?\n)?", result.stdout))):
+        return o.check("docker.daemon.unreachable", o.UNKNOWN,
+                       "Nothing was run: incomplete or malformed Docker daemon version receipt. "
+                       "See egrit-preflight doctor.")
+    if result.returncode == 0:
         return None
     if result.not_found:
         cause, reason = "docker.cli.missing", "the Docker CLI is missing"
