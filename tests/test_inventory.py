@@ -128,6 +128,29 @@ class InventoryTests(unittest.TestCase):
                 if cuda is False:
                     self.assertIn("OpenCV CUDA operations require a CUDA-enabled OpenCV build", summary_text)
 
+    def test_inventory_command_evidence_requires_complete_typed_receipts(self):
+        opencv = "General configuration for OpenCV 4.12.0 =====================================\n  NVIDIA CUDA: YES\n"
+        power = "NV Power Mode: 15W\n0\n"
+        for command, output, keys, values in (
+                (("opencv_version", "--verbose"), opencv, ("opencv_version", "opencv_cuda_build"), ("4.12.0", True)),
+                (("nvpmodel", "-q"), power, ("power_mode",), ({"name": "15W", "id": 0},))):
+            for change in ({}, {"returncode": False}, {"returncode": 0.0}, {"returncode": 1},
+                           {"not_found": True}, {"not_found": None}, {"not_found": 0},
+                           {"timed_out": True}, {"timed_out": None}, {"timed_out": 0},
+                           {"truncated": True}, {"truncated": None}, {"truncated": 0},
+                           {"stdout": output.encode()}, {"stdout": None}, {"stdout": [output]},
+                           {"stderr": None}, {"stderr": b"bad"}):
+                with self.subTest(command=command, change=change):
+                    details = {"returncode": 0, "stdout": output, **change}
+                    result = CmdResult([], **details)
+                    def runner(argv, timeout):
+                        return result if tuple(argv) == command else bad()
+                    with tempfile.TemporaryDirectory() as directory:
+                        facts = collect_inventory(runner, Path(directory))["inventory"]["facts"]
+                    for key, value in zip(keys, values):
+                        self.assertEqual(facts[key]["value"], None if change else value)
+                        self.assertEqual(facts[key]["status"], "unknown" if change else "observed")
+
     def test_memory_reports_only_single_bounded_values(self):
         for output, total in (
             ("MemTotal:\t8192 kB\r\nMemAvailable: 0 kB\r\n", 8192 * 1024),
