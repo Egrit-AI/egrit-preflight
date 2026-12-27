@@ -147,6 +147,92 @@ class Amd64ProbeTests(unittest.TestCase):
                     self.assertEqual(record["isolation_controls"]["default"]["observation"], "DRIVER_VISIBLE")
                     self.valid(record)
 
+    def test_malformed_run_receipts_stop_every_probe_route(self):
+        # Bypass FakeRunner's normal sanitisation to exercise the direct
+        # result boundary on ARM64 positive, AMD64 controls and positive.
+        invalid = (
+            {"argv": ["docker", "run", "unrelated"]},
+            {"argv": "docker run"},
+            {"argv": [None]},
+            {"returncode": False},
+            {"returncode": 0.0},
+            {"not_found": None},
+            {"not_found": 0},
+            {"not_found": True},
+            {"timed_out": 0},
+            {"timed_out": True},
+            {"truncated": 0},
+            {"truncated": True},
+            {"stdout": None},
+            {"stderr": b"not text"},
+            {"record": None},
+            {"returncode": 2, "not_found": True},
+            {"returncode": 2, "timed_out": True},
+            None,  # absent receipt
+        )
+        for platform, stop in (("linux/arm64", 1), (PLATFORM, 1), (PLATFORM, 2),
+                               (PLATFORM, 3), (PLATFORM, 4)):
+            for mutate in invalid:
+                with self.subTest(platform=platform, stop=stop, mutate=mutate):
+                    fake = scripted(volume=VOLUMES if platform == PLATFORM else "null")
+                    def runner(argv, timeout=30.0):
+                        observed = fake(argv, timeout)
+                        if argv[:2] == ["docker", "run"] and len(run_calls(fake)) == stop:
+                            if mutate is None:
+                                return None
+                            observed = CmdResult(list(argv), 0, SUCCESS)
+                            for key, value in mutate.items():
+                                setattr(observed, key, value)
+                        return observed
+                    result = probe(REF, consent=True, platform=platform, runner=runner,
+                                   check_default_runtime=(platform == PLATFORM))
+                    self.assertEqual(result["outcome"], "UNKNOWN")
+                    self.assertFalse(result["probe_reported"])
+                    self.assertFalse(result["command_attempted"])
+                    self.assertFalse(result["hardware_verified"])
+                    self.assertNotIn("command", result)
+                    self.assertIn("receipt", result["reason"])
+                    runs = run_calls(fake)
+                    self.assertEqual(len(runs), stop)
+                    launch = runs[-1]
+                    name = launch[launch.index("--name") + 1]
+                    self.assertEqual(fake.calls[-1], ["docker", "rm", "-f", name])
+                    self.assertIn("Cleanup reported removal", result["reason"])
+                    self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+                    if platform == PLATFORM and stop < 4:
+                        route = ("runc", "nvidia-void", "default")[stop - 1]
+                        row = result["isolation_controls"][route]
+                        self.assertEqual(row["observation"], "UNKNOWN")
+                        self.assertNotIn("command", row)
+
+    def test_runner_mutation_cannot_rebind_the_expected_gpu_command(self):
+        fake = scripted(volume="null")
+        def runner(argv, timeout=30.0):
+            observed = fake(argv, timeout)
+            if argv[:2] == ["docker", "run"]:
+                argv.append("unrelated")
+                observed.argv = list(argv)
+            return observed
+        result = probe(REF, consent=True, platform="linux/arm64", runner=runner)
+        self.assertEqual(result["outcome"], "UNKNOWN")
+        self.assertNotIn("command", result)
+        self.assertTrue(validate_evidence(json.dumps(result))["valid"])
+
+    def test_unresolved_cleanup_from_malformed_gpu_receipt_is_reported(self):
+        fake = scripted(cleanup=False)
+        def runner(argv, timeout=30.0):
+            observed = fake(argv, timeout)
+            if argv[:2] == ["docker", "run"]:
+                observed.argv = ["unrelated"]
+            return observed
+        result = probe(REF, consent=True, platform=PLATFORM, runner=runner)
+        name = run_calls(fake)[0][run_calls(fake)[0].index("--name") + 1]
+        self.assertEqual(result["outcome"], "UNKNOWN")
+        self.assertEqual(len(run_calls(fake)), 1)
+        self.assertIn("Cleanup is unresolved", result["reason"])
+        self.assertIn(name, result["reason"])
+        self.valid(result)
+
     def test_unknown_platform_and_missing_consent_refuse_before_any_call(self):
         fake = FakeRunner([])
         for kwargs in ({"platform": "linux/386", "consent": True},

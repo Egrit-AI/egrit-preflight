@@ -146,8 +146,8 @@ def daemon_problem(runner):
                    command=result.record(), available_when=when)
 
 
-def pull_receipt_complete(result, requested):
-    """A pull result must be complete, coherent and bound to this command."""
+def complete_command_receipt(result, requested):
+    """A result must be complete, coherent and bound to this command."""
     return (type(getattr(result, "returncode", None)) is int
             and all(type(getattr(result, key, None)) is bool
                     for key in ("not_found", "timed_out", "truncated"))
@@ -275,7 +275,7 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     if pull:
         requested = ("docker", "pull", "--platform", PLATFORM, ref)
         p = runner(list(requested), 900)
-        if not pull_receipt_complete(p, requested):
+        if not complete_command_receipt(p, requested):
             checks.append(o.check("image.pull", o.UNKNOWN,
                                   "Image pull receipt was incomplete or malformed; no container was run."))
             return res

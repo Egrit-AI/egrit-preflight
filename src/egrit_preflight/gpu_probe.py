@@ -7,7 +7,7 @@ import uuid
 from . import outcomes as o
 from .image import DIGEST_RE, valid_reference
 from .runner import run
-from .smoke import build_run_argv, daemon_problem, declared_volumes, pull_receipt_complete, valid_timeout, _remove
+from .smoke import build_run_argv, daemon_problem, declared_volumes, complete_command_receipt, valid_timeout, _remove
 
 CDI_DEVICE = "nvidia.com/gpu=0"
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -121,14 +121,26 @@ def _default_runtime(runner):
     return None
 
 
+def _unverified_run_reason(runner, name):
+    removed = _remove(runner, name)
+    return ("GPU probe run receipt was incomplete or malformed; execution is unverified. "
+            + ("Cleanup reported removal." if removed else
+               f"Cleanup is unresolved: docker rm -f {name}"))
+
+
 def _control(ref, access, volumes, timeout, runner):
     name = "egrit-gpu-probe-" + uuid.uuid4().hex[:12]
     argv = build_probe_argv(ref, name, access, volumes, platform="linux/amd64")
+    requested = tuple(argv)
     try:
         completed = runner(argv, timeout)
     except BaseException:
         _remove(runner, name)
         raise
+    if not complete_command_receipt(completed, requested):
+        # Keep the existing schema's reason-only UNKNOWN row. Never retain a
+        # malformed or unrelated command as evidence of isolation.
+        return {"observation": "UNKNOWN", "reason": _unverified_run_reason(runner, name)}, True
     result = {"observation": "UNKNOWN", "command": completed.record(),
               "container_name": name}
     if completed.returncode or completed.timed_out or completed.not_found:
@@ -144,7 +156,7 @@ def _control(ref, access, volumes, timeout, runner):
         result["observation"] = "DRIVER_VISIBLE"
     else:
         result["reason"] = "Probe output was malformed or truncated."
-    return result
+    return result, False
 
 
 def _success_evidence(completed):
@@ -204,7 +216,7 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     if pull:
         requested = ("docker", "pull", "--platform", platform, ref)
         fetched = runner(list(requested), timeout)
-        if not pull_receipt_complete(fetched, requested):
+        if not complete_command_receipt(fetched, requested):
             return {**result, "reason": "Image pull receipt was incomplete or malformed; no container was run."}
         if fetched.returncode or fetched.timed_out:
             return {**result, "reason": "Image pull failed or timed out.", "command": fetched.record()}
@@ -220,7 +232,9 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
         if check_default_runtime and result["default_runtime"] is not None:
             routes.append("default")
         for route in routes:
-            controls[route] = _control(ref, route, volumes, timeout, runner)
+            controls[route], malformed = _control(ref, route, volumes, timeout, runner)
+            if malformed:
+                return {**result, "reason": controls[route]["reason"] + " No further probe was run."}
             if route != "default" and controls[route]["observation"] == "DRIVER_VISIBLE":
                 return {**result, "outcome": o.FAIL,
                         "reason": "Unexpected driver visibility in a no-device control; stop before further runs."}
@@ -230,11 +244,14 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
                         "cleanup_succeeded": False, "container_name": controls[route]["container_name"]}
     name = "egrit-gpu-probe-" + uuid.uuid4().hex[:12]
     argv = build_probe_argv(ref, name, access, volumes, platform=platform)
+    requested = tuple(argv)
     try:
         completed = runner(argv, timeout)
     except BaseException:
         _remove(runner, name)
         raise
+    if not complete_command_receipt(completed, requested):
+        return {**result, "reason": _unverified_run_reason(runner, name)}
     result["command"] = completed.record()
     result["command_attempted"] = not completed.not_found
     if completed.timed_out:

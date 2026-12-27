@@ -194,12 +194,15 @@ class ProbeTests(unittest.TestCase):
     def test_scripted_failure_diagnostics_require_intact_matching_child_output(self):
         record = '{"error":"library-load"}'
         generic = "Container or CUDA driver probe failed; see command output."
+        malformed = ("GPU probe run receipt was incomplete or malformed; execution is unverified. "
+                     "Cleanup reported removal.")
         failures = (
             (CmdResult([], 125, record), generic),
             (CmdResult([], 1, record), generic),
-            (CmdResult([], 2, record, not_found=True), generic),
-            (CmdResult([], 2, record, truncated=True), generic),
-            (CmdResult([], 2, record, timed_out=True), "Probe timed out."),
+            (CmdResult([], 2, record, not_found=True), malformed),
+            (CmdResult([], 2, record, truncated=True), malformed),
+            (CmdResult([], 2, record, timed_out=True), malformed),
+            (CmdResult([], 124, record, timed_out=True), "Probe timed out."),
             (CmdResult([], 2, '{"error":"library-load","error":"library-load"}'), generic),
             (CmdResult([], 2, '{"error":[]}'), generic),
             (CmdResult([], 2, '{"error":"older arbitrary driver error"}'), generic),
