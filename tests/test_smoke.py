@@ -340,6 +340,69 @@ class Smoke(unittest.TestCase):
         run_smoke(PINNED, pull=True, runner=fake, name="n")
         self.assertIn(["docker", "pull", "--platform", "linux/arm64", PINNED], fake.calls)
 
+    def test_explicit_pull_refuses_malformed_receipts_before_inspect_or_run(self):
+        invalid = (
+            {"returncode": False}, {"returncode": 0.0}, {"not_found": True},
+            {"not_found": 0}, {"not_found": None}, {"timed_out": True},
+            {"timed_out": 0}, {"timed_out": None}, {"truncated": True},
+            {"truncated": 0}, {"truncated": None}, {"stdout": None},
+            {"stdout": b"pulled"}, {"stderr": None}, {"argv": None},
+            {"argv": []}, {"argv": ["docker", "info"]},
+            {"returncode": 127, "not_found": True},
+        )
+        for changes in invalid:
+            for route in ("smoke", "linux/arm64", "linux/amd64"):
+                with self.subTest(changes=changes, route=route):
+                    fake = runner(ok("aarch64\n"))
+                    def scripted(argv, timeout):
+                        if argv[:2] == ["docker", "pull"]:
+                            fake.calls.append(list(argv))
+                            return CmdResult(**{"argv": list(argv), "returncode": 0,
+                                                "stdout": "pulled", **changes})
+                        return fake(argv, timeout)
+                    if route == "smoke":
+                        result = run_smoke(PINNED, pull=True, runner=scripted)
+                        check = by_id(result, "image.pull")
+                        self.assertEqual(check["outcome"], "UNKNOWN")
+                        self.assertNotIn("command", check)
+                        self.assertNotIn("availability", check)
+                        self.assertFalse(result["executed"])
+                    else:
+                        result = probe(PINNED, platform=route, consent=True, pull=True, runner=scripted)
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertNotIn("command", result)
+                        self.assertFalse(result["command_attempted"])
+                        self.assertFalse(result["probe_reported"])
+                    self.assertEqual(fake.calls[-1][:2], ["docker", "pull"])
+                    self.assertFalse(any(call[:2] in (["docker", "image"], ["docker", "run"])
+                                         for call in fake.calls))
+
+    def test_explicit_pull_preserves_complete_success_and_failure_receipts(self):
+        for route in ("smoke", "linux/arm64", "linux/amd64"):
+            for code, flags in ((0, {}), (1, {}), (124, {"timed_out": True}),
+                                (127, {"not_found": True})):
+                with self.subTest(route=route, code=code):
+                    fake = FakeRunner([(("docker", "info"), ok("27.0.1")),
+                                       (("docker", "image", "inspect"), bad("No such image"))])
+                    def scripted(argv, timeout):
+                        if argv[:2] == ["docker", "pull"]:
+                            fake.calls.append(list(argv))
+                            return CmdResult(tuple(argv), code, **flags)
+                        return fake(argv, timeout)
+                    if route == "smoke":
+                        result = run_smoke(PINNED, pull=True, runner=scripted)
+                        self.assertFalse(result["executed"])
+                        if code:
+                            self.assertEqual(by_id(result, "image.pull")["outcome"],
+                                             "UNKNOWN" if code == 127 else "FAIL")
+                    else:
+                        result = probe(PINNED, platform=route, consent=True, pull=True, runner=scripted)
+                        self.assertFalse(result["command_attempted"])
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertEqual("command" in result, bool(code))
+                    self.assertEqual(any(call[:3] == ["docker", "image", "inspect"]
+                                         for call in fake.calls), code == 0)
+
     def test_direct_container_timeouts_refuse_unbounded_and_non_numeric_values(self):
         values = (None, "60", True, False, [], {}, float("nan"), float("inf"),
                   -float("inf"), 0, 0.99, -1, 3600.01, 3601, 10**400, 1+1j)

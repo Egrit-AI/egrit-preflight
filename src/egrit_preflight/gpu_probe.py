@@ -7,7 +7,7 @@ import uuid
 from . import outcomes as o
 from .image import DIGEST_RE, valid_reference
 from .runner import run
-from .smoke import build_run_argv, daemon_problem, declared_volumes, valid_timeout, _remove
+from .smoke import build_run_argv, daemon_problem, declared_volumes, pull_receipt_complete, valid_timeout, _remove
 
 CDI_DEVICE = "nvidia.com/gpu=0"
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -202,7 +202,10 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     if platform == "linux/amd64":
         result["default_runtime"] = _default_runtime(runner)
     if pull:
-        fetched = runner(["docker", "pull", "--platform", platform, ref], timeout)
+        requested = ("docker", "pull", "--platform", platform, ref)
+        fetched = runner(list(requested), timeout)
+        if not pull_receipt_complete(fetched, requested):
+            return {**result, "reason": "Image pull receipt was incomplete or malformed; no container was run."}
         if fetched.returncode or fetched.timed_out:
             return {**result, "reason": "Image pull failed or timed out.", "command": fetched.record()}
     volumes, problem = declared_volumes(ref, runner, platform=platform)
