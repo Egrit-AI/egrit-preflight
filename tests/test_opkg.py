@@ -203,6 +203,35 @@ class OpkgTests(unittest.TestCase):
                 self.plant(good + "\n" + bad)
                 self.assert_unknown()
 
+
+    def test_empty_version_in_unrelated_nonremoved_entry_is_malformed(self):
+        self.plant_library()
+        good = stanza("cuda-cudart", "13.2.86-1")
+        for version in ("", " ", "\t", " \t"):
+            for state in ("installed", "unpacked", "half-configured", "half-installed",
+                          "post-inst-failed", "removal-failed"):
+                bad = stanza("busybox", version, f"install ok {state}")
+                for text in (bad + "\n" + good, good + "\n" + bad):
+                    with self.subTest(version=version, state=state, text=text):
+                        self.plant(text)
+                        self.assert_unknown(reason="malformed")
+        self.plant(stanza("busybox", ""))
+        self.assert_unknown("tensorrt", "malformed")
+
+    def test_empty_unrelated_removed_version_is_silent_and_runtime_reason_is_preserved(self):
+        good = stanza("cuda-cudart", "13.2.86-1")
+        for state in ("not-installed", "config-files"):
+            for version in ("", " ", "1.36.1-r0", None):
+                other = stanza("busybox", version or "", f"deinstall ok {state}")
+                if version is None:
+                    other = other.replace("Version: \n", "")
+                for text in (other + "\n" + good, good + "\n" + other):
+                    with self.subTest(version=version, state=state, text=text):
+                        self.plant(text)
+                        self.assertEqual(runtime_version(MISSING, "cuda", self.root)["value"], "13.2.86")
+        self.plant(stanza("cuda-cudart", ""))
+        self.assert_unknown(reason="unrecognised version")
+
     def test_malformed_databases_are_unknown(self):
         good = stanza("cuda-cudart", "13.2.86-1")
         for text in (good.replace("Version: 13.2.86-1", "Version: thirteen"),

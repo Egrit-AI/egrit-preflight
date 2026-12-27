@@ -127,6 +127,8 @@ def _stanzas(text):
             if runtime:
                 raise _Unusable("a runtime package is not recorded as fully installed by opkg (invalid status)")
             raise _Unusable("the opkg status file is malformed (invalid status)")
+        if not runtime and status not in NOT_INSTALLED and not fields.get("version"):
+            raise _Unusable("the opkg status file is malformed")
         if runtime:
             entries.append(fields)
     return entries
