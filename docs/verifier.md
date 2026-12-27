@@ -86,6 +86,9 @@ A JSON object of key ids to public keys. Each key has exactly one role, and each
 - **Offline.** You learn of a revocation only when a new trust-roots file reaches you. A pack's expiry limits how long
   a disconnected machine keeps trusting what a compromised key signed.
 
+Repeated JSON object member names (including inside records or trust-root entries) make an input malformed;
+no digest or signature makes such an ambiguous document acceptable.
+
 This version reads the trust-roots file as you give it. It does not check a signature on the file itself, so keep it
 where only you can change it.
 

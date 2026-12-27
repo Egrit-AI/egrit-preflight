@@ -149,7 +149,7 @@ def load_pack(path, now=None, expected_sha256=None, clock_margin_seconds=0):
     except OSError as e:
         raise PackRefused("unreadable", str(e)) from None
     try:
-        pack = safe.loads(data.decode("utf-8"))
+        pack = safe.loads_unique(data.decode("utf-8"))
     except UnicodeDecodeError:
         pack = None
     if pack is None:

@@ -40,7 +40,7 @@ Each refusal has one fixed reason, printed and returned in `--json` output as `r
 | Reason | When |
 |---|---|
 | `unreadable` | The file cannot be read |
-| `malformed` | Not a JSON object of the shape above |
+| `malformed` | Not a JSON object of the shape above, or repeated object member names (at any depth) |
 | `format` | Another format, or another version of this one |
 | `digest_mismatch` | The content does not match `content_sha256`: the pack was changed after it was written |
 | `pin_mismatch` | You gave the file's SHA-256 and the file does not match it |

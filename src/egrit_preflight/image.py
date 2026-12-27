@@ -88,7 +88,7 @@ def load_target_detail(path, record_id=None, pack_sha256=None, now=None):
         return out
     out["file_sha256"] = "sha256:" + hashlib.sha256(data).hexdigest()
     try:
-        rec = safe.loads(data.decode("utf-8"))
+        rec = safe.loads_unique(data.decode("utf-8"))
     except ValueError as e:
         out.update(error=f"cannot read target record {safe.clean(path)}: {safe.clean(e)}", outcome=o.FAIL)
         return out

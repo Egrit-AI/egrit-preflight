@@ -215,7 +215,7 @@ def load_json(path):
     except OSError as e:
         raise ValueError(f"cannot read {safe.clean(path)}: {safe.clean(e.strerror or e)}") from None
     try:
-        value = safe.loads(data.decode("utf-8"))
+        value = safe.loads_unique(data.decode("utf-8"))
     except UnicodeDecodeError:
         value = None
     if value is None:

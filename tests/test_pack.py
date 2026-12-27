@@ -57,6 +57,36 @@ class CheckPack(Files):
             loaded, _ = pack.load_pack(path, now=NOW)
         self.assertEqual([e["id"] for e in loaded["records"]], ["jetpack-6.2", "jetpack-7.2"])
 
+    def test_ambiguous_members_refused_before_digest_or_pin(self):
+        clean = json.dumps(make(expires_at="2099-01-01T00:00:00Z"), ensure_ascii=True).encode()
+        for payload in (clean.replace(b'"pack_id":', b'"pack_id": "other", "pack_id":', 1),
+                        clean.replace(b'"jetpack":', b'"jetpack": "8.0", "jetpack":', 1),
+                        clean.replace(b'"pack_id":', b'"pack_id": "example-pack", "pack_id":', 1),
+                        clean.replace(b'"pack_id":', b'"pack_\\u0069d": "other", "pack_id":', 1)):
+            path, data = self.write(payload)
+            pin = hashlib.sha256(data).hexdigest()
+            with self.subTest(receipt=pin, route="load_pack"):
+                with self.assertRaises(pack.PackRefused) as refused:
+                    pack.load_pack(path, now=NOW, expected_sha256=pin)
+                self.assertEqual(refused.exception.reason, "malformed")
+            with self.subTest(receipt=pin, route="load_target_input"):
+                rec, err, outcome = load_target_input(path, "jetpack-6.2", pin, now=NOW)
+                self.assertIsNone(rec)
+                self.assertIsNotNone(err)
+                self.assertEqual(outcome, o.FAIL)
+            with self.subTest(receipt=pin, route="pack CLI"):
+                out, err = io.StringIO(), io.StringIO()
+                self.assertEqual(cli.main(["pack", path, "--json", "--sha256", pin], out=out, err=err), 1)
+                self.assertEqual(json.loads(out.getvalue())["reason"], "malformed")
+
+    def test_ambiguous_standalone_target_is_not_admitted(self):
+        clean = json.dumps(RECORD).encode()
+        path, _ = self.write(clean.replace(b'"architecture":', b'"architecture": "amd64", "architecture":', 1))
+        record, err, outcome = load_target_input(path)
+        self.assertIsNone(record)
+        self.assertIsNotNone(err)
+        self.assertEqual(outcome, o.FAIL)
+
     def test_a_changed_byte_is_refused_as_digest_mismatch(self):
         # Prevents an altered record being used because only the format was checked.
         changed = make()

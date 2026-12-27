@@ -24,6 +24,23 @@ def loads(text):
         return None
 
 
+def _unique_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
+
+
+def loads_unique(text):
+    """Parse an offline JSON declaration without silently choosing among repeated object members."""
+    try:
+        return json.loads(text, object_pairs_hook=_unique_members)
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def as_str(value, limit=200):
     """A short, printable string, or None if the value is not a string."""
     return clean(value)[:limit] if isinstance(value, str) else None

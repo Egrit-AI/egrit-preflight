@@ -184,6 +184,35 @@ class Command(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         return cli.main(list(argv), out=out, err=err), out.getvalue()
 
+    def test_verify_rejects_ambiguous_raw_documents_and_trust_roots(self):
+        signed = self.keys.sign_pack(a_pack(), self.keys.pack)
+        valid_pack = self.write("valid-pack.json", signed)
+        valid_receipt = self.write("valid-receipt.json", self.keys.sign_receipt(A_RECEIPT, self.keys.receipt))
+        self.assertEqual(self.run_cli("verify", "pack", valid_pack, "--trust-roots", self.roots, "--json")[0], 0)
+        self.assertEqual(self.run_cli("verify", "receipt", valid_receipt, "--trust-roots", self.roots, "--json")[0], 0)
+        cases = (
+            (valid_pack, '"pack_id":', '"pack_id": "other", "pack_id":', "pack", self.roots),
+            (valid_pack, '"jetpack":', '"jetpack": "8.0", "jetpack":', "pack", self.roots),
+            (valid_receipt, '"claim":', '"claim": "OTHER", "claim":', "receipt", self.roots),
+            (self.roots, '"role":', '"role": "receipt", "role":', "pack", valid_pack),
+        )
+        for source, marker, insert, kind, other in cases:
+            with self.subTest(kind=kind, source=source, marker=marker):
+                with open(source, encoding="utf-8") as f:
+                    original = f.read()
+                self.assertIn(marker, original)
+                altered = os.path.join(self.dir.name, "altered.json")
+                with open(altered, "w", encoding="utf-8") as f:
+                    f.write(original.replace(marker, insert, 1))
+                # The final parsed object has the same signed bytes under permissive last-key-wins JSON,
+                # but the received byte stream is contradictory and must be refused as malformed.
+                record, trust = (other, altered) if source == self.roots else (altered, other)
+                out, err = io.StringIO(), io.StringIO()
+                code = cli.main(["verify", kind, record, "--trust-roots", trust, "--json"], out=out, err=err)
+                self.assertEqual(code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("not valid JSON", err.getvalue())
+
     def test_verify_exits_0_only_for_a_trusted_record(self):
         # Prevents the command exiting 0 for an expired, altered or unsigned pack, or an untrusted receipt.
         good = self.write("good.json", self.keys.sign_pack(a_pack(), self.keys.pack))
