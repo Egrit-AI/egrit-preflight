@@ -1,6 +1,7 @@
 import unittest
 
 from egrit_preflight.runner import CmdResult
+from egrit_preflight.gpu_probe import probe
 from egrit_preflight.smoke import build_run_argv, run_smoke
 from tests.fakes import DIGEST, FakeRunner, bad, inspect_rule, ok
 
@@ -150,6 +151,40 @@ class Smoke(unittest.TestCase):
         fake = runner(ok("aarch64\n"))
         run_smoke(PINNED, pull=True, runner=fake, name="n")
         self.assertIn(["docker", "pull", "--platform", "linux/arm64", PINNED], fake.calls)
+
+    def test_direct_container_timeouts_refuse_unbounded_and_non_numeric_values(self):
+        values = (None, "60", True, False, [], {}, float("nan"), float("inf"),
+                  -float("inf"), 0, 0.99, -1, 3600.01, 3601, 10**400, 1+1j)
+        for value in values:
+            for route in ("smoke", "linux/arm64", "linux/amd64"):
+                with self.subTest(value=value, route=route):
+                    fake = FakeRunner([(("docker", "info"), bad("permission denied"))])
+                    if route == "smoke":
+                        result = run_smoke(PINNED, timeout=value, runner=fake)
+                        self.assertEqual(fake.calls, [])
+                        self.assertFalse(result["executed"])
+                        self.assertEqual(by_id(result, "smoke.timeout")["outcome"], "FAIL")
+                    else:
+                        result = probe(PINNED, consent=True, platform=route, timeout=value, runner=fake)
+                        self.assertEqual(fake.calls, [])
+                        self.assertFalse(result["command_attempted"])
+                        self.assertFalse(result["hardware_verified"])
+                        self.assertEqual(result["outcome"], "FAIL")
+
+    def test_direct_container_timeouts_preserve_numeric_boundary_semantics(self):
+        for value in (1, 1.25, 3600):
+            for route in ("smoke", "linux/arm64", "linux/amd64"):
+                with self.subTest(value=value, route=route):
+                    fake = FakeRunner([(("docker", "info"), bad("permission denied"))])
+                    if route == "smoke":
+                        result = run_smoke(PINNED, timeout=value, runner=fake)
+                        self.assertEqual(by_id(result, "docker.daemon.permission")["outcome"], "UNKNOWN")
+                    else:
+                        result = probe(PINNED, consent=True, platform=route, timeout=value, runner=fake)
+                        self.assertEqual(result["outcome"], "UNKNOWN")
+                        self.assertEqual(result["cause"], "docker.daemon.permission")
+                    self.assertEqual(len(fake.calls), 1)
+                    self.assertEqual(fake.calls[0][:2], ["docker", "info"])
 
     def test_run_argv_is_locked_down(self):
         argv = build_run_argv(PINNED, "arch", "n")

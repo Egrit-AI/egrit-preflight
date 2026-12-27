@@ -1,14 +1,13 @@
 """Explicit, bounded driver-initialisation probe in a trusted pinned image."""
 
 import json
-import math
 import re
 import uuid
 
 from . import outcomes as o
 from .image import DIGEST_RE, valid_reference
 from .runner import run
-from .smoke import build_run_argv, daemon_problem, declared_volumes, _remove
+from .smoke import build_run_argv, daemon_problem, declared_volumes, valid_timeout, _remove
 
 CDI_DEVICE = "nvidia.com/gpu=0"
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -193,7 +192,7 @@ def probe(ref, *, consent=False, access="nvidia", timeout=30.0, pull=False, runn
     if not isinstance(ref, str) or not valid_reference(ref) or not digest:
         return {**result, "outcome": o.FAIL, "reason": "A valid digest-pinned image reference is required."}
     if (platform not in PLATFORMS or (check_default_runtime and platform != "linux/amd64")
-            or access not in ("nvidia", "cdi") or not math.isfinite(timeout) or not 1 <= timeout <= 3600):
+            or access not in ("nvidia", "cdi") or not valid_timeout(timeout)):
         return {**result, "outcome": o.FAIL, "reason": "Unsupported platform, access route, default-runtime option or timeout."}
     result["digest"] = digest.group(1)
     problem = daemon_problem(runner)

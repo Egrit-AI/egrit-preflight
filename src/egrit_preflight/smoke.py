@@ -40,6 +40,13 @@ MAX_VOLUMES = 16
 VOLUME_RE = re.compile(r"/[A-Za-z0-9._+/-]{1,200}")
 
 
+def valid_timeout(seconds):
+    """A direct container call has the same finite 1–3600 second bound as the CLI."""
+    # Range comparisons refuse NaN/infinity without coercing a huge integer
+    # to float, and exact types exclude bool and arbitrary numeric objects.
+    return type(seconds) in (int, float) and 1 <= seconds <= 3600
+
+
 def valid_module(module):
     return isinstance(module, str) and len(module) <= 100 and bool(MODULE_RE.fullmatch(module))
 
@@ -157,6 +164,10 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     if type(pull) is not bool or type(allow_mutable) is not bool:
         checks.append(o.check("smoke.consent", o.FAIL,
                               "Smoke pull and mutable-reference opt-ins must be booleans; nothing was run."))
+        return res
+    if not valid_timeout(timeout):
+        checks.append(o.check("smoke.timeout", o.FAIL,
+                              "Smoke timeout must be a finite number from 1 to 3600 seconds; nothing was run."))
         return res
     refusal, digest = argument_preflight(ref, test, allow_mutable, module)
     if refusal == "reference.valid":
