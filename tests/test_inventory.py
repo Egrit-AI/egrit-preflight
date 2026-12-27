@@ -80,6 +80,46 @@ class InventoryTests(unittest.TestCase):
                     self.assertEqual(facts["os"]["status"], "observed" if name else "unknown")
                     self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
 
+    def test_inventory_model_requires_one_complete_printable_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "proc/device-tree/model"
+            model.parent.mkdir(parents=True)
+            alternate = root / "sys/firmware/devicetree/base/model"
+            alternate.parent.mkdir(parents=True)
+            alternate.write_bytes(b"Alternate fixture\0")
+            for raw, expected in (
+                (b"Fictional board", "Fictional board"),
+                (b"Fictional board\0", "Fictional board"),
+                (b"Fictional board\n", "Fictional board"),
+                (b"Fictional board\r\n", "Fictional board"),
+                (b"  Fictional board  \0", "Fictional board"),
+                ("Modèle fictif\0".encode(), "Modèle fictif"),
+                (b"x" * 5000 + b"\0", "x" * 200),
+                (b"", None),
+                (None, None),
+                (b"   \0", None),
+                (b"Fictional board\0Other", None),
+                (b"Fictional board\0\0", None),
+                (b"Fictional board\nOther", None),
+                (b"Fictional board\xff", None),
+                (b"Fictional board\x01", None),
+                (b"Fictional board\n\n", None),
+                (b"Fictional board\0\n", None),
+                (b"\n", None),
+                (b"x" * 65537, None),
+            ):
+                with self.subTest(raw=repr(raw)[:70], size=len(raw) if raw is not None else None):
+                    if raw is None:
+                        model.unlink(missing_ok=True)
+                    else:
+                        model.write_bytes(raw)
+                    facts = collect_inventory(FakeRunner([]), root)["inventory"]["facts"]
+                    fact = facts["model"]
+                    self.assertEqual(fact["value"], expected)
+                    self.assertEqual(fact["source"], "/proc/device-tree/model")
+                    self.assertEqual(fact["status"], "observed" if expected else "unknown")
+
     def test_conflicting_and_removed_packages_stay_unknown(self):
         for output in ("install ok installed\t12.6.10-1\ninstall ok installed\t13.0.1-1\n",
                        "deinstall ok config-files\t12.6.10-1\n"):

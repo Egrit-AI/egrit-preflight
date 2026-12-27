@@ -104,8 +104,8 @@ def _compatible_carrier_ids(compatibles: list[str]):
     return candidates
 
 
-def _read_model(root, path):
-    raw, _ = _read_bytes(root, path, limit=4096)
+def _read_model(root, path, *, limit=4096):
+    raw, _ = _read_bytes(root, path, limit=limit)
     if raw is None:
         return None
     # Device-tree strings normally have one terminating NUL. Also accept

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import safe
-from .carrier import collect_carrier_discovery
+from .carrier import _read_model, collect_carrier_discovery
 from .context import collect_context
 from .device import RUNTIME_PACKAGES, inspect_device, runtime_version
 from .opkg import OpkgStatus
@@ -107,7 +107,8 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
         "jetpack": _fact(record["software"]["jetpack"], "dpkg-query nvidia-jetpack"),
         "jetson_linux": _fact(record["software"]["jetson_linux"], "/etc/nv_tegra_release"),
     }
-    model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
+    model = _read_model(root, "/proc/device-tree/model", limit=65536)
+    model = model.strip(" ") if model is not None else None
     facts["model"] = _fact(safe.as_str(model) if model else None, "/proc/device-tree/model")
     os_release, _, release_path = read_os_release(root)
     os_name = _os_display_name(os_release)
