@@ -142,6 +142,25 @@ class NimCompatibility(unittest.TestCase):
                 assess(candidate(image_digest=bad), target())
         self.assertEqual(assess(candidate(image_digest=DIGEST), target())["decision"], "static-candidate")
 
+    def test_candidate_requires_well_formed_source_and_retrieval_date(self):
+        for bad in (None, "", "not a URL", "http://example.invalid", "https:///no-host",
+                    "https://example.invalid:invalid", "https://example.invalid:0",
+                    "https://user:password@example.invalid/receipt",
+                    "https://example.invalid/\nreceipt", " https://example.invalid",
+                    "https://example.invalid\\receipt", "https://example.invalid/with space"):
+            with self.subTest(source=bad), self.assertRaisesRegex(ValueError, "source_url"):
+                assess(candidate(source_url=bad), target())
+        for bad in (None, "", "yesterday", "2026-02-30", "2026-13-01", "2026-00-01",
+                    "2026-12-32", "0000-01-01", "2026-1-01", "20261208", "2026-12-08T00:00:00Z",
+                    "2026-12-08\n"):
+            with self.subTest(retrieved=bad), self.assertRaisesRegex(ValueError, "retrieved"):
+                assess(candidate(retrieved=bad), target())
+        result = assess(candidate(source_url="https://example.invalid:443/docs?version=1#section",
+                                  retrieved="2024-02-29"), target())
+        self.assertEqual(result["decision"], "static-candidate")
+        self.assertFalse(result["hardware_verified"])
+        self.assertEqual({c["evidence"] for c in result["checks"]}, {"declared"})
+
     def test_candidate_contract_is_closed(self):
         value = candidate(); value["extra"] = True
         with self.assertRaisesRegex(ValueError, "unexpected NIM candidate fields"):

@@ -1,6 +1,8 @@
 """Static NIM candidate assessment. Inputs are declarations; no container is run."""
 
 import re
+from datetime import date
+from urllib.parse import urlsplit
 
 FORMAT = "egrit-preflight.nim-candidate/1"
 ASSESSMENT_FORMAT = "egrit-preflight.nim-assessment/1"
@@ -24,6 +26,31 @@ def _text(value, name):
     if not isinstance(value, str) or not value.strip() or len(value) > 300:
         raise ValueError("expected " + name)
     return value
+
+
+def _source_url(value):
+    """Validate a declared reference; this does not fetch or authenticate it."""
+    _text(value, "source_url")
+    if (not value.startswith("https://") or not value.isprintable()
+            or any(ch.isspace() for ch in value) or "\\" in value):
+        raise ValueError("expected an https source_url")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+        if (not parsed.hostname or parsed.username is not None or parsed.password is not None or port == 0):
+            raise ValueError
+    except ValueError:
+        raise ValueError("expected an https source_url") from None
+
+
+def _retrieved(value):
+    _text(value, "retrieved")
+    try:
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
+            raise ValueError
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError("expected a real YYYY-MM-DD retrieved date") from None
 
 
 def _identity_token(value):
@@ -67,8 +94,10 @@ def assess(candidate, target):
     digest = candidate["image_digest"]
     if candidate["format"] != FORMAT or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
         raise ValueError("unsupported candidate format or image digest")
-    for field in ("nim_version", "model", "source_url", "retrieved"):
+    for field in ("nim_version", "model"):
         _text(candidate[field], field)
+    _source_url(candidate["source_url"])
+    _retrieved(candidate["retrieved"])
     if candidate["profile_id"] is not None:
         _identity(candidate["profile_id"], "profile_id")
     for field in ("cpu_architectures", "supported_gpu_skus"):
