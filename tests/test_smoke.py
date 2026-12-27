@@ -257,12 +257,35 @@ class Smoke(unittest.TestCase):
                 self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
                 self.assertEqual(by_id(result, "jetson.gpu")["outcome"], "REQUIRES_HARDWARE")
 
+    def test_mutable_digest_receipt_rejects_invalid_reported_repository_syntax(self):
+        for repository in ("docker.io/library//ubuntu", "registry.example:/team/image",
+                           "ubuntu//", "registry.example/team/image/", "registry.example:bad/team/image",
+                           "registry.example:0/team/image", "registry.example:65536/team/image",
+                           "registry..example/team/image", "registry-.example/team/image",
+                           "team/UpperCase", "team/.image", "team/image--",
+                           "team/image___name"):
+            ref = repository + ":tag"
+            request = ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref]
+            with self.subTest(repository=repository):
+                fake = runner(ok("aarch64\n"))
+                def scripted(argv, timeout):
+                    if argv == request:
+                        fake.calls.append(list(argv))
+                        return CmdResult(list(argv), 0, repository + "@" + DIGEST)
+                    return fake(argv, timeout)
+                result = run_smoke(ref, allow_mutable=True, runner=scripted, name="n")
+                self.assertIsNone(result["digest"])
+                self.assertEqual(by_id(result, "reference.pinned")["outcome"], "UNKNOWN")
+                self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+
     def test_mutable_digest_receipt_accepts_familiar_and_exact_registry_names(self):
         for ref, repo in (("ubuntu:24.04", "ubuntu"), ("ubuntu", "docker.io/library/ubuntu"),
                           ("library/ubuntu:24.04", "index.docker.io/library/ubuntu"),
                           ("docker.io/team/image:tag", "team/image"),
                           ("localhost:5000/org/image:tag", "localhost:5000/org/image"),
-                          ("nvcr.io/nvidia/l4t:tag", "nvcr.io/nvidia/l4t")):
+                          ("nvcr.io/nvidia/l4t:tag", "nvcr.io/nvidia/l4t"),
+                          ("registry.example:443/team/image__name.test-abc--def:tag",
+                           "registry.example:443/team/image__name.test-abc--def")):
             for ending in ("", "\n", "\r\n"):
                 with self.subTest(ref=ref, repo=repo, ending=ending):
                     fake = runner(ok("aarch64\n"))

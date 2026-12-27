@@ -368,6 +368,26 @@ def _familiar_repository(ref):
     return "docker.io/" + path
 
 
+def _valid_reported_repository(repository):
+    """Conservative repository syntax at the evidence boundary, not CLI admission."""
+    parts = repository.split("/")
+    if not parts or any(not part for part in parts):
+        return False
+    first = parts[0]
+    if len(parts) > 1 and ("." in first or ":" in first or first == "localhost"):
+        host, separator, port = first.partition(":")
+        label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+        if not re.fullmatch(rf"{label}(?:\.{label})*", host):
+            return False
+        if separator and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+            return False
+        parts = parts[1:]
+    # Distribution path components: lower-case alphanumerics separated by
+    # a single dot/underscore, double underscore, or one or more hyphens.
+    component = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+    return all(re.fullmatch(component, part) is not None for part in parts)
+
+
 def _post_run_digest(ref, runner):
     """A mutable tag lookup is advisory only; never a run-time identity proof."""
     requested = ("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref)
@@ -387,7 +407,8 @@ def _post_run_digest(ref, runner):
     if not digest:
         return None
     repository = value[:digest.start()]
-    if repo_name(repository) != repository or _familiar_repository(repository) != _familiar_repository(ref):
+    if (not _valid_reported_repository(repository) or repo_name(repository) != repository
+            or _familiar_repository(repository) != _familiar_repository(ref)):
         return None
     return digest.group(1)
 
