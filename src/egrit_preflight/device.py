@@ -68,13 +68,23 @@ def package_version(runner, pattern):
                 "reason": "package query returned malformed row boundaries or non-ASCII text"}
     versions = set()
     for line in stdout.splitlines():
-        status, _, version = line.partition("\t")
+        status, separator, version = line.partition("\t")
         installed = " ok installed"
-        if not status.endswith(installed):
-            continue
-        if status.removesuffix(installed) not in {"unknown", "install", "hold", "deinstall", "purge"}:
+        # Every row is part of the receipt, including packages not installed.
+        if status.endswith(installed) and status.removesuffix(installed) not in {
+            "unknown", "install", "hold", "deinstall", "purge"
+        }:
             return {"value": None, "source": source, "status": "unknown",
                     "reason": "an installed package has an unrecognised status"}
+        if not separator or "\t" in version or not re.fullmatch(
+            r"(?:unknown|install|hold|deinstall|purge) (?:ok|reinstreq) "
+            r"(?:not-installed|config-files|half-installed|unpacked|half-configured|triggers-awaited|triggers-pending|installed)",
+            status,
+        ):
+            return {"value": None, "source": source, "status": "unknown",
+                    "reason": "package query returned an unrecognised status row"}
+        if not status.endswith(installed):
+            continue
         match = re.fullmatch(r"(?:(?P<epoch>[0-9]+):)?(?P<numeric>[0-9]+(?:\.[0-9]+)+)"
                              r"(?P<suffix>[-+][0-9A-Za-z.+~:-]+)?", version)
         if match:
