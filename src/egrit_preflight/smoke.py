@@ -268,7 +268,20 @@ def _remove(runner, name):
             r = runner(["docker", "rm", "-f", name], 30)
         except Exception:
             continue
-        if r.returncode == 0 or re.search(r"No such container", r.stderr, re.I):
+        if (type(getattr(r, "returncode", None)) is not int
+                or getattr(r, "timed_out", None) is not False
+                or getattr(r, "truncated", None) is not False
+                or getattr(r, "not_found", None) is not False
+                or not isinstance(getattr(r, "stdout", None), str)
+                or not isinstance(getattr(r, "stderr", None), str)):
+            continue
+        # A successful deletion or an exact daemon absence diagnostic for
+        # this name may establish removal; an incomplete or unrelated
+        # error must retain the unresolved state.
+        absent = (r.returncode == 1 and re.fullmatch(
+            r"(?i:(?:Error(?: response from daemon)?:[ \t]*)?No such container: )" + re.escape(name),
+            r.stderr.strip()))
+        if r.returncode == 0 or absent:
             return True
     return False
 

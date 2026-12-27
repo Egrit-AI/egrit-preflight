@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from egrit_preflight.runner import MAX_CAPTURE, CmdResult, run
-from egrit_preflight.smoke import MAX_VOLUMES, build_run_argv, declared_volumes, run_smoke
+from egrit_preflight.smoke import MAX_VOLUMES, _remove, build_run_argv, declared_volumes, run_smoke
 from tests.fakes import DIGEST, FakeRunner, bad, inspect_rule, ok
 
 DAEMON = (("docker", "info"), ok("27.0.1"))
@@ -217,6 +217,51 @@ class RuntimeAndGpu(unittest.TestCase):
 
 
 class Cleanup(unittest.TestCase):
+    def test_cleanup_refuses_incomplete_or_unbound_receipts(self):
+        target = "egrit-x"
+        base = dict(returncode=0, stdout=target + "\n", stderr="", not_found=False,
+                    timed_out=False, truncated=False)
+        for change in ({"returncode": False}, {"returncode": 0.0},
+                       {"not_found": True}, {"not_found": None}, {"not_found": 0},
+                       {"timed_out": True}, {"timed_out": None}, {"timed_out": 0},
+                       {"truncated": True}, {"truncated": None}, {"truncated": 0},
+                       {"stdout": None}, {"stdout": b"egrit-x"},
+                       {"stderr": None}, {"stderr": b"bad"},
+                       {"returncode": 1, "stderr": "Error: No such container: another"},
+                       {"returncode": 1, "stderr": "Error: No such container: Egrit-x"},
+                       {"returncode": 1, "stderr": "Error: No such container: egrit-x\nmore diagnostics"},
+                       {"returncode": 1, "stderr": "prefix No such container: egrit-x"},
+                       {"returncode": 1, "stderr": "No such container"},
+                       {"returncode": -9, "stderr": "Error: No such container: egrit-x"},
+                       {"returncode": 1, "stderr": "Error: No such container: egrit-x", "timed_out": True},
+                       {"returncode": 1, "stderr": "Error: No such container: egrit-x", "truncated": True}):
+            with self.subTest(change=change):
+                calls = []
+                result = CmdResult([], **{**base, **change})
+                def runner(argv, timeout):
+                    calls.append((argv, timeout))
+                    return result
+                self.assertFalse(_remove(runner, target))
+                self.assertEqual(calls, [(["docker", "rm", "-f", target], 30)] * 2)
+
+    def test_cleanup_complete_bound_receipt_or_successful_retry(self):
+        target = "egrit-x"
+        for result in (ok(target + "\n"), ok(),
+                       bad("No such container: egrit-x"),
+                       bad("Error: No such container: egrit-x\n"),
+                       bad("Error response from daemon: No such container: egrit-x")):
+            with self.subTest(result=result):
+                calls = []
+                def runner(argv, timeout):
+                    calls.append(argv)
+                    return result
+                self.assertTrue(_remove(runner, target))
+                self.assertEqual(calls, [["docker", "rm", "-f", target]])
+        receipts = iter([CmdResult([], 0, "", truncated=True), ok(target)])
+        self.assertTrue(_remove(lambda argv, timeout: next(receipts), target))
+        with self.assertRaises(StopIteration):
+            next(receipts)
+
     def test_ctrl_c_during_the_run_removes_the_container_and_propagates(self):
         def interrupt(argv):
             raise KeyboardInterrupt
