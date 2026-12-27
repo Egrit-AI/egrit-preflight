@@ -151,6 +151,13 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     checks = []
     res = {"reference": ref, "digest": None, "test": test, "platform": PLATFORM, "isolation": ISOLATION,
            "executed": False, "checks": checks}
+    # The CLI flags are booleans. Direct callers must use the same
+    # explicit opt-ins: a truthy string or integer must not authorize
+    # pulling an image or bypassing digest pinning.
+    if type(pull) is not bool or type(allow_mutable) is not bool:
+        checks.append(o.check("smoke.consent", o.FAIL,
+                              "Smoke pull and mutable-reference opt-ins must be booleans; nothing was run."))
+        return res
     refusal, digest = argument_preflight(ref, test, allow_mutable, module)
     if refusal == "reference.valid":
         checks.append(o.check("reference.valid", o.FAIL, "Not a valid image reference.", detail=repr(ref)[:120],

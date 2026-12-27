@@ -117,6 +117,32 @@ class Smoke(unittest.TestCase):
         self.assertEqual(run_smoke(PINNED, test="rm-rf", runner=fake)["checks"][0]["outcome"], "FAIL")
         self.assertEqual(fake.calls, [])
 
+    def test_direct_smoke_api_requires_actual_opt_in_booleans_before_queries(self):
+        for option in ("pull", "allow_mutable"):
+            for value in (None, 0, 1, "false", "true", "", [], {}):
+                for ref in (PINNED, "ubuntu:24.04"):
+                    with self.subTest(option=option, value=value, ref=ref):
+                        fake = runner(ok("aarch64\n"))
+                        # A genuine mutable opt-in for the pull cases ensures an
+                        # invalid pull flag is itself refused, not a tag issue.
+                        options = {"allow_mutable": True, option: value}
+                        result = run_smoke(ref, runner=fake, name="n", **options)
+                        self.assertEqual(fake.calls, [])
+                        self.assertFalse(result["executed"])
+                        self.assertEqual(by_id(result, "smoke.consent")["outcome"], "FAIL")
+
+    def test_direct_smoke_api_retains_explicit_boolean_opt_ins(self):
+        fake = runner(ok("aarch64\n"))
+        result = run_smoke(PINNED, pull=False, allow_mutable=False, runner=fake, name="n")
+        self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+        self.assertFalse(any(c[:2] == ["docker", "pull"] for c in fake.calls))
+
+        fake = runner(ok("aarch64\n"))
+        result = run_smoke("ubuntu:24.04", pull=True, allow_mutable=True, runner=fake, name="n")
+        self.assertEqual(by_id(result, "reference.pinned")["outcome"], "UNKNOWN")
+        self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+        self.assertIn(["docker", "pull", "--platform", "linux/arm64", "ubuntu:24.04"], fake.calls)
+
     def test_pull_only_when_asked(self):
         fake = runner(ok("aarch64\n"))
         run_smoke(PINNED, runner=fake, name="n")
