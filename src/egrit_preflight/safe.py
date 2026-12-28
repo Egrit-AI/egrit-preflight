@@ -4,6 +4,7 @@ and text that came from a container before it reaches a terminal."""
 import json
 import os
 import re
+import shlex
 import stat
 
 MAX_FILE_BYTES = 1024 * 1024
@@ -27,6 +28,37 @@ def loads(text):
 def as_str(value, limit=200):
     """A short, printable string, or None if the value is not a string."""
     return clean(value)[:limit] if isinstance(value, str) else None
+
+
+def os_release_id(text):
+    """Read one complete ID assignment, returning (value, number of attempts).
+
+    This is lexical only: never expand or execute a shell assignment. Count
+    competing malformed delimiter spellings, but do not accept them as ID.
+    """
+    if not isinstance(text, str):
+        return None, 0
+    lines = []
+    raw_lines = text.split("\n")
+    for index, raw in enumerate(raw_lines):
+        line = raw.removesuffix("\r") if index < len(raw_lines) - 1 else raw
+        if any(not char.isprintable() and char != "\t" for char in line):
+            return None, 0
+        trimmed = line.strip(" \t")
+        if trimmed and not trimmed.startswith("#"):
+            try:
+                shlex.split(line, comments=False, posix=True)
+            except ValueError:
+                return None, 0
+        lines.append(trimmed)
+    assignments = [line for line in lines if re.match(r"ID[ \t]*=", line)]
+    attempts = len(assignments)
+    if attempts != 1 or not assignments[0].startswith("ID="):
+        return None, attempts
+    value = assignments[0][3:]
+    if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+        value = value[1:-1]
+    return (value if re.fullmatch(r"[a-z0-9._-]+", value) else None), attempts
 
 
 def device_tree_model(raw, *, identity=False):

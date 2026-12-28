@@ -69,15 +69,15 @@ def _under(root, path):
     return Path(root) / path.lstrip("/")
 
 
-def _read_text(root, path, limit=65536):
+def _read_text(root, path, limit=65536, *, strict=False):
     target = _under(root, path)
     try:
-        return safe.read_small_file(target, limit=limit).decode("utf-8", errors="replace"), None
+        return safe.read_small_file(target, limit=limit).decode("utf-8", errors="strict" if strict else "replace"), None
     except PermissionError:
         return None, "denied"
     except FileNotFoundError:
         return None, "missing"
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None, "error"
 
 
@@ -179,24 +179,18 @@ def _query_nix_version(runner, nix_bin):
 def read_os_release(root):
     """Read the local release file, falling back to the vendor file only when missing."""
     release_path = "/etc/os-release"
-    os_release, os_err = _read_text(root, release_path)
+    os_release, os_err = _read_text(root, release_path, strict=True)
     if os_err == "missing":
         release_path = "/usr/lib/os-release"
-        os_release, os_err = _read_text(root, release_path)
+        os_release, os_err = _read_text(root, release_path, strict=True)
     return os_release, os_err, release_path
 
 
 def _detect_nixos(root):
     """Detect NixOS separately from Nix installation."""
     os_release, os_err, release_path = read_os_release(root)
-    identifiers = [line[3:].strip() for line in (os_release or "").splitlines() if line.startswith("ID=")]
-    nixos_id = None
-    if len(identifiers) == 1:
-        identifier = identifiers[0]
-        if len(identifier) >= 2 and identifier[0] in ("'", '"') and identifier[-1] == identifier[0]:
-            identifier = identifier[1:-1]
-        if re.fullmatch(r"[a-z0-9._-]+", identifier):
-            nixos_id = identifier == "nixos"
+    identifier, attempts = safe.os_release_id(os_release)
+    nixos_id = identifier == "nixos" if identifier is not None else None
 
     etc_nixos_exists = None
     etc_nixos_err = None
@@ -244,7 +238,7 @@ def _detect_nixos(root):
         state = "denied"
     elif etc_nixos_err == "error":
         state = "error"
-    elif len(identifiers) > 1 or (nixos_id is False and etc_nixos_exists):
+    elif attempts > 1 or (nixos_id is False and etc_nixos_exists):
         state = "ambiguous"
     elif nixos_id is not None:
         is_nixos = nixos_id

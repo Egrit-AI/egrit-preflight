@@ -5,7 +5,6 @@ This limits what Egrit-Preflight itself asks the image to do. It does not make a
 """
 
 import re
-import shlex
 import uuid
 
 from . import host as hostmod
@@ -24,30 +23,8 @@ def _os_release_has_id(text, _module):
     Do not execute shell syntax or turn VERSION_ID, comments or display strings
     into an ID. This remains image-reported CPU smoke, not identity attestation.
     """
-    lines = []
-    for raw in text.split("\n"):
-        line = raw.removesuffix("\r")
-        # os-release permits line-delimited assignments, not multiline
-        # values or continued commands. Lexically check quote/escape
-        # closure on each non-comment line without expansion or execution.
-        if any(not char.isprintable() and char != "\t" for char in line):
-            return False
-        trimmed = line.strip(" \t")
-        if trimmed and not trimmed.startswith("#"):
-            try:
-                shlex.split(line, comments=False, posix=True)
-            except ValueError:
-                return False
-        lines.append(trimmed)
-    # Count whitespace-prefixed or malformed ID attempts too; never discard
-    # a competing declaration simply because its assignment syntax is wrong.
-    assignments = [line for line in lines if re.match(r"ID[ \t]*=", line)]
-    if len(assignments) != 1 or not assignments[0].startswith("ID="):
-        return False
-    value = assignments[0][3:]
-    if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
-        value = value[1:-1]
-    return re.fullmatch(r"[a-z0-9._-]+", value) is not None
+    identifier, _attempts = safe.os_release_id(text)
+    return identifier is not None
 
 
 # name -> (argv run inside the image, check on stdout given the module, expectation). "{module}" is replaced.

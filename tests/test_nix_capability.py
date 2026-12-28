@@ -13,7 +13,8 @@ from unittest.mock import patch
 from egrit_preflight import cli
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.evidence_validation import validate_evidence
-from egrit_preflight.nix import collect_nix_capability, inspect_flake_lock, inspect_closure_paths
+from egrit_preflight.nix import _detect_nixos, collect_nix_capability, inspect_flake_lock, inspect_closure_paths
+from egrit_preflight.smoke import _os_release_has_id
 from tests.fakes import FakeRunner
 from tests.test_capture import Session
 
@@ -225,6 +226,59 @@ class NixCapabilityTests(unittest.TestCase):
                 value = collect_nix_capability(root=self.root)["value"]["nixos"]
                 self.assertIsNone(value["detected"])
                 self.assertEqual(value["state"], "ambiguous")
+
+    def test_nixos_id_and_cpu_smoke_share_complete_non_shell_receipt_grammar(self):
+        config = self.root / "etc/os-release"
+        config.parent.mkdir()
+        vendor = self.root / "usr/lib/os-release"
+        vendor.parent.mkdir(parents=True)
+        vendor.write_text("ID=nixos\n")
+        cases = (
+            ("bare", b"ID=nixos", True, "observed"),
+            ("lf", b"ID=nixos\n", True, "observed"),
+            ("quoted", b'ID="nixos"\r\n', True, "observed"),
+            ("single_quote", b"ID='debian'\n", False, "missing"),
+            ("non_nixos", b"ID=ubuntu\n", False, "missing"),
+            ("leading_spaces", b"  ID=nixos\n", True, "observed"),
+            ("comment", b"# ID=nixos\nID=ubuntu\n", False, "missing"),
+            ("display", b'PRETTY_NAME="ID=nixos"\nID=ubuntu\n', False, "missing"),
+            ("duplicate", b"ID=nixos\nID=ubuntu\n", None, "ambiguous"),
+            ("duplicate_padded", b"ID=nixos\n  ID=ubuntu\n", None, "ambiguous"),
+            ("duplicate_bad_delimiter", b"ID=nixos\nID =ubuntu\n", None, "ambiguous"),
+            ("duplicate_same", b"ID=nixos\nID=nixos\n", None, "ambiguous"),
+            ("form_feed", b"PRETTY_NAME=foo\fID=nixos\n", None, "unknown"),
+            ("vertical_tab", b"PRETTY_NAME=foo\vID=nixos\n", None, "unknown"),
+            ("unicode_separator", "PRETTY_NAME=foo\u2028ID=nixos\n".encode(), None, "unknown"),
+            ("bare_cr", b"ID=nixos\r", None, "unknown"),
+            ("embedded_cr", b"NAME=foo\rID=nixos\n", None, "unknown"),
+            ("multiline_quote", b'PRETTY_NAME="foo\nID=nixos\n"\n', None, "unknown"),
+            ("continued_assignment", b"PRETTY_NAME=foo\\\nID=nixos\n", None, "unknown"),
+            ("unterminated_metadata", b'ID=nixos\nNAME="foo\n', None, "unknown"),
+            ("invalid_utf8", b"ID=nixos\nNAME=\xff\n", None, "unknown"),
+            ("nul", b"ID=nixos\nNAME=\0\n", None, "unknown"),
+            ("after_equal_padding", b"ID= nixos\n", None, "unknown"),
+            ("empty", b"ID=\n", None, "unknown"),
+            ("not_id", b"VERSION_ID=nixos\n", None, "unknown"),
+        )
+        for label, raw, expected, state in cases:
+            with self.subTest(label=label):
+                config.write_bytes(raw)
+                result, source = _detect_nixos(self.root)
+                self.assertEqual(source, "/etc/os-release")
+                self.assertIs(result["detected"], expected)
+                self.assertEqual(result["state"], state)
+                self.assertIs(result["os_release_nixos"], expected)
+                self.assertIs(result["etc_nixos_marker"], False)
+                self.assertEqual(result["active_system_state"], "missing")
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                self.assertEqual(_os_release_has_id(text, None), expected is not None)
+        config.unlink()
+        result, source = _detect_nixos(self.root)
+        self.assertEqual(source, "/usr/lib/os-release")
+        self.assertIs(result["detected"], True)
 
     def test_unreadable_marker_does_not_discard_nix_observations(self):
         self._make_nix_bin()
