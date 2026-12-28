@@ -620,6 +620,100 @@ class ArchiveEvidenceBoundaries(unittest.TestCase):
                         ("index.json", json.dumps({"manifests": [descriptor, descriptor]}).encode())])
         self.assert_unknown(archive, "no single image")
 
+    def _platform_fallback_fixtures(self):
+        import hashlib
+        empty, installed = layer({}), layer({STATUS: JETPACK_LIKE})
+
+        def digest(data):
+            return "sha256:" + hashlib.sha256(data).hexdigest()
+
+        def blob(data):
+            return ("blobs/sha256/" + digest(data).split(":")[1], data)
+
+        def manifest(data):
+            return json.dumps({"layers": [{"digest": digest(data)}]}).encode()
+
+        def descriptor(data, arch="arm64", os_name="linux"):
+            return {"digest": digest(data), "platform": {"os": os_name, "architecture": arch}}
+
+        def index(*descriptors):
+            return json.dumps({"manifests": descriptors}).encode()
+
+        old, good = manifest(empty), manifest(installed)
+        base = [blob(empty), blob(installed), blob(old), blob(good)]
+        docker = [("chosen/layer.tar", installed), ("manifest.json", b'[{"Layers":["chosen/layer.tar"]}]')]
+        conflict = [
+            ("multiple-distinct", index(descriptor(old), descriptor(good)), []),
+            ("multiple-distinct-reversed", index(descriptor(good), descriptor(old)), []),
+            ("multiple-identical", index(descriptor(good), descriptor(good)), []),
+            ("foreign-only", index(descriptor(old, "amd64")), []),
+            ("wrong-os", index(descriptor(old, "arm64", "windows")), []),
+            ("foreign-and-wrong-os", index(descriptor(old, "amd64"), descriptor(good, "arm64", "windows")), []),
+        ]
+        for label, doc, _ in tuple(conflict):
+            # The selected top-level descriptor may lead to another explicit index.
+            conflict.append(("nested-" + label, index(descriptor(doc)), [blob(doc)]))
+
+        def archive(index_bytes=None, extra=(), fallback=True):
+            entries = list(base)
+            if index_bytes is not None:
+                entries.append(("index.json", index_bytes))
+            entries.extend(extra)
+            if fallback:
+                entries.extend(docker)
+            return _tar(entries)
+
+        refused = [(label, archive(doc, extra, fallback), fallback)
+                   for label, doc, extra in conflict for fallback in (False, True)]
+        single_nested = index(descriptor(good))
+        attestation = dict(descriptor(old, "unknown", "unknown"),
+                           annotations={"vnd.docker.reference.type": "attestation-manifest"})
+        controls = [
+            ("docker-only", archive()),
+            ("empty-index", archive(index())),
+            ("malformed-index", archive(b'{"manifests":')),
+            ("malformed-descriptors", archive(b'{"manifests":[null]}')),
+            ("unknown-platform", archive(index(descriptor(good, "unknown", "unknown")))),
+            ("incomplete-platform", archive(index({"digest": digest(good), "platform": {"os": "linux"}}))),
+            ("attestation-only", archive(index(attestation))),
+            ("ordinary-oci", archive(index(descriptor(good)), fallback=False)),
+            ("matching-and-foreign", archive(index(descriptor(old, "amd64"), descriptor(good)), fallback=False)),
+            ("matching-and-attestation", archive(index(attestation, descriptor(good)), fallback=False)),
+            ("platformless-single", archive(index({"digest": digest(good)}), fallback=False)),
+            ("platformless-nested", archive(index({"digest": digest(single_nested)}), [blob(single_nested)], False)),
+        ]
+        # A single matching OCI manifest wins; its empty database does not use legacy Docker metadata.
+        empty_selected = archive(index(descriptor(old)))
+        return refused, controls, empty_selected
+
+    def test_explicit_oci_platform_conflicts_never_fall_back_to_unbound_docker(self):
+        refused, _, _ = self._platform_fallback_fixtures()
+        for label, archive, fallback in refused:
+            with self.subTest(label=label, fallback=fallback):
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(text)
+                self.assertEqual(paths, [])
+                self.assertEqual(reason.code, "manifest_unusable")
+                self.assertIn("explicit OCI platform selection is ambiguous or incompatible", reason)
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    self.assert_unknown(archive, "explicit OCI platform selection")
+
+    def test_oci_platform_selection_preserves_ordinary_fallback_and_unique_index(self):
+        _, controls, empty_selected = self._platform_fallback_fixtures()
+        for label, archive in controls:
+            with self.subTest(label=label):
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(reason)
+                self.assertEqual(runtime_versions(text, paths)["cuda"]["value"], "12.6.68")
+                self.assertEqual(runtime_versions(text, paths)["tensorrt"]["value"], "10.3.0.30")
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    report = run(archive)
+                self.assertEqual(by_id(report, "runtime.cuda")["detail"]["image_source"], "observed_in_image")
+        text, paths, reason = db_of(empty_selected)
+        self.assertIsNone(text)
+        self.assertEqual(paths, [])
+        self.assertEqual(reason.code, "database_absent")
+
     def test_status_file_quota_stops_before_reading_the_excess_file(self):
         # A small quota exercises the same branch without allocating a large hostile archive.
         files = {"var/lib/dpkg/status.d/" + str(n): JETPACK_LIKE for n in range(4)}

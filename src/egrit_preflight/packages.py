@@ -98,6 +98,10 @@ class _DuplicateArchivePath(ValueError):
     pass
 
 
+class _ExplicitPlatformConflict(ValueError):
+    pass
+
+
 _AMBIGUOUS_JSON = object()
 
 
@@ -241,6 +245,14 @@ def _digest_path(digest):
 INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 
 
+def _has_explicit_platform(descriptor):
+    platform = descriptor.get("platform")
+    return (isinstance(platform, dict) and all(
+        isinstance(value := platform.get(key), str) and value != "unknown"
+        and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", value)
+        for key in ("os", "architecture")))
+
+
 def _from_index(doc, jsons, architecture, repeated, depth=0):
     """Layer paths of one unambiguous inspected platform in an OCI index, or None."""
     if doc is _AMBIGUOUS_JSON:
@@ -261,7 +273,11 @@ def _from_index(doc, jsons, architecture, repeated, depth=0):
     images = [m for m in manifests if not (isinstance(m.get("annotations"), dict)
                                            and m["annotations"].get("vnd.docker.reference.type") == "attestation-manifest")]
     if len(plat) > 1:
-        return None
+        raise _ExplicitPlatformConflict()
+    # A populated index with only explicitly incompatible image platforms is negative evidence,
+    # not missing metadata. Do not use an unbound legacy manifest to override that selection.
+    if not plat and images and all(_has_explicit_platform(m) for m in images):
+        raise _ExplicitPlatformConflict()
     # A nested index may omit its platform. A descriptor that names a different platform cannot be substituted.
     chosen = plat or ([images[0]] if len(images) == 1 and "platform" not in images[0] else [])
     for m in chosen:
@@ -346,6 +362,10 @@ def read_archive(stream, deadline=None, architecture="arm64"):
         return None, [], _ArchiveReason(
             "the exported archive has repeated JSON object members in its selected image manifest or index",
             "manifest_unusable")
+    except _ExplicitPlatformConflict:
+        return None, [], _ArchiveReason(
+            "the exported archive names no single image for the inspected platform: "
+            "explicit OCI platform selection is ambiguous or incompatible", "manifest_unusable")
     if not order:
         return None, [], _ArchiveReason(
             "the exported archive names no single image and its layers (no usable index.json or manifest.json)",
