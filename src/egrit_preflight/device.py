@@ -139,7 +139,9 @@ def l4t_release(raw):
     if separator and line.endswith(b"\r"):
         line = line[:-1]
     if (not line or len(line) > 1024 or re.search(rb"[^\t -~]", line)
-            or line.count(b"REVISION:") != 1):
+            # Recognise duplicate field names at comma boundaries even if
+            # their delimiter is malformed; the first field stays strict.
+            or len(re.findall(rb"(?:^|,)[ \t]*REVISION[ \t]*:", line)) != 1):
         return None
     match = re.match(rb"^#[ \t]*R([0-9]+)[ \t]*\(release\),[ \t]*REVISION:[ \t]*"
                      rb"([0-9]+(?:\.[0-9]+)*)(?=[ \t]*,|[ \t]*$)", line)
