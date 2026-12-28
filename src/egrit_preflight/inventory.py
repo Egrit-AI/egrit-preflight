@@ -64,21 +64,25 @@ def _memory_bytes(text, field):
     return value if value < 2**64 else None
 
 
-def _complete_command_receipt(result):
-    """Only a typed, complete success may supply an observed command value."""
+def _complete_command_receipt(result, requested):
+    """Only a typed, complete success for this exact query may supply an observation."""
     return (type(getattr(result, "returncode", None)) is int and result.returncode == 0
             and getattr(result, "not_found", None) is False
             and getattr(result, "timed_out", None) is False
             and getattr(result, "truncated", None) is False
             and isinstance(getattr(result, "stdout", None), str)
-            and isinstance(getattr(result, "stderr", None), str))
+            and isinstance(getattr(result, "stderr", None), str)
+            and isinstance(getattr(result, "argv", None), (list, tuple))
+            and all(isinstance(arg, str) for arg in result.argv)
+            and tuple(result.argv) == requested)
 
 
 def _opencv_build(runner):
     source = "opencv_version --verbose"
     version = cuda = None
-    result = runner(["opencv_version", "--verbose"], timeout=5)
-    if _complete_command_receipt(result):
+    requested = ("opencv_version", "--verbose")
+    result = runner(list(requested), timeout=5)
+    if _complete_command_receipt(result, requested):
         lines = [line.strip(" \t") for line in result.stdout.replace("\r\n", "\n").split("\n")]
         headers = [line for line in lines if line.startswith("General configuration for OpenCV ")]
         if len(headers) == 1:
@@ -136,9 +140,10 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
     facts["cudnn"] = runtime_version(runner, "cudnn", root, database)
     facts["vpi"] = runtime_version(runner, "vpi", root, database)
     facts["opencv_version"], facts["opencv_cuda_build"] = _opencv_build(runner)
-    mode = runner(["nvpmodel", "-q"], timeout=5)
+    requested = ("nvpmodel", "-q")
+    mode = runner(list(requested), timeout=5)
     mode_value = None
-    if _complete_command_receipt(mode):
+    if _complete_command_receipt(mode, requested):
         # A single complete record is evidence; do not pick one out of mixed output.
         mode_match = re.fullmatch(r"NV Power Mode:[ \t]*([^ \t\r\n][^\r\n]*)\r?\n([0-9]{1,10})",
                                   mode.stdout.strip())

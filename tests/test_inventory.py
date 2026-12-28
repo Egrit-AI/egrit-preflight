@@ -1,6 +1,7 @@
 import io
 import json
 import tempfile
+from dataclasses import replace
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -158,7 +159,7 @@ class InventoryTests(unittest.TestCase):
                 def runner(argv, timeout):
                     if argv == ["opencv_version", "--verbose"]:
                         self.assertEqual(timeout, 5)
-                        return result
+                        return replace(result, argv=list(argv))
                     return bad()
                 with tempfile.TemporaryDirectory() as directory:
                     record = collect_inventory(runner, Path(directory))
@@ -188,7 +189,7 @@ class InventoryTests(unittest.TestCase):
                            {"stderr": None}, {"stderr": b"bad"}):
                 with self.subTest(command=command, change=change):
                     details = {"returncode": 0, "stdout": output, **change}
-                    result = CmdResult([], **details)
+                    result = CmdResult(list(command), **details)
                     def runner(argv, timeout):
                         return result if tuple(argv) == command else bad()
                     with tempfile.TemporaryDirectory() as directory:
@@ -196,6 +197,43 @@ class InventoryTests(unittest.TestCase):
                     for key, value in zip(keys, values):
                         self.assertEqual(facts[key]["value"], None if change else value)
                         self.assertEqual(facts[key]["status"], "unknown" if change else "observed")
+
+    def test_inventory_observations_require_exact_bound_command_receipts(self):
+        opencv = "General configuration for OpenCV 4.12.0 =====================================\n  NVIDIA CUDA: YES\n"
+        power = "NV Power Mode: 15W\n0\n"
+        cases = (
+            (("opencv_version", "--verbose"), opencv, ("opencv_version", "opencv_cuda_build"), ("4.12.0", True)),
+            (("nvpmodel", "-q"), power, ("power_mode",), ({"name": "15W", "id": 0},)),
+        )
+        for command, output, keys, values in cases:
+            for variant in ("empty", "wrong_command", "wrong_argument", "mutation", "nontext_argv",
+                            "tuple", "list"):
+                with self.subTest(command=command, variant=variant):
+                    def runner(argv, timeout):
+                        if tuple(argv) != command:
+                            return CmdResult(list(argv), 1)
+                        self.assertEqual(timeout, 5)
+                        receipt = CmdResult(list(argv), 0, output)
+                        if variant == "empty":
+                            receipt.argv = []
+                        elif variant == "wrong_command":
+                            receipt.argv[0] = "unrelated"
+                        elif variant == "wrong_argument":
+                            receipt.argv[-1] = "--unrelated"
+                        elif variant == "mutation":
+                            argv[-1] = "--unrelated"
+                            receipt.argv = argv
+                        elif variant == "nontext_argv":
+                            receipt.argv[-1] = None
+                        elif variant == "tuple":
+                            receipt.argv = tuple(argv)
+                        return receipt
+                    with tempfile.TemporaryDirectory() as directory:
+                        facts = collect_inventory(runner, Path(directory))["inventory"]["facts"]
+                    for key, value in zip(keys, values):
+                        valid = variant in ("tuple", "list")
+                        self.assertEqual(facts[key]["value"], value if valid else None)
+                        self.assertEqual(facts[key]["status"], "observed" if valid else "unknown")
 
     def test_memory_reports_only_single_bounded_values(self):
         for output, total in (
