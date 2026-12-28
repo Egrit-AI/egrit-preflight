@@ -192,13 +192,10 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
         reasons.append("/proc/device-tree/model could not be read")
     else:
         sources.append({"source": "/proc/device-tree/model", "sha256": _sha(raw_model)})
-        try:
-            model_text = raw_model.decode("utf-8").rstrip("\x00").strip("\n ")
-        except UnicodeDecodeError:
-            model_text = None
+        model_text = safe.device_tree_model(raw_model, identity=True)
         if model_text == "":
             reasons.append("/proc/device-tree/model is empty")
-        elif model_text is None or not model_text.isprintable() or safe.as_str(model_text) != model_text:
+        elif model_text is None:
             reasons.append("/proc/device-tree/model is not a valid printable model name")
         else:
             model = model_text

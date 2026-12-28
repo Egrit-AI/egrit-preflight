@@ -106,19 +106,7 @@ def _compatible_carrier_ids(compatibles: list[str]):
 
 def _read_model(root, path, *, limit=4096):
     raw, _ = _read_bytes(root, path, limit=limit)
-    if raw is None:
-        return None
-    # Device-tree strings normally have one terminating NUL. Also accept
-    # a single line ending in saved observations, not concatenated fields.
-    for terminator in (b"\x00", b"\r\n", b"\n"):
-        if raw.endswith(terminator):
-            raw = raw.removesuffix(terminator)
-            break
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    return text if text and text.isprintable() else None
+    return safe.device_tree_model(raw) or None
 
 
 def _identify_carrier(models: list[str], compatibles: list[str]):

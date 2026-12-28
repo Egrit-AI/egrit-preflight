@@ -73,7 +73,11 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
         release = safe.read_small_file(root / "etc/nv_tegra_release", limit=65536)
     except OSError:
         release = None
-    model = (_read_text(root, "/proc/device-tree/model") or "").strip("\x00\n ") or None
+    try:
+        model = safe.device_tree_model(safe.read_small_file(root / "proc/device-tree/model", limit=65536),
+                                       identity=True)
+    except OSError:
+        model = None
     markers = [m for m in ctx.CONTAINER_MARKERS if (root / m).exists()]
     status = _read_text(root, "/proc/self/status") or ""
     no_new_privs = any(line.split(":", 1)[1].strip() == "1" for line in status.splitlines()
@@ -81,7 +85,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     sudo = ctx._find_binary(root, "sudo", path_env) is not None
     nodes = ctx._gpu_device_nodes(root, opener, stat_path)
     return {
-        "board": safe.as_str(model) if model else None,
+        "board": model or None,
         "jetson_linux": l4t_release(release),
         "release_file_readable": release is not None,
         "container": bool(markers),

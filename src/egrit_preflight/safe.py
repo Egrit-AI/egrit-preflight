@@ -29,6 +29,32 @@ def as_str(value, limit=200):
     return clean(value)[:limit] if isinstance(value, str) else None
 
 
+def device_tree_model(raw, *, identity=False):
+    """One printable UTF-8 model string with at most one native or saved terminator.
+
+    Identity consumers may trim ordinary surrounding spaces but must not
+    truncate the value or turn malformed bytes into a different board name.
+    Display-only carrier/inventory readers retain their existing bounds.
+    """
+    if not isinstance(raw, bytes):
+        return None
+    for terminator in (b"\x00", b"\r\n", b"\n"):
+        if raw.endswith(terminator):
+            raw = raw.removesuffix(terminator)
+            break
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if text and not text.isprintable():
+        return None
+    if identity:
+        text = text.strip(" ")
+        if len(text) > 200:
+            return None
+    return text
+
+
 def read_small_file(path, limit=MAX_FILE_BYTES):
     """Bytes of a regular file of at most `limit` bytes. Refuses FIFOs, devices and directories without blocking."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))

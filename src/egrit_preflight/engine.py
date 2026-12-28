@@ -84,16 +84,20 @@ def record(engine_path, runner=None, root=None, now=None):
     from pathlib import Path
 
     from .device import RUNTIME_PACKAGES, inspect_device, package_version
-    from .inventory import _fact, _read
+    from .inventory import _fact
     from .runner import run
 
     runner, root = runner or run, Path(root or "/")
     engine_sha256 = digest(engine_path)
     tensorrt = package_version(runner, RUNTIME_PACKAGES["tensorrt"])
     device = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={"tensorrt": tensorrt})
-    model = _read(root, "/proc/device-tree/model").strip("\x00\n ")
+    try:
+        model = safe.device_tree_model(safe.read_small_file(root / "proc/device-tree/model", limit=65536),
+                                       identity=True)
+    except OSError:
+        model = None
     facts = {
-        "module": _fact(safe.as_str(model) if model else None, "/proc/device-tree/model"),
+        "module": _fact(model or None, "/proc/device-tree/model"),
         "jetpack": _fact(device["software"]["jetpack"], "dpkg-query nvidia-jetpack",
                          "nvidia-jetpack package not installed or unreadable"),
         "l4t": _fact(device["software"]["jetson_linux"], "/etc/nv_tegra_release"),

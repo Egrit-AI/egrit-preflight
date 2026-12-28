@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from egrit_preflight import cli, engine
+from egrit_preflight import carrier, cli, engine, report
+from egrit_preflight.doctor import environment
+from egrit_preflight.observe import Refused, observe_device
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner
@@ -83,6 +85,67 @@ class EngineRecordTests(unittest.TestCase):
             self.assertTrue(record["facts"][name]["reason"])
             self.assertEqual(checks["engine." + name], "UNKNOWN")
         self.assertEqual(checks["engine.l4t"], "PASS")
+
+    def test_identity_consumers_require_a_complete_bounded_model_receipt(self):
+        model = FILES["proc/device-tree/model"].rstrip("\0")
+        valid = model.encode()
+        cases = (
+            ("bare", valid, model),
+            ("nul", valid + b"\0", model),
+            ("lf", valid + b"\n", model),
+            ("crlf", valid + b"\r\n", model),
+            ("space", b"  " + valid + b"  \0", model),
+            ("utf8", "Modèle fictif\0".encode(), "Modèle fictif"),
+            ("at_limit", b"x" * 200 + b"\0", "x" * 200),
+            ("overlong", b"x" * 201 + b"\0", None),
+            ("oversized", b"x" * 65537, None),
+            ("double_nul", valid + b"\0\0", None),
+            ("leading_nul", b"\0" + valid + b"\0", None),
+            ("concatenated", valid + b"\0Another brand\0", None),
+            ("nul_lf", valid + b"\0\n", None),
+            ("lf_nul", valid + b"\n\0", None),
+            ("double_lf", valid + b"\n\n", None),
+            ("bare_cr", valid + b"\r", None),
+            ("multiline", valid + b"\nAnother brand", None),
+            ("tab", valid + b"\t", None),
+            ("invalid_utf8", valid + b"\xff", None),
+            ("escape", valid + b"\x1b", None),
+            ("empty", b"", None),
+            ("spaces_only", b"   \0", None),
+        )
+        for label, raw, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as d:
+                base = Path(d)
+                root = planted(base / "root")
+                (root / "proc/device-tree/model").write_bytes(raw)
+                display = carrier._read_model(root, "/proc/device-tree/model", limit=65536)
+                display_expected = {"space": "  " + model + "  ", "overlong": "x" * 201,
+                                    "spaces_only": "   "}.get(label, expected)
+                self.assertEqual(display, display_expected)  # Prior carrier/inventory parser unchanged.
+                artifact = base / "fixture.engine"
+                artifact.write_bytes(ENGINE)
+                build = engine.record(artifact, runner=runner(), root=root, now=NOW)
+                diagnostic = environment(root, path_env="/fixture/bin",
+                                         opener=lambda path: self.fail("unexpected device open"))
+                checks = report._board_checks({"environment": diagnostic}, None)
+                try:
+                    observed = observe_device(runner(), root, lambda: "aarch64", NOW)
+                except Refused:
+                    observed = None
+                self.assertEqual(build["module"], expected)
+                self.assertEqual(build["facts"]["module"]["status"], "observed" if expected else "unknown")
+                self.assertEqual(diagnostic["board"], expected)
+                self.assertEqual(checks[0]["outcome"], "PASS" if expected else "REQUIRES_HARDWARE")
+                self.assertEqual(build["jetpack"], "6.2.3")
+                self.assertEqual(build["l4t"], "36.5.2")
+                self.assertEqual(diagnostic["jetson_linux"], "36.5.2")
+                self.assertEqual(build["engine_sha256"], "sha256:" + hashlib.sha256(ENGINE).hexdigest())
+                if expected is None:
+                    self.assertIsNone(observed)
+                else:
+                    self.assertEqual(observed["observation"]["model"], expected)
+                    self.assertEqual(observed["observation"]["sources"][-1]["sha256"],
+                                     "sha256:" + hashlib.sha256(raw).hexdigest())
 
     def test_the_record_states_its_limits(self):
         with Recorded() as r:
