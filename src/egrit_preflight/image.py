@@ -217,9 +217,10 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     # A local index can return its daemon-native child first. Only a confirmed ARM64
     # child can supply the metadata in a local-only report about that platform.
     for extra in ([], ["--platform", "linux/arm64"]):
-        r = runner(["docker", "image", "inspect", *extra, ref], 30)
+        requested = ("docker", "image", "inspect", *extra, ref)
+        r = runner(list(requested), 30)
         data = None
-        if _complete_receipt(r):
+        if _local_inspect_receipt(r, requested):
             docs = safe.loads(r.stdout)
             if local_only and isinstance(docs, list) and len(docs) > 1:
                 saw_multiple = True
@@ -276,7 +277,7 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     if not _complete_receipt(r2):
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, "Image could not be inspected locally or in its registry.",
-            detail=(r2.stderr or r.stderr).strip()[-300:] or "no output",
+            detail=r2.stderr.strip()[-300:] or "no output",
             remediation="Check the reference, your network and registry login; or 'docker pull --platform linux/arm64 "
                         + ref + "' and run again.", command=_brief(r2)))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
@@ -730,6 +731,19 @@ def _list(value):
 
 def _is_digest(value):
     return isinstance(value, str) and bool(SHA_RE.fullmatch(value))
+
+
+def _local_inspect_receipt(r, requested):
+    """A local image result must be complete and bound to this exact query."""
+    return (type(getattr(r, "returncode", None)) is int
+            and all(type(getattr(r, flag, None)) is bool
+                    for flag in ("timed_out", "truncated", "not_found"))
+            and isinstance(getattr(r, "stdout", None), str)
+            and isinstance(getattr(r, "stderr", None), str)
+            and isinstance(getattr(r, "argv", None), (list, tuple))
+            and all(isinstance(arg, str) for arg in r.argv)
+            and tuple(r.argv) == requested
+            and _complete_receipt(r))
 
 
 def _complete_receipt(r):

@@ -34,6 +34,72 @@ class ImageReceiptCompletion(unittest.TestCase):
                 self.assertEqual(result.get("architecture"), None if flag else "arm64")
                 self.assertEqual(result.get("digest"), None if flag else DIGEST)
 
+    def test_local_inspection_rejects_wrong_request_and_malformed_shape(self):
+        for local_only in (True, False):
+            for variant in ("empty", "unrelated", "different_ref", "different_platform", "mutation",
+                            "bool_code", "float_code", "falsey_flag", "none_flag",
+                            "bad_stdout", "bad_stderr", "none_result"):
+                with self.subTest(local_only=local_only, variant=variant):
+                    def runner(argv, timeout):
+                        if argv[:3] != ["docker", "image", "inspect"]:
+                            self.assertFalse(local_only)
+                            return CmdResult(argv, 1)
+                        observed = reply(argv, LOCAL)
+                        if variant == "empty":
+                            observed.argv = []
+                        elif variant == "unrelated":
+                            observed.argv = ["docker", "info"]
+                        elif variant == "different_ref":
+                            observed.argv[-1] = "fixture.invalid/other"
+                        elif variant == "different_platform":
+                            observed.argv = ["docker", "image", "inspect", "--platform", "linux/amd64", REF]
+                        elif variant == "mutation":
+                            argv[-1] = "fixture.invalid/other"
+                            observed.argv = argv
+                        elif variant == "bool_code":
+                            observed.returncode = False
+                        elif variant == "float_code":
+                            observed.returncode = 0.0
+                        elif variant == "falsey_flag":
+                            observed.not_found = 0
+                        elif variant == "none_flag":
+                            observed.truncated = None
+                        elif variant == "bad_stdout":
+                            observed.stdout = observed.stdout.encode()
+                        elif variant == "bad_stderr":
+                            observed.stderr = None
+                        elif variant == "none_result":
+                            return None
+                        return observed
+                    result, checks = {"digest": None, "platforms": None, "architecture": None}, []
+                    image._inspect_manifest(REF, result, checks, runner, local_only=local_only)
+                    self.assertEqual(outcome(checks, "image.manifest"), "UNKNOWN")
+                    self.assertEqual(outcome(checks, "image.architecture"), "UNKNOWN")
+                    self.assertIsNone(result["architecture"])
+                    self.assertIsNone(result["digest"])
+                    self.assertNotIn("source", result)
+                    self.assertNotIn("declared_dependencies", result)
+
+    def test_local_inspection_retries_and_accepts_exact_success(self):
+        for sequence in (list, tuple):
+            for retry in (False, True):
+                with self.subTest(sequence=sequence, retry=retry):
+                    calls = []
+                    def runner(argv, timeout):
+                        calls.append(tuple(argv))
+                        r = reply(argv, LOCAL)
+                        r.argv = sequence(argv)
+                        if retry and "--platform" not in argv:
+                            r.argv = ["docker", "image", "inspect", "fixture.invalid/other"]
+                        return r
+                    result, checks = {"digest": None, "platforms": None, "architecture": None}, []
+                    image._inspect_manifest(REF, result, checks, runner, local_only=True)
+                    self.assertEqual(outcome(checks, "image.manifest"), "PASS")
+                    self.assertEqual(outcome(checks, "image.architecture"), "PASS")
+                    self.assertEqual(result["digest"], DIGEST)
+                    self.assertEqual(result["declared_dependencies"]["env"]["CUDA_VERSION"], "12.6")
+                    self.assertEqual(len(calls), 2 if retry else 1)
+
     def test_registry_index_and_config_need_complete_receipts(self):
         for flag in (*FLAGS, None):
             with self.subTest(flag=flag):
