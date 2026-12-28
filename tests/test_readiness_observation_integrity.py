@@ -1,5 +1,6 @@
 """Read-only readiness receipt tests with an inert scripted runner."""
 import unittest
+from dataclasses import replace
 
 from egrit_preflight import readiness
 from egrit_preflight.runner import CmdResult
@@ -22,13 +23,65 @@ def inspect(toolkit=None, runtime=None, cdi=None):
     def runner(argv, timeout):
         assert timeout == 5
         calls.append(tuple(argv))
-        return replies[tuple(argv)]
+        return replace(replies[tuple(argv)], argv=list(argv))
 
     record = readiness.inspect_readiness(runner)
     return {c["id"]: c for c in record["checks"]}, calls, record["hardware_verified"]
 
 
 class ReadinessObservationIntegrity(unittest.TestCase):
+    def test_each_readiness_receipt_requires_its_exact_immutable_request(self):
+        toolkit = ("nvidia-ctk", "--version")
+        runtime = ("docker", "info", "--format", "{{json .Runtimes}}")
+        cdi = ("nvidia-ctk", "cdi", "list")
+        routes = ((toolkit, "nvidia.toolkit"), (runtime, "nvidia.runtime"), (cdi, "nvidia.cdi"))
+        for route, check_id in routes:
+            for variant in ("empty", "wrong_command", "wrong_arg", "mutation", "nontext",
+                            "unrelated_absence", "none_result", "list", "tuple"):
+                with self.subTest(route=route, variant=variant):
+                    calls = []
+                    def runner(argv, timeout):
+                        self.assertEqual(timeout, 5)
+                        requested = tuple(argv)
+                        calls.append(requested)
+                        outputs = {toolkit: "1.18", runtime: ('{"nvidia": {}}' if route == runtime else '{"runc": {}}'),
+                                   cdi: "nvidia.com/gpu=0"}
+                        receipt = CmdResult(list(argv), 0, outputs[requested])
+                        if requested == route:
+                            if variant == "empty":
+                                receipt.argv = []
+                            elif variant == "wrong_command":
+                                receipt.argv[0] = "other"
+                            elif variant == "wrong_arg":
+                                receipt.argv[-1] = "--other"
+                            elif variant == "mutation":
+                                argv[-1] = "--other"
+                                receipt.argv = argv
+                            elif variant == "nontext":
+                                receipt.argv[-1] = None
+                            elif variant == "unrelated_absence":
+                                receipt = CmdResult(["other"], 127, stderr="missing", not_found=True)
+                            elif variant == "none_result":
+                                return None
+                            elif variant == "tuple":
+                                receipt.argv = tuple(argv)
+                        return receipt
+                    result_record = readiness.inspect_readiness(runner)
+                    checks = {c["id"]: c for c in result_record["checks"]}
+                    valid = variant in ("list", "tuple")
+                    self.assertEqual(checks[check_id]["outcome"], "PASS" if valid else "UNKNOWN")
+                    self.assertEqual(checks[check_id]["evidence"],
+                                     ("observed" if route == toolkit else "declared") if valid else "none")
+                    self.assertNotIn("available_when", checks[check_id])
+                    if route == toolkit and not valid:
+                        self.assertEqual(calls, [toolkit, runtime])
+                        self.assertNotIn("nvidia.cdi", checks)
+                    if route == runtime and not valid:
+                        self.assertEqual(calls, [toolkit, runtime, cdi])
+                        self.assertEqual(checks["nvidia.cdi"]["outcome"], "PASS")
+                    self.assertEqual(checks["nvidia.gpu"]["outcome"], "REQUIRES_HARDWARE")
+                    self.assertFalse(result_record["hardware_verified"])
+
     def test_missing_or_malformed_toolkit_cannot_be_pass_or_authorize_cdi_listing(self):
         for kwargs in ({"not_found": True}, {"code": False}, {"timed_out": 0}):
             with self.subTest(kwargs=kwargs):

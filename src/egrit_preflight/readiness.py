@@ -22,10 +22,15 @@ _TOOLKIT_RECEIPT = re.compile(
 _CDI_DEVICE_LINE = re.compile(rf"(?:\A|\n){re.escape(CDI_DEVICE)}(?=\r?\n|\Z)")
 
 
-def _coherent_receipt(result):
-    if (type(result.returncode) is not int
-            or not all(type(flag) is bool for flag in (result.not_found, result.timed_out, result.truncated))
-            or not isinstance(result.stdout, str) or not isinstance(result.stderr, str)):
+def _coherent_receipt(result, requested):
+    if (type(getattr(result, "returncode", None)) is not int
+            or not all(type(getattr(result, flag, None)) is bool
+                       for flag in ("not_found", "timed_out", "truncated"))
+            or not isinstance(getattr(result, "stdout", None), str)
+            or not isinstance(getattr(result, "stderr", None), str)
+            or not isinstance(getattr(result, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in result.argv)
+            or tuple(result.argv) != requested):
         return False
     # The subprocess runner's launch failure has no child stdout or truncation;
     # a timed-out child has its own fixed exit status and may have partial output.
@@ -37,8 +42,8 @@ def _coherent_receipt(result):
     return True
 
 
-def _complete(result):
-    return (_coherent_receipt(result) and result.returncode == 0
+def _complete(result, requested):
+    return (_coherent_receipt(result, requested) and result.returncode == 0
             and not result.not_found and not result.timed_out and not result.truncated)
 
 
@@ -62,8 +67,9 @@ def _runtime_document(text):
 
 def inspect_readiness(runner=run):
     checks = []
-    toolkit = runner(["nvidia-ctk", "--version"], timeout=5)
-    complete = _complete(toolkit)
+    toolkit_request = ("nvidia-ctk", "--version")
+    toolkit = runner(list(toolkit_request), timeout=5)
+    complete = _complete(toolkit, toolkit_request)
     usable = complete and _TOOLKIT_RECEIPT.fullmatch(toolkit.stdout) is not None
     toolkit_summary = ("NVIDIA Container Toolkit CLI responded." if usable else
                        "NVIDIA Container Toolkit CLI did not establish a version receipt." if complete else
@@ -73,15 +79,16 @@ def inspect_readiness(runner=run):
         toolkit_summary,
         evidence=o.OBSERVED if usable else o.NONE,
         available_when="the NVIDIA Container Toolkit CLI (nvidia-ctk) is on PATH in this environment"
-        if toolkit.not_found is True and _coherent_receipt(toolkit) else None,
+        if _coherent_receipt(toolkit, toolkit_request) and toolkit.not_found else None,
     ))
-    result = runner(["docker", "info", "--format", "{{json .Runtimes}}"], timeout=5)
-    runtimes = _runtime_document(result.stdout) if _complete(result) else None
+    runtime_request = ("docker", "info", "--format", "{{json .Runtimes}}")
+    result = runner(list(runtime_request), timeout=5)
+    runtimes = _runtime_document(result.stdout) if _complete(result, runtime_request) else None
     configured = isinstance(runtimes, dict) and isinstance(runtimes.get("nvidia"), dict)
     outcome = o.PASS if configured else o.UNKNOWN
     if configured:
         summary = "Selected Docker daemon lists the NVIDIA runtime."
-    elif not _coherent_receipt(result):
+    elif not _coherent_receipt(result, runtime_request):
         summary = "Docker returned a malformed command receipt; NVIDIA runtime registration was not read."
     elif result.not_found:
         summary = "No Docker CLI here, so no daemon's NVIDIA runtime registration can be read."
@@ -94,10 +101,11 @@ def inspect_readiness(runner=run):
     else:
         summary = "Selected Docker daemon did not establish NVIDIA runtime registration."
     checks.append(o.check("nvidia.runtime", outcome, summary, evidence=o.DECLARED if configured else o.NONE,
-                          available_when=o.WHEN_DOCKER_CLI if result.not_found is True and _coherent_receipt(result) and not configured else None))
+                          available_when=o.WHEN_DOCKER_CLI if _coherent_receipt(result, runtime_request) and result.not_found and not configured else None))
     if usable and not configured:
-        listing = runner(["nvidia-ctk", "cdi", "list"], timeout=5)
-        declared = _complete(listing) and _CDI_DEVICE_LINE.search(listing.stdout) is not None
+        cdi_request = ("nvidia-ctk", "cdi", "list")
+        listing = runner(list(cdi_request), timeout=5)
+        declared = _complete(listing, cdi_request) and _CDI_DEVICE_LINE.search(listing.stdout) is not None
         checks.append(o.check(
             "nvidia.cdi", o.PASS if declared else o.UNKNOWN,
             f"Local CDI configuration lists {CDI_DEVICE}." if declared else

@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from egrit_preflight import cli
@@ -37,9 +38,10 @@ class ReadinessTests(unittest.TestCase):
             with self.subTest(listing=listing):
                 def runner(argv, timeout):
                     self.assertEqual(timeout, 5)
-                    return {("nvidia-ctk", "--version"): ok("1.18"),
-                            ("docker", "info", "--format", "{{json .Runtimes}}"): ok('{"runc": {}}'),
-                            ("nvidia-ctk", "cdi", "list"): listing}[tuple(argv)]
+                    result = {("nvidia-ctk", "--version"): ok("1.18"),
+                              ("docker", "info", "--format", "{{json .Runtimes}}"): ok('{"runc": {}}'),
+                              ("nvidia-ctk", "cdi", "list"): listing}[tuple(argv)]
+                    return replace(result, argv=list(argv))
 
                 record = inspect_readiness(runner)
                 checks = {c["id"]: c for c in record["checks"]}
