@@ -120,6 +120,83 @@ class TelemetryTests(unittest.TestCase):
         facts, _ = telemetry(tegrastats(code=1, timed_out=False, stderr="open /sys/...: Permission denied"))
         self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["reason"]), (False, "permission denied"))
 
+    def test_telemetry_requires_exact_complete_sampler_receipt(self):
+        cases = ("other_command", "other_log", "mutation", "empty_args", "nontext_args",
+                 "truncated", "nonbool_truncated", "nontext_stdout", "nontext_stderr",
+                 "nonint_status", "nonbool_timeout", "nonbool_missing", "bad_timeout",
+                 "missing_and_sample", "missing_and_timeout", "missing_wrong_code", "not_found",
+                 "unlaunchable", "ambiguous_absence", "none",
+                 "unrelated_denial", "missing_log", "stdout", "log", "tuple", "denied", "empty_log")
+        for variant in cases:
+            with self.subTest(variant=variant):
+                seen = []
+                def runner(argv, timeout):
+                    seen.append((tuple(argv), timeout))
+                    # A fresh synthetic logfile alone may not rescue an unbound receipt.
+                    sample = SAMPLE if variant not in ("denied", "empty_log", "missing_log", "unrelated_denial", "not_found") else ""
+                    if variant not in ("missing_log", "stdout", "denied", "unrelated_denial", "not_found"):
+                        Path(_logfile(argv)).write_text(sample)
+                    result = CmdResult(list(argv), 124, sample if variant != "log" else "", timed_out=True)
+                    if variant == "other_command":
+                        result.argv[0] = "/other"
+                    elif variant == "other_log":
+                        result.argv[-1] = "/other/sample.log"
+                    elif variant == "mutation":
+                        argv[-1] = "/other/sample.log"
+                        result.argv = argv
+                    elif variant == "empty_args":
+                        result.argv = []
+                    elif variant == "nontext_args":
+                        result.argv[-1] = None
+                    elif variant == "truncated":
+                        result.truncated = True
+                    elif variant == "nonbool_truncated":
+                        result.truncated = 0
+                    elif variant == "nontext_stdout":
+                        result.stdout = b"sample"
+                    elif variant == "nontext_stderr":
+                        result.stderr = None
+                    elif variant == "nonint_status":
+                        result.returncode = True
+                    elif variant == "nonbool_timeout":
+                        result.timed_out = 1
+                    elif variant == "nonbool_missing":
+                        result.not_found = 0
+                    elif variant == "bad_timeout":
+                        result.returncode = 0
+                    elif variant == "missing_and_sample":
+                        result.returncode, result.timed_out, result.not_found = 127, False, True
+                    elif variant == "missing_and_timeout":
+                        result.not_found = True
+                    elif variant == "missing_wrong_code":
+                        result.returncode, result.timed_out, result.not_found = 1, False, True
+                    elif variant == "not_found":
+                        result.returncode, result.timed_out, result.not_found = 127, False, True
+                    elif variant in ("unlaunchable", "ambiguous_absence"):
+                        result.returncode, result.timed_out = 126 if variant == "unlaunchable" else 127, False
+                    elif variant == "none":
+                        return None
+                    elif variant == "tuple":
+                        result.argv = tuple(argv)
+                    elif variant in ("denied", "unrelated_denial"):
+                        result = CmdResult(list(argv), 1, stderr="Permission denied (private fixture)")
+                        if variant == "unrelated_denial":
+                            result.argv[0] = "/other"
+                    return result
+                with ContainerCase() as root:
+                    plant(root, {}, executables=("usr/bin/tegrastats",))
+                    fact = collect_context(runner, root, **hooks_2026_12_04())["telemetry"]
+                expected = True if variant in ("stdout", "log", "tuple") else False if variant in ("denied", "empty_log") else None
+                self.assertEqual((fact["value"], fact["status"]),
+                                 (expected, "unknown" if expected is None else "observed"))
+                self.assertNotIn("private fixture", json.dumps(fact))
+                self.assertEqual(len(seen), 1)
+                request, timeout = seen[0]
+                self.assertEqual(request[:4], ("/usr/bin/tegrastats", "--interval", "1000", "--logfile"))
+                self.assertEqual(Path(request[-1]).name, "sample.log")
+                self.assertEqual(timeout, context.TELEMETRY_SECONDS)
+                self.assertFalse(Path(request[-1]).parent.exists())
+
     def test_no_sampled_number_is_kept(self):
         facts, _ = telemetry(tegrastats(stdout=SAMPLE, log=SAMPLE))
         text = json.dumps(facts) + "\n".join(summary(facts))

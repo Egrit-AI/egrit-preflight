@@ -257,14 +257,26 @@ def _telemetry(runner, root, path_env):
     with scratch_dir as scratch:
         # tegrastats buffers a pipe; the log file is read too, so buffering cannot hide a sample.
         logfile = os.path.join(scratch, "sample.log")
-        result = runner([binary, "--interval", str(TELEMETRY_INTERVAL_MS), "--logfile", logfile],
-                        timeout=TELEMETRY_SECONDS)
+        requested = (binary, "--interval", str(TELEMETRY_INTERVAL_MS), "--logfile", logfile)
+        result = runner(list(requested), timeout=TELEMETRY_SECONDS)
+        code = getattr(result, "returncode", None)
+        timeout, missing = getattr(result, "timed_out", None), getattr(result, "not_found", None)
+        if (type(code) is not int or type(timeout) is not bool or type(missing) is not bool
+                or getattr(result, "truncated", None) is not False
+                or not isinstance(getattr(result, "stdout", None), str)
+                or not isinstance(getattr(result, "stderr", None), str)
+                or not isinstance(getattr(result, "argv", None), (list, tuple))
+                or not all(isinstance(arg, str) for arg in result.argv)
+                or tuple(result.argv) != requested
+                or (timeout and (missing or code != 124))
+                or (missing and (code != 127 or result.stdout != ""))):
+            return _fact(None, source, "tegrastats command receipt was incomplete or inconsistent")
+        if missing or (not timeout and code in (126, 127)):
+            return _fact(None, source, "tegrastats could not be started")
         try:
             logged = safe.read_small_file(Path(logfile), limit=65536).decode("utf-8", "replace")
         except OSError:
             logged = None
-    if getattr(result, "not_found", False):
-        return _fact(None, source, "tegrastats could not be started")
     text = (logged or "") + "\n" + (result.stdout or "")
     if any(TEGRASTATS_LINE.search(line) for line in text.splitlines()):
         return _fact(True, source)

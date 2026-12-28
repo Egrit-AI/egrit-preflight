@@ -153,7 +153,7 @@ class ContextTests(unittest.TestCase):
                     raise log
                 return log
 
-            result = SimpleNamespace(returncode=-9, stdout=stdout, stderr=stderr, timed_out=True, not_found=False)
+            result = SimpleNamespace(returncode=124, stdout=stdout, stderr=stderr, timed_out=True, not_found=False)
             runner = RecordingRunner([(("/synthetic/tegrastats",), result)])
             with self.subTest(label=label), \
                     patch.object(context, "_tegrastats_binary", return_value="/synthetic/tegrastats"), \
