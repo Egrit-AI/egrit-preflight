@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, safe
-from .device import jetpack_package_complete, jetpack_version
+from .device import _bound_package_receipt, jetpack_package_complete, jetpack_version
 from .runner import run
 from . import outcomes as o
 
@@ -174,15 +174,19 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
         if l4t is None:
             reasons.append("/etc/nv_tegra_release names no Jetson Linux release this tool recognises")
 
-    query = ["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"]
-    package = runner(query, timeout=5)
-    jetpack = jetpack_version(package)
-    if not jetpack_package_complete(package):
+    query = ("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack")
+    package = runner(list(query), timeout=5)
+    jetpack = None
+    if not _bound_package_receipt(package, query):
+        reasons.append("the nvidia-jetpack package query returned a malformed or unrelated receipt")
+    elif not jetpack_package_complete(package):
         reasons.append("the nvidia-jetpack package query failed, timed out or was truncated")
-    elif jetpack is None:
-        reasons.append("no installed nvidia-jetpack version was found")
     else:
-        sources.append({"source": " ".join(query), "sha256": _sha(package.stdout.encode("utf-8"))})
+        jetpack = jetpack_version(package)
+        if jetpack is None:
+            reasons.append("no installed nvidia-jetpack version was found")
+        else:
+            sources.append({"source": " ".join(query), "sha256": _sha(package.stdout.encode("utf-8"))})
 
     raw_model = _read(root, "/proc/device-tree/model")
     model = None

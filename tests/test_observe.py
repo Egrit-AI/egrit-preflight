@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -108,7 +109,7 @@ class ObserveTests(unittest.TestCase):
                 def runner(argv, timeout):
                     self.assertEqual(tuple(argv), JETPACK[0])
                     self.assertEqual(timeout, 5)
-                    return receipt
+                    return replace(receipt, argv=list(argv))
                 with self.subTest(receipt=receipt, consumer="inventory"):
                     self.assertIsNone(inspect_device(runner, root / "etc/nv_tegra_release",
                                                      runtime_facts={})["software"]["jetpack"])
@@ -124,7 +125,7 @@ class ObserveTests(unittest.TestCase):
                     value = status + " ok installed\t1:6.2.3-b1" + ending
                     def runner(argv, timeout):
                         self.assertEqual(tuple(argv), JETPACK[0])
-                        return CmdResult([], 0, value)
+                        return CmdResult(list(argv), 0, value)
                     with self.subTest(status=status, ending=ending):
                         inv = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={})
                         self.assertEqual(inv["software"]["jetpack"], "6.2.3")
@@ -132,6 +133,71 @@ class ObserveTests(unittest.TestCase):
                         self.assertEqual(record["software"]["jetpack"], "6.2.3")
                         self.assertEqual(record["observation"]["sources"][1]["sha256"],
                                          "sha256:" + hashlib.sha256(value.encode()).hexdigest())
+
+
+    def test_inventory_and_observer_require_the_same_bound_jetpack_receipt(self):
+        valid = "install ok installed\t6.2.3-b1"
+        with tempfile.TemporaryDirectory() as d:
+            root = planted(d)
+            for variant in ("empty", "wrong_command", "wrong_format", "wrong_package", "mutated",
+                            "nontext_argv", "bytes_stdout", "nontext_stderr", "none_result"):
+                with self.subTest(variant=variant):
+                    def runner(argv, timeout):
+                        self.assertEqual(tuple(argv), JETPACK[0])
+                        self.assertEqual(timeout, 5)
+                        receipt = CmdResult(list(argv), 0, valid)
+                        if variant == "empty":
+                            receipt.argv = []
+                        elif variant == "wrong_command":
+                            receipt.argv[0] = "other-query"
+                        elif variant == "wrong_format":
+                            receipt.argv[2] = "-f=other"
+                        elif variant == "wrong_package":
+                            receipt.argv[-1] = "other-package"
+                        elif variant == "mutated":
+                            argv[-1] = "other-package"
+                            receipt.argv = argv
+                        elif variant == "nontext_argv":
+                            receipt.argv[-1] = None
+                        elif variant == "bytes_stdout":
+                            receipt.stdout = valid.encode()
+                        elif variant == "nontext_stderr":
+                            receipt.stderr = None
+                        elif variant == "none_result":
+                            return None
+                        return receipt
+                    inv = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={})
+                    self.assertIsNone(inv["software"]["jetpack"])
+                    self.assertEqual(inv["software"]["jetson_linux"], "36.5.2")
+                    with self.assertRaisesRegex(Refused, "package query returned a malformed or unrelated receipt"):
+                        observe_device(runner, root, lambda: "aarch64", NOW)
+            for sequence in (list, tuple):
+                with self.subTest(sequence=sequence):
+                    def runner(argv, timeout):
+                        return CmdResult(sequence(argv), 0, valid)
+                    inv = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={})
+                    record = observe_device(runner, root, lambda: "aarch64", NOW)
+                    self.assertEqual(inv["software"]["jetpack"], "6.2.3")
+                    self.assertEqual(record["software"]["jetpack"], "6.2.3")
+                    self.assertEqual(record["observation"]["sources"][1]["source"], " ".join(JETPACK[0]))
+                    self.assertEqual(record["observation"]["sources"][1]["sha256"],
+                                     "sha256:" + hashlib.sha256(valid.encode()).hexdigest())
+
+    def test_unbound_jetpack_receipt_keeps_only_partial_container_release_evidence(self):
+        from tests.test_observe_mounts import CASES, container_root
+        with tempfile.TemporaryDirectory() as d:
+            root = container_root(d, CASES["read-only bind from a block device"])
+            valid = "install ok installed\t6.2.3-b1"
+            baseline = observe_device(lambda argv, timeout: CmdResult(list(argv), 0, valid),
+                                      root, lambda: "aarch64", NOW)
+            for argv in ([], ["other-query"]):
+                with self.subTest(argv=argv):
+                    record = observe_device(lambda requested, timeout: CmdResult(argv, 0, valid),
+                                            root, lambda: "aarch64", NOW)
+                    self.assertEqual(record, baseline)
+                    self.assertEqual(record["software"], {"jetpack": None, "jetson_linux": "36.5.2"})
+                    self.assertEqual(len(record["observation"]["sources"]), 1)
+                    self.assertNotIn("dpkg-query", record["observation"]["sources"][0]["source"])
 
     def test_malformed_board_names_are_not_reported_as_observed(self):
         for raw in (b"Jetson\xff\0", b"NVIDIA\0Jetson\0", b"\0NVIDIA Jetson\0",
