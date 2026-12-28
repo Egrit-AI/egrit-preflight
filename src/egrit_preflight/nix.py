@@ -88,7 +88,9 @@ def _detect_scope(root):
     """Determine host/container scope without inferring more than observable."""
     found, _ = container_markers(root)
     markers = ["/" + marker for marker in found]
-    cgroup_text, _ = _read_text(root, "/proc/1/cgroup")
+    # Corroboration must describe the inspected filesystem. An escaping
+    # alternate-root cgroup receipt is unreadable, not container evidence.
+    cgroup_text, _ = _read_text(root, "/proc/1/cgroup", contained=True)
     cgroup_container = False
     if cgroup_text:
         for line in cgroup_text.splitlines():

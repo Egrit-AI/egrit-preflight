@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from egrit_preflight import cli
+from egrit_preflight import cli, safe
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.evidence_validation import validate_evidence
 from egrit_preflight.nix import _detect_nixos, collect_nix_capability, inspect_flake_lock, inspect_closure_paths
@@ -357,6 +357,83 @@ class NixCapabilityTests(unittest.TestCase):
                 cgroup.write_text(record + "\n")
                 scope = collect_nix_capability(root=self.root)["value"]["scope"]
                 self.assertEqual(scope["scope"], expected)
+
+    def test_container_scope_cgroup_receipt_stays_inside_inspected_root(self):
+        for case, corroborating in (
+            ("ordinary", True),
+            ("contained-relative", True),
+            ("contained-absolute", True),
+            ("contained-parent", True),
+            ("escaping-absolute", False),
+            ("escaping-relative", False),
+            ("escaping-parent", False),
+            ("escaping-missing", False),
+            ("missing", False),
+            ("not-container", False),
+            ("malformed", False),
+        ):
+            for marked in (False, True):
+                with self.subTest(case=case, marked=marked), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inspected"
+                    cgroup = root / "proc/1/cgroup"
+                    cgroup.parent.mkdir(parents=True)
+                    local_dir = root / "local"
+                    local_dir.mkdir()
+                    inside = local_dir / "cgroup"
+                    raw = "0::/docker/fictional-container\n"
+                    inside.write_text(raw)
+                    outside_dir = base / "sibling"
+                    outside_dir.mkdir()
+                    external = outside_dir / "cgroup"
+                    external.write_text(raw)
+                    release = root / "etc/os-release"
+                    release.parent.mkdir()
+                    release.write_text("ID=nixos\n")
+                    (root / "nix/store").mkdir(parents=True)
+                    if marked:
+                        (root / ".dockerenv").touch()
+                    if case == "ordinary":
+                        cgroup.write_text(raw)
+                    elif case == "contained-relative":
+                        cgroup.symlink_to("../../local/cgroup")
+                    elif case == "contained-absolute":
+                        cgroup.symlink_to(inside)
+                    elif case == "contained-parent":
+                        cgroup.parent.rmdir()
+                        cgroup.parent.symlink_to(local_dir, target_is_directory=True)
+                    elif case == "escaping-absolute":
+                        cgroup.symlink_to(external)
+                    elif case == "escaping-relative":
+                        cgroup.symlink_to("../../../sibling/cgroup")
+                    elif case == "escaping-parent":
+                        cgroup.parent.rmdir()
+                        cgroup.parent.symlink_to(outside_dir, target_is_directory=True)
+                    elif case == "escaping-missing":
+                        cgroup.symlink_to(outside_dir / "missing")
+                    elif case == "not-container":
+                        cgroup.write_text("0::/init.scope\n")
+                    elif case == "malformed":
+                        cgroup.write_text("malformed /docker/fictional-container\n")
+                    with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as reader:
+                        result = collect_nix_capability(runner=FakeRunner([]), root=root)
+                        inventory = collect_inventory(FakeRunner([]), root, workspace=root,
+                                                      context_hooks={"path_env": "/nonexistent",
+                                                                     "opener": lambda _: self.fail("unexpected device open"),
+                                                                     "connect": lambda _: self.fail("unexpected socket")})
+                    expected_scope = "container" if marked and corroborating else (
+                        "ambiguous" if marked or corroborating else "unestablished")
+                    expected_state = {"container": "observed", "ambiguous": "ambiguous",
+                                      "unestablished": "unknown"}[expected_scope]
+                    expected = {"scope": expected_scope, "state": expected_state,
+                                "markers": ["/.dockerenv"] if marked else []}
+                    self.assertEqual(result["value"]["scope"], expected)
+                    self.assertEqual(inventory["inventory"]["facts"]["nix"]["value"]["scope"], expected)
+                    self.assertEqual(result["value"]["nix_store_state"], "observed")
+                    self.assertIs(result["value"]["nixos"]["detected"], True)
+                    self.assertEqual(result["status"], "observed")
+                    self.assertFalse(any(Path(call.args[0]).resolve() in (external, outside_dir / "missing")
+                                         for call in reader.call_args_list))
 
     def test_timeout_and_malformed_version(self):
         self._make_nix_bin("/usr/local/bin/nix")
