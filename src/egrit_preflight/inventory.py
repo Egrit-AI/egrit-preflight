@@ -26,8 +26,16 @@ def _fact(value, source, reason="unavailable or unreadable"):
 
 
 def _read(root, path):
+    """Read bounded memory data from the inspected root, not a sibling's.
+
+    Alternate-root reads use resolved-path containment, not a race-safe open.
+    """
     try:
-        return safe.read_small_file(root / path.lstrip("/"), limit=65536).decode("utf-8", errors="replace")
+        if Path(root) == Path("/"):
+            raw = safe.read_small_file(root / path.lstrip("/"), limit=65536)
+        else:
+            raw = safe.read_inside(root, path, limit=65536)
+        return raw.decode("utf-8", errors="replace")
     except OSError:
         return ""
 

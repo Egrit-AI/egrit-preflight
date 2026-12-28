@@ -162,6 +162,85 @@ class InventoryTests(unittest.TestCase):
                 self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
                 self.assertNotIn("External fixture", release or "")
 
+    def test_meminfo_source_stays_inside_the_inspected_root(self):
+        complete = b"MemTotal: 8192 kB\nMemAvailable: 4096 kB\nSwapTotal: 0 kB\n"
+        for case, values in (
+            ("ordinary", (8192 * 1024, 4096 * 1024, 0)),
+            ("contained-relative", (8192 * 1024, 4096 * 1024, 0)),
+            ("contained-absolute", (8192 * 1024, 4096 * 1024, 0)),
+            ("contained-parent", (8192 * 1024, 4096 * 1024, 0)),
+            ("escaping-absolute", (None, None, None)),
+            ("escaping-relative", (None, None, None)),
+            ("escaping-parent", (None, None, None)),
+            ("escaping-missing", (None, None, None)),
+            ("missing", (None, None, None)),
+            ("partial", (None, 4096 * 1024, 0)),
+            ("inconsistent", (1 * 1024, None, 0)),
+            ("malformed", (None, None, None)),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = base / "inspected"
+                meminfo = root / "proc/meminfo"
+                meminfo.parent.mkdir(parents=True)
+                local_dir = root / "local"
+                local_dir.mkdir()
+                inside = local_dir / "meminfo"
+                inside.write_bytes(complete)
+                outside = base / "sibling"
+                outside.mkdir()
+                external = outside / "meminfo"
+                external.write_bytes(complete)
+                (root / ".dockerenv").touch()
+                release = root / "etc/os-release"
+                release.parent.mkdir()
+                release.write_text('ID=fixture\nPRETTY_NAME="Local fixture"\n')
+                if case == "ordinary":
+                    meminfo.write_bytes(complete)
+                elif case == "contained-relative":
+                    meminfo.symlink_to("../local/meminfo")
+                elif case == "contained-absolute":
+                    meminfo.symlink_to(inside)
+                elif case == "contained-parent":
+                    meminfo.parent.rmdir()
+                    meminfo.parent.symlink_to(local_dir, target_is_directory=True)
+                elif case == "escaping-absolute":
+                    meminfo.symlink_to(external)
+                elif case == "escaping-relative":
+                    meminfo.symlink_to("../../sibling/meminfo")
+                elif case == "escaping-parent":
+                    meminfo.parent.rmdir()
+                    meminfo.parent.symlink_to(outside, target_is_directory=True)
+                elif case == "escaping-missing":
+                    meminfo.symlink_to(outside / "missing")
+                elif case == "partial":
+                    meminfo.write_bytes(b"MemTotal: broken\nMemAvailable: 4096 kB\nSwapTotal: 0 kB\n")
+                elif case == "inconsistent":
+                    meminfo.write_bytes(b"MemTotal: 1 kB\nMemAvailable: 2 kB\nSwapTotal: 0 kB\n")
+                elif case == "malformed":
+                    meminfo.write_bytes(b"MemTotal: unknown\nMemAvailable: unknown\nSwapTotal: unknown\n")
+                with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as reader:
+                    facts = collect_inventory(FakeRunner([]), root, workspace=root,
+                                              disk_usage=lambda _: SimpleNamespace(free=1234),
+                                              context_hooks={"path_env": "/nonexistent",
+                                                             "opener": lambda _: self.fail("unexpected device open"),
+                                                             "connect": lambda _: self.fail("unexpected socket")})["inventory"]["facts"]
+                for field, label, value in zip(("ram_total_bytes", "ram_available_bytes", "swap_total_bytes"),
+                                               ("MemTotal", "MemAvailable", "SwapTotal"), values):
+                    fact = facts[field]
+                    self.assertEqual(fact["value"], value)
+                    self.assertEqual(fact["source"], "/proc/meminfo " + label)
+                    self.assertEqual(fact["status"], "observed" if value is not None else "unknown")
+                    if value is None:
+                        self.assertNotIn("scope", fact)
+                    else:
+                        self.assertEqual(fact["scope"], "device")
+                self.assertEqual(facts["os"]["value"], "Local fixture")
+                self.assertEqual(facts["workspace_free_bytes"]["value"], 1234)
+                self.assertEqual(facts["container"]["value"], True)
+                self.assertFalse(any(Path(call.args[0]).resolve() in (external, outside / "missing")
+                                     for call in reader.call_args_list))
+
     def test_os_display_name_requires_a_static_unambiguous_record(self):
         for release, expected in (
             ('PRETTY_NAME="Fixture"\n PRETTY_NAME="Other"\n', None),
