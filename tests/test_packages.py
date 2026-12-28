@@ -435,6 +435,123 @@ class ArchiveEvidenceBoundaries(unittest.TestCase):
                     report = run(archive)
                 self.assertEqual(by_id(report, "runtime.cuda")["detail"]["image_source"], "observed_in_image")
 
+    def _outer_path_fixtures(self):
+        import hashlib
+        empty, installed = layer({}), layer({STATUS: JETPACK_LIKE})
+
+        def digest(data):
+            return "sha256:" + hashlib.sha256(data).hexdigest()
+
+        def blob(data):
+            return ("blobs/sha256/" + digest(data).split(":")[1], data)
+
+        def manifest(data):
+            return json.dumps({"layers": [{"digest": digest(data)}]}).encode()
+
+        def descriptor(data, arch="arm64"):
+            return {"digest": digest(data), "platform": {"os": "linux", "architecture": arch}}
+
+        def index(*descriptors):
+            return json.dumps({"manifests": descriptors}).encode()
+
+        old, good = manifest(empty), manifest(installed)
+        old_index, good_index = index(descriptor(old)), index(descriptor(good))
+        docker = b'[{"Layers":["chosen/layer.tar"]}]'
+        old_docker = b'[{"Layers":["empty/layer.tar"]}]'
+        docker_base = [("chosen/layer.tar", installed), ("empty/layer.tar", empty)]
+        oci_base = [blob(empty), blob(installed), blob(old), blob(good)]
+        meta = "manifest_unusable"
+        lyr = "layer_unavailable"
+        selected = [
+            ("docker-manifest", docker_base + [("manifest.json", old_docker), ("manifest.json", docker)], meta),
+            ("docker-equal-manifest", docker_base + [("manifest.json", docker), ("manifest.json", docker)], meta),
+            ("docker-normalized-manifest", docker_base + [("./manifest.json", old_docker), ("manifest.json", docker)], meta),
+            ("docker-layer", [("chosen/layer.tar", empty), ("chosen/layer.tar", installed),
+                              ("manifest.json", docker)], lyr),
+            ("docker-equal-layer", [("chosen/layer.tar", installed), ("chosen/layer.tar", installed),
+                                    ("manifest.json", docker)], lyr),
+            ("docker-normalized-layer", [("./chosen/layer.tar", empty), ("chosen/layer.tar", installed),
+                                         ("manifest.json", docker)], lyr),
+            ("docker-regular-link", [("chosen/layer.tar", empty), ("chosen/layer.tar", "->../target/layer.tar"),
+                                     ("target/layer.tar", installed), ("manifest.json", docker)], lyr),
+            ("docker-link-target", [("chosen/layer.tar", "->../target/layer.tar"),
+                                    ("target/layer.tar", empty), ("target/layer.tar", installed),
+                                    ("manifest.json", docker)], lyr),
+            ("docker-link-intermediate", [("chosen/layer.tar", "->../middle/layer.tar"),
+                                          ("middle/layer.tar", empty), ("./middle/layer.tar", "->../target/layer.tar"),
+                                          ("target/layer.tar", installed), ("manifest.json", docker)], lyr),
+            ("docker-layer-directory", [("chosen/layer.tar", None), ("chosen/layer.tar", installed),
+                                         ("manifest.json", docker)], lyr),
+            ("oci-index", oci_base + docker_base + [("index.json", old_index), ("index.json", good_index),
+                                                    ("manifest.json", docker)], meta),
+            ("oci-index-before-fallback", docker_base + [("index.json", b'{"manifests":[]}'),
+                                                         ("./index.json", b'{"manifests":[]}'),
+                                                         ("manifest.json", docker)], meta),
+            ("oci-manifest", oci_base + [("blobs/sha256/" + digest(good).split(":")[1], good),
+                                         ("index.json", good_index)], meta),
+            ("oci-layer", oci_base + [("blobs/sha256/" + digest(installed).split(":")[1], installed),
+                                      ("index.json", good_index)], lyr),
+        ]
+        nested = index(descriptor(good))
+        selected.append(("oci-nested-index", oci_base + docker_base + [blob(nested), blob(nested),
+                                                                       ("index.json", index(descriptor(nested))),
+                                                                       ("manifest.json", docker)], meta))
+        # Eight resolvable link hops, with the duplicate only at the final path.
+        chain = [("chosen/layer.tar", "->../hop0/layer.tar")]
+        chain += [(f"hop{i}/layer.tar", f"->../hop{i + 1}/layer.tar") for i in range(6)]
+        chain += [("hop6/layer.tar", "->../target/layer.tar")]
+        selected.append(("docker-final-link-target", chain + [("target/layer.tar", empty),
+                                                                ("target/layer.tar", installed),
+                                                                ("manifest.json", docker)], lyr))
+
+        controls = [
+            ("docker-unique", docker_base + [("manifest.json", docker)]),
+            ("docker-unrelated", docker_base + [("unrelated.json", b"{}"), ("unrelated.json", b'{"x":1}'),
+                                                ("manifest.json", docker)]),
+            ("docker-single-link", [("chosen/layer.tar", "->../target/layer.tar"),
+                                    ("target/layer.tar", installed), ("manifest.json", docker)]),
+            ("docker-repeated-reference", [("chosen/layer.tar", installed),
+                                           ("manifest.json", b'[{"Layers":["chosen/layer.tar","chosen/layer.tar"]}]')]),
+            ("docker-inner-overlay", [("chosen/layer.tar", _tar([(STATUS, b""), (STATUS, JETPACK_LIKE)])),
+                                     ("manifest.json", docker)]),
+            ("oci-unique", oci_base + [("index.json", good_index)]),
+            ("oci-unselected-foreign", oci_base + [blob(old), ("index.json", index(descriptor(good),
+                                                                                   descriptor(old, "amd64")))]),
+            ("oci-unselected-docker", oci_base + docker_base + [("index.json", good_index),
+                                                                ("manifest.json", old_docker), ("manifest.json", docker)]),
+        ]
+        repeated_reference = json.dumps({"layers": [{"digest": digest(installed)},
+                                                    {"digest": digest(installed)}]}).encode()
+        controls.append(("oci-repeated-reference", oci_base + [blob(repeated_reference),
+                                                               ("index.json", index(descriptor(repeated_reference)))]))
+        return selected, controls
+
+    def test_selected_outer_archive_paths_refuse_duplicate_normalized_names(self):
+        selected, _ = self._outer_path_fixtures()
+        for label, entries, code in selected:
+            with self.subTest(label=label):
+                archive = _tar(entries)
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(text)
+                self.assertEqual(paths, [])
+                self.assertEqual(reason.code, code)
+                self.assertIn("repeats a selected", reason)
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    self.assert_unknown(archive, "repeats a selected")
+
+    def test_outer_archive_unselected_duplicates_and_repeated_references_are_unchanged(self):
+        _, controls = self._outer_path_fixtures()
+        for label, entries in controls:
+            with self.subTest(label=label):
+                archive = _tar(entries)
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(reason)
+                self.assertEqual(runtime_versions(text, paths)["cuda"]["value"], "12.6.68")
+                self.assertEqual(runtime_versions(text, paths)["tensorrt"]["value"], "10.3.0.30")
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    report = run(archive)
+                self.assertEqual(by_id(report, "runtime.cuda")["detail"]["image_source"], "observed_in_image")
+
     def test_root_and_parent_opaque_markers_remove_lower_databases(self):
         # A root opaque marker hides every lower root child, including var. The upper layer's own files survive.
         for fmt in ("docker", "oci"):

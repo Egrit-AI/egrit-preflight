@@ -94,6 +94,10 @@ class _DuplicateJsonMember(ValueError):
     pass
 
 
+class _DuplicateArchivePath(ValueError):
+    pass
+
+
 _AMBIGUOUS_JSON = object()
 
 
@@ -237,7 +241,7 @@ def _digest_path(digest):
 INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 
 
-def _from_index(doc, jsons, architecture, depth=0):
+def _from_index(doc, jsons, architecture, repeated, depth=0):
     """Layer paths of one unambiguous inspected platform in an OCI index, or None."""
     if doc is _AMBIGUOUS_JSON:
         raise _DuplicateJsonMember()
@@ -261,18 +265,25 @@ def _from_index(doc, jsons, architecture, depth=0):
     # A nested index may omit its platform. A descriptor that names a different platform cannot be substituted.
     chosen = plat or ([images[0]] if len(images) == 1 and "platform" not in images[0] else [])
     for m in chosen:
-        sub = jsons.get(_digest_path(m["digest"]))
-        found = _from_index(sub, jsons, architecture, depth + 1)
+        path = _digest_path(m["digest"])
+        if path in repeated:
+            raise _DuplicateArchivePath()
+        sub = jsons.get(path)
+        found = _from_index(sub, jsons, architecture, repeated, depth + 1)
         if found:
             return found
     return None
 
 
-def _layer_order(jsons, architecture):
+def _layer_order(jsons, architecture, repeated):
     """The image's layers, bottom first, as archive paths: from an OCI index, else from Docker's manifest.json."""
-    found = _from_index(jsons.get("index.json"), jsons, architecture)
+    if "index.json" in repeated:
+        raise _DuplicateArchivePath()
+    found = _from_index(jsons.get("index.json"), jsons, architecture, repeated)
     if found:
         return found
+    if "manifest.json" in repeated:
+        raise _DuplicateArchivePath()
     manifest = jsons.get("manifest.json")
     if manifest is _AMBIGUOUS_JSON:
         raise _DuplicateJsonMember()
@@ -291,6 +302,7 @@ def read_archive(stream, deadline=None, architecture="arm64"):
     """
     deadline = deadline or time.monotonic() + SAVE_TIMEOUT
     blobs, jsons, links = {}, {}, {}
+    seen, repeated = set(), set()
     budget = _Budget()
     try:
         with tarfile.open(fileobj=stream, mode="r|") as outer:
@@ -301,6 +313,11 @@ def read_archive(stream, deadline=None, architecture="arm64"):
                 if not name:
                     continue
                 budget.keep()
+                # Outer TAR paths name evidence objects; repeated names are ambiguous even if
+                # their retained data looks the same. Only selected paths will refuse evidence.
+                if name in seen:
+                    repeated.add(name)
+                seen.add(name)
                 if member.issym():
                     target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname))
                     links[name] = None if target.startswith(("..", "/")) else target
@@ -321,7 +338,10 @@ def read_archive(stream, deadline=None, architecture="arm64"):
         return None, [], _ArchiveReason("the exported image is not a readable tar archive", "archive_unreadable")
 
     try:
-        order = _layer_order(jsons, architecture)
+        order = _layer_order(jsons, architecture, repeated)
+    except _DuplicateArchivePath:
+        return None, [], _ArchiveReason(
+            "the exported archive repeats a selected manifest or index path", "manifest_unusable")
     except _DuplicateJsonMember:
         return None, [], _ArchiveReason(
             "the exported archive has repeated JSON object members in its selected image manifest or index",
@@ -334,8 +354,12 @@ def read_archive(stream, deadline=None, architecture="arm64"):
     removed_database_entry = False
     for path in order:
         for _ in range(8):
-            if path in links:
-                path = links[path]
+            if path in repeated or path not in links:
+                break
+            path = links[path]
+        if path in repeated:
+            return None, [], _ArchiveReason(
+                "the exported archive repeats a selected layer or link target path", "layer_unavailable")
         layer = blobs.get(path)
         if isinstance(layer, _Unreadable):
             return None, [], layer.reason
