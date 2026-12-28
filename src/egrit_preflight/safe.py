@@ -4,7 +4,6 @@ and text that came from a container before it reaches a terminal."""
 import json
 import os
 import re
-import shlex
 import stat
 
 MAX_FILE_BYTES = 1024 * 1024
@@ -30,6 +29,52 @@ def as_str(value, limit=200):
     return clean(value)[:limit] if isinstance(value, str) else None
 
 
+def _static_os_assignment(line):
+    """One inert os-release assignment, without shell expansion or concatenation."""
+    field = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=(.*)", line)
+    if not field:
+        return False
+    value = field.group(1)
+    if "\t" in value:
+        return False
+    if value.startswith("'"):
+        # Single quotes keep their contents literal.
+        return re.fullmatch(r"'[^']*'", value) is not None
+    if value.startswith('"'):
+        # Quoted literal shell-special characters are fine, but unescaped
+        # dollar/backtick would denote expansion rather than a static value.
+        return re.fullmatch(r'"(?:[^"\\$`]|\\.)*"', value) is not None
+    # An unquoted value is one token. A backslash may quote a literal next
+    # character; other whitespace, quotes and shell metacharacters are not
+    # part of a static unquoted os-release value.
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\":
+            index += 2
+            if index > len(value):
+                return False
+        elif char.isspace() or char in "\"'`$;|&<>(){}[]*?~!#":
+            return False
+        else:
+            index += 1
+    return True
+
+
+def _assignment_padding(line):
+    """Remove outside horizontal padding, retaining escaped trailing spaces."""
+    line = line.lstrip(" \t")
+    end = len(line)
+    while end and line[end - 1] in " \t":
+        start = end - 1
+        while start and line[start - 1] == "\\":
+            start -= 1
+        if (end - 1 - start) % 2:
+            break
+        end -= 1
+    return line[:end]
+
+
 def os_release_id(text):
     """Read one complete ID assignment, returning (value, number of attempts).
 
@@ -44,16 +89,13 @@ def os_release_id(text):
         line = raw.removesuffix("\r") if index < len(raw_lines) - 1 else raw
         if any(not char.isprintable() and char != "\t" for char in line):
             return None, 0
-        trimmed = line.strip(" \t")
+        trimmed = _assignment_padding(line)
         if trimmed and not trimmed.startswith("#"):
-            try:
-                shlex.split(line, comments=False, posix=True)
-            except ValueError:
-                return None, 0
-        lines.append(trimmed)
+            lines.append(trimmed)
     assignments = [line for line in lines if re.match(r"ID[ \t]*=", line)]
     attempts = len(assignments)
-    if attempts != 1 or not assignments[0].startswith("ID="):
+    if (attempts != 1 or not assignments[0].startswith("ID=")
+            or not all(_static_os_assignment(line) for line in lines)):
         return None, attempts
     value = assignments[0][3:]
     if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
