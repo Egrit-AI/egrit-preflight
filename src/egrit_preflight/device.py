@@ -49,6 +49,16 @@ def jetpack_version(package):
     return match["numeric"]
 
 
+def _bound_package_receipt(result, requested):
+    """A package observation must belong to its exact query, with typed streams and status."""
+    return (type(getattr(result, "returncode", None)) is int
+            and isinstance(getattr(result, "stdout", None), str)
+            and isinstance(getattr(result, "stderr", None), str)
+            and isinstance(getattr(result, "argv", None), (list, tuple))
+            and all(isinstance(arg, str) for arg in result.argv)
+            and tuple(result.argv) == requested)
+
+
 def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
@@ -56,12 +66,7 @@ def package_version(runner, pattern):
     result = runner(list(requested), timeout=5)
     # Do not accept a package observation or trigger an alternate database
     # lookup using a receipt for a different command or malformed streams.
-    if (type(getattr(result, "returncode", None)) is not int
-            or not isinstance(getattr(result, "stdout", None), str)
-            or not isinstance(getattr(result, "stderr", None), str)
-            or not isinstance(getattr(result, "argv", None), (list, tuple))
-            or not all(isinstance(arg, str) for arg in result.argv)
-            or tuple(result.argv) != requested):
+    if not _bound_package_receipt(result, requested):
         return {"value": None, "source": source, "status": "unknown",
                 "reason": "package query returned a malformed or unrelated receipt"}
     if command_absent(result):
@@ -138,8 +143,9 @@ def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runti
     match = re.match(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)", release)
     l4t = ".".join(match.groups()) if match else None
 
-    package = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack"], timeout=5)
-    jetpack = jetpack_version(package)
+    requested = ("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack")
+    package = runner(list(requested), timeout=5)
+    jetpack = jetpack_version(package) if _bound_package_receipt(package, requested) else None
 
     # The CUDA runtime and TensorRT library package versions (#123), so `image --target` can compare them. The record
     # stays declared: image grades a target's runtimes as declared values, at major version.
