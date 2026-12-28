@@ -1,6 +1,7 @@
 """image: inspect an image reference without pulling or running it, and compare it with an optional target record."""
 
 import hashlib
+import json
 import re
 
 from . import host as hostmod
@@ -286,10 +287,10 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     raw = r2.stdout
-    doc = safe.loads(raw)
+    doc = _registry_loads(raw)
     if not isinstance(doc, dict):
         checks.append(o.check("image.manifest", o.UNKNOWN,
-                              "Registry response was not a JSON object.", command=_brief(r2)))
+                              "Registry response was not an unambiguous JSON object.", command=_brief(r2)))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     result["source"] = "registry manifest"
@@ -360,7 +361,7 @@ def _registry_config(ref, runner):
     r = runner(list(requested), 60)
     if not _bound_inspect_receipt(r, requested):
         return None, None
-    doc = safe.loads(r.stdout) if _complete_receipt(r) else None
+    doc = _registry_loads(r.stdout) if _complete_receipt(r) else None
     if isinstance(doc, dict) and not isinstance(doc.get("architecture"), str):
         entries = {k: v for k, v in doc.items() if isinstance(k, str) and isinstance(v, dict)}
         arm = [v for k, v in entries.items() if k == "linux/arm64" or k.startswith("linux/arm64/")]
@@ -392,7 +393,7 @@ def _fetch_index(ref, runner):
     r = runner(list(requested), 60)
     if not _bound_inspect_receipt(r, requested) or not _complete_receipt(r):
         return None
-    doc = safe.loads(r.stdout)
+    doc = _registry_loads(r.stdout)
     return doc if isinstance(doc, dict) else None
 
 
@@ -445,7 +446,7 @@ def _provenance(ref, index, result, checks, runner, *, local_only=False):
     for att_digest, subject in entries[:MAX_ATTESTATION_FETCHES]:
         requested = ("docker", "buildx", "imagetools", "inspect", "--raw", f"{repo}@{att_digest}")
         r = runner(list(requested), 60)
-        doc = safe.loads(r.stdout) if _bound_inspect_receipt(r, requested) and _complete_receipt(r) else None
+        doc = _registry_loads(r.stdout) if _bound_inspect_receipt(r, requested) and _complete_receipt(r) else None
         layers = doc.get("layers") if isinstance(doc, dict) else None
         if not isinstance(layers, list):
             prov["errors"].append(f"attestation manifest {att_digest} could not be read")
@@ -492,7 +493,7 @@ def _tag_artifacts(ref, result, prov, checks, runner):
         requested = ("docker", "buildx", "imagetools", "inspect", "--raw", tag)
         r = runner(list(requested), 60)
         if (_bound_inspect_receipt(r, requested) and _complete_receipt(r)
-                and isinstance(safe.loads(r.stdout), dict)):
+                and isinstance(_registry_loads(r.stdout), dict)):
             found[suffix] = tag
     if not found:
         return False
@@ -761,6 +762,21 @@ def _bound_inspect_receipt(r, requested):
             and isinstance(getattr(r, "argv", None), (list, tuple))
             and all(isinstance(arg, str) for arg in r.argv)
             and tuple(r.argv) == requested)
+
+
+def _registry_loads(text):
+    """Registry metadata must have one meaning for each decoded JSON object member."""
+    def unique_members(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("repeated JSON member")
+            obj[key] = value
+        return obj
+    try:
+        return json.loads(text, object_pairs_hook=unique_members)
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def _complete_receipt(r):

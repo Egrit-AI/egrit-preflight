@@ -278,6 +278,73 @@ class ImageReceiptCompletion(unittest.TestCase):
                         self.assertEqual(result["architecture"], "arm64" if index or available_config else None)
                         self.assertEqual(len(calls), 3 if index else 4)
 
+    def test_registry_json_rejects_repeated_decoded_members_at_every_query(self):
+        index = {"manifests": INDEX["manifests"] + [{"digest": ATT, "annotations": {
+            "vnd.docker.reference.digest": DIGEST, "vnd.docker.reference.type": image.ATTESTATION_TYPE}}]}
+        attestation = {"layers": [{"annotations": {image.PREDICATE_KEY: "https://spdx.dev/Document"}}]}
+        valid = {"raw": json.dumps(INDEX), "config": json.dumps(CONFIG), "index": json.dumps(INDEX),
+                 "attestation": json.dumps(attestation), "tags": '{"layers":[]}'}
+        # Each last-wins body still parses as a plausible positive response. Even equal or escaped
+        # equivalent names are ambiguous between readers, and nested members are covered.
+        duplicate = {
+            "raw": ('{"manifests":[],"manifests":' + json.dumps(INDEX["manifests"]) + '}',
+                    '{"manifests":[{"platform":{"os":"linux","architecture":"amd64","architecture":"arm64"}}]}',
+                    '{"manifests":[{"platform":{"os":"linux","architecture":"amd64","architectur\\u0065":"arm64"}}]}',
+                    '{"manifests":' + json.dumps(INDEX["manifests"]) + ',"manifests":' +
+                    json.dumps(INDEX["manifests"]) + '}'),
+            "config": ('{"architecture":"amd64","architecture":"arm64","config":{}}',
+                       '{"architecture":"amd64","architectur\\u0065":"arm64","config":{}}',
+                       '{"architecture":"arm64","architecture":"arm64","config":{}}',
+                       '{"architecture":"arm64","config":{"Env":[],"Env":["CUDA_VERSION=12.6"]}}'),
+            "attestation": ('{"layers":[],"layers":' + json.dumps(attestation["layers"]) + '}',
+                            '{"layers":[{"annotations":{"in-toto.io/predicate-type":"invented",'
+                            '"in-toto.io/predicate-type":"https://spdx.dev/Document"}}]}',
+                            '{"layers":' + json.dumps(attestation["layers"]) + ',"lay\\u0065rs":' +
+                            json.dumps(attestation["layers"]) + '}',
+                            '{"layers":' + json.dumps(attestation["layers"]) + ',"layers":' +
+                            json.dumps(attestation["layers"]) + '}'),
+            "tags": ('{"layers":[],"layers":[]}', '{"layers":[{"digest":"a","digest":"b"}]}',
+                     '{"layers":[],"lay\\u0065rs":[]}', '{"label":"a","label":"b"}'),
+        }
+        duplicate["index"] = duplicate["raw"]
+        for path in valid:
+            for raw, accepted in [(valid[path], True)] + [(value, False) for value in duplicate[path]]:
+                for pinned in (None, DIGEST):
+                    with self.subTest(path=path, raw=raw, accepted=accepted, pinned=pinned):
+                        calls = []
+                        def runner(argv, timeout):
+                            calls.append(tuple(argv))
+                            if argv[:3] == ["docker", "image", "inspect"]:
+                                return CmdResult(list(argv), 1)
+                            return CmdResult(list(argv), 0, raw)
+                        result, checks = {"digest": pinned, "platforms": None, "architecture": None}, []
+                        if path == "raw":
+                            got = image._inspect_manifest(REF, result, checks, runner)
+                            self.assertEqual(outcome(checks, "image.manifest"), "PASS" if accepted else "UNKNOWN")
+                            self.assertEqual(got, INDEX if accepted else None)
+                            if not accepted:
+                                self.assertEqual(outcome(checks, "image.architecture"), "UNKNOWN")
+                                self.assertEqual(result["digest"], pinned)
+                                self.assertIsNone(result["architecture"])
+                                self.assertNotIn("source", result)
+                                self.assertNotIn("declared_dependencies", result)
+                                self.assertFalse(any("--format" in c for c in calls))
+                                self.assertEqual(len(calls), 3)
+                        elif path == "config":
+                            cfg, _ = image._registry_config(REF, runner)
+                            self.assertEqual(cfg, CONFIG if accepted else None)
+                        elif path == "index":
+                            self.assertEqual(image._fetch_index(REF, runner), INDEX if accepted else None)
+                        elif path == "attestation":
+                            image._provenance(REF, index, result, checks, runner)
+                            self.assertEqual(outcome(checks, "image.sbom"), "PASS" if accepted else "UNKNOWN")
+                            self.assertEqual(bool(result["provenance"]["attestations"]), accepted)
+                        else:
+                            result.update(source="local image", digest=DIGEST)
+                            prov = {"attestations": []}
+                            self.assertEqual(image._tag_artifacts(REF, result, prov, checks, runner), accepted)
+                            self.assertEqual(bool(prov["attestations"]), accepted)
+
     def test_registry_index_and_config_need_complete_receipts(self):
         for flag in (*FLAGS, None):
             with self.subTest(flag=flag):
