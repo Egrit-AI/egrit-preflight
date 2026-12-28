@@ -597,6 +597,13 @@ def container_markers(root):
     return found, complete
 
 
+def read_process_status(root):
+    """Read this root's process status; an escaping alternate-root link is a refusal."""
+    if Path(root) == Path("/"):
+        return safe.read_small_file(_under(root, "/proc/self/status"), limit=65536)
+    return safe.read_inside(root, "/proc/self/status", limit=65536)
+
+
 def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None, find_spec=importlib.util.find_spec,
                     opener=_open_read_only, connect=_connect, statvfs=os.statvfs, now=_local_now,
                     stat_path=os.stat, getrlimit=_default_getrlimit(), read_sys=_read_sys, list_fds=_list_fds,
@@ -612,7 +619,7 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
         facts["container"]["source"] += " (present: " + ", ".join("/" + m for m in markers) + ")"
 
     try:
-        status = safe.read_small_file(_under(root, "/proc/self/status"), limit=65536).decode("utf-8", "replace")
+        status = read_process_status(root).decode("utf-8", "replace")
     except OSError:
         status = ""
     facts["capabilities"] = _fact(decode_capabilities(status), "/proc/self/status CapEff",

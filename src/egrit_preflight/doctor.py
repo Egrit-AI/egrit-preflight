@@ -29,13 +29,6 @@ OTHER_RUNTIMES = ("podman", "nerdctl", "ctr", "runc", "crun", "apptainer")
 ALWAYS = ("device", "target", "pack", "verify", "engine", "capture")
 
 
-def _read_text(root, path):
-    try:
-        return safe.read_small_file(Path(root) / path.lstrip("/"), limit=65536).decode("utf-8", "replace")
-    except OSError:
-        return None
-
-
 def _namespace_sysctl(root, path):
     """Read one bounded ASCII decimal receipt; distinguish absent and unusable."""
     try:
@@ -79,7 +72,15 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     except OSError:
         model = None
     markers = [m for m in ctx.CONTAINER_MARKERS if (root / m).exists()]
-    status = _read_text(root, "/proc/self/status") or ""
+    status_refused = False
+    try:
+        status = ctx.read_process_status(root).decode("utf-8", "replace")
+    except safe.OutsideRootError:
+        # An explicitly escaping link cannot establish absence of privilege restrictions.
+        status = ""
+        status_refused = True
+    except OSError:
+        status = ""
     no_new_privs = any(line.split(":", 1)[1].strip() == "1" for line in status.splitlines()
                        if line.startswith("NoNewPrivs:"))
     sudo = ctx._find_binary(root, "sudo", path_env) is not None
@@ -94,7 +95,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
                              if ctx._find_binary(root, name, path_env)],
         "user_namespaces": _user_namespaces(root),
         # sudo advice only where sudo could work: on PATH, outside a container, without no_new_privs.
-        "sudo_may_work": sudo and not markers and not no_new_privs,
+        "sudo_may_work": sudo and not markers and not no_new_privs and not status_refused,
         "docker_socket_present": any((root / s.lstrip("/")).exists() for s in ctx.RUNTIME_SOCKETS[:1]),
     }
 

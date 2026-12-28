@@ -5,11 +5,12 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from egrit_preflight import cli, doctor
+from egrit_preflight import cli, context, doctor
 from egrit_preflight.doctor import run_doctor
 from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner, INFO_ARM, bad, docker_ok
@@ -88,6 +89,59 @@ class DoctorEnvironmentTests(unittest.TestCase):
         self.assertIn("smoke (no reachable Docker daemon)", text)
         self.assertNotIn("physical Jetson", text)
         self.assertNotIn("sudo", text)
+
+    def test_process_status_links_stay_inside_inspected_root(self):
+        def forbidden(*args, **kwargs):
+            raise AssertionError("fixture attempted a real observation")
+        for kind in ("contained_leaf", "contained_parent", "escape_leaf", "escape_relative", "escape_parent", "escape_missing",
+                     "ordinary_missing"):
+            for nnp in (0, 1):
+                for marked in (False, True):
+                    with self.subTest(kind=kind, nnp=nnp, marked=marked), tempfile.TemporaryDirectory() as directory:
+                        base = Path(directory)
+                        root = base / "inside"
+                        root.mkdir()
+                        (root / "proc").mkdir()
+                        status = f"CapEff:\t0000000000201000\nNoNewPrivs:\t{nnp}\n"
+                        planted = [root / "usr/bin/sudo", root / "usr/bin/docker"]
+                        for exe in planted:
+                            exe.parent.mkdir(parents=True, exist_ok=True)
+                            exe.write_text("# synthetic executable")
+                            exe.chmod(0o755)
+                        if marked:
+                            (root / ".dockerenv").touch()
+                        target = root / "status-receipt" if kind.startswith("contained") else base / "status-receipt"
+                        if kind.endswith("parent"):
+                            target.mkdir()
+                            (target / "status").write_text(status)
+                            (root / "proc/self").symlink_to(target)
+                        elif kind != "ordinary_missing":
+                            if kind != "escape_missing":
+                                target.write_text(status)
+                            (root / "proc/self").mkdir()
+                            (root / "proc/self/status").symlink_to("../../../status-receipt" if kind == "escape_relative" else target)
+                        facts = context.collect_context(
+                            FakeRunner([]), root=root, path_env="/usr/bin", find_spec=lambda _: None,
+                            opener=forbidden, connect=forbidden, statvfs=lambda _: SimpleNamespace(f_frsize=4096, f_blocks=1),
+                            getrlimit=None, list_fds=forbidden, own_pid=12345,
+                            now=lambda: datetime(2026, 12, 4))
+                        contained = kind.startswith("contained")
+                        self.assertEqual(facts["capabilities"]["value"],
+                                         ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"] if contained else None)
+                        self.assertEqual(facts["capabilities"]["status"], "observed" if contained else "unknown")
+                        env = doctor.environment(root=root, path_env="/usr/bin", opener=forbidden)
+                        expected_sudo = not marked and ((contained and not nnp) or kind == "ordinary_missing")
+                        self.assertEqual(env["sudo_may_work"], expected_sudo)
+                        result = doctor_in(root, DENIED, machine="x86_64")
+                        self.assertEqual(result["environment"]["sudo_may_work"], expected_sudo)
+                        if not expected_sudo:
+                            self.assertNotIn("sudo", advice(result))
+
+    def test_live_root_process_status_uses_existing_bounded_reader(self):
+        with patch.object(context.safe, "read_small_file", return_value=b"fixture") as read, \
+                patch.object(context.safe, "read_inside", side_effect=AssertionError("unexpected alternate reader")):
+            self.assertEqual(context.read_process_status(Path("/")), b"fixture")
+        read.assert_called_once_with(Path("/proc/self/status"), limit=65536)
 
     def test_working_docker(self):
         with Root({"etc/nv_tegra_release": RELEASE, "dev/nvhost-ctrl-gpu": ""}, executables=("docker",)) as root:
