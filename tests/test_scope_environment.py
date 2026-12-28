@@ -2,9 +2,11 @@
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from egrit_preflight import cli, contract, envid
 from egrit_preflight.inventory import collect_inventory
@@ -94,6 +96,83 @@ class EnvironmentIdTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             env = envid.environment(root_with(Path(d), proc(ticks=5099)), hostname="synthetic", clock_ticks=100)
         self.assertEqual(env["started_at"], "2026-12-04T10:27:30Z")
+
+    def test_alternate_root_identity_receipts_never_cross_inspected_root(self):
+        for field in proc():
+            for kind in ("contained_leaf", "contained_parent", "escape_leaf", "escape_relative",
+                         "escape_parent", "escape_dangling", "absent"):
+                with self.subTest(field=field, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = root_with(base / "inside", proc(), container=True)
+                    complete = envid.environment(root, hostname="fixture", clock_ticks=100)
+                    receipt = root / field
+                    contained = kind.startswith("contained")
+                    target = (root if contained else base) / "receipt"
+                    if kind.endswith("parent"):
+                        receipt.parent.rename(target)
+                        receipt.parent.symlink_to(target)
+                    else:
+                        value = receipt.read_bytes()
+                        receipt.unlink()
+                        if kind != "absent":
+                            if kind != "escape_dangling":
+                                target.write_bytes(value)
+                            receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                               if kind == "escape_relative" else target)
+                    captures = []
+                    read = envid.safe.read_small_file
+                    def trace(path, *args, **kwargs):
+                        captures.append(Path(path).resolve())
+                        return read(path, *args, **kwargs)
+                    with patch.object(envid.safe, "read_small_file", side_effect=trace):
+                        env = envid.environment(root, hostname="fixture", clock_ticks=100)
+                    self.assertEqual(env["kind"], "container")
+                    if contained:
+                        self.assertEqual(env, complete)
+                    elif kind == "absent":
+                        missing = "boot_id" if field.endswith("boot_id") else "started_at"
+                        self.assertEqual(env["id_inputs"], [name for name in complete["id_inputs"] if name != missing])
+                        self.assertIsNotNone(env["id"])
+                        self.assertNotEqual(env["id"], complete["id"])
+                        self.assertEqual(env["started_at"], complete["started_at"] if missing == "boot_id" else None)
+                    else:
+                        self.assertIsNone(env["id"])
+                        self.assertEqual(env["id_inputs"], [])
+                        self.assertEqual(env["started_at"], complete["started_at"] if field.endswith("boot_id") else None)
+                        self.assertEqual(env["started_at_source"], complete["started_at_source"]
+                                         if env["started_at"] else None)
+                        self.assertFalse(any(path == target or target in path.parents for path in captures))
+                        self.assertIn("withheld", env["note"])
+                    self.assertNotIn(BOOT.strip(), json.dumps(env))
+                    self.assertNotIn(str(base), json.dumps(env))
+
+    def test_environment_identity_refusal_reaches_inventory_without_a_comparison_id(self):
+        for field in proc():
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = root_with(base / "inside", proc(), container=True)
+                receipt = root / field
+                target = base / "foreign"
+                receipt.rename(target)
+                receipt.symlink_to(target)
+                with patch.object(envid.os, "sysconf", return_value=100):
+                    result = inventory(root)["environment"]
+                self.assertEqual((result["id"], result["id_inputs"]), (None, []))
+                self.assertEqual(result["started_at"], "2026-12-04T10:27:30Z" if field.endswith("boot_id") else None)
+                self.assertEqual(result["kind"], "container")
+
+    def test_live_root_identity_uses_original_bounded_receipts(self):
+        files = proc()
+        with patch.object(envid.safe, "read_small_file",
+                          side_effect=lambda path, limit: files[str(path).lstrip("/")].encode()) as read, \
+                patch.object(envid.safe, "read_inside", side_effect=AssertionError("unexpected alternate reader")), \
+                patch.object(envid, "container_markers", return_value=([], True)):
+            env = envid.environment(Path("/"), hostname="fixture", clock_ticks=100)
+        self.assertEqual(env["id_inputs"], ["hostname", "boot_id", "started_at"])
+        self.assertEqual(env["started_at"], "2026-12-04T10:27:30Z")
+        self.assertEqual([(entry.args[0], entry.kwargs["limit"]) for entry in read.call_args_list],
+                         [(Path("/proc/1/stat"), 4096), (Path("/proc/stat"), envid.safe.MAX_FILE_BYTES),
+                          (Path("/proc/sys/kernel/random/boot_id"), 4096)])
 
     def test_nothing_readable_gives_no_id(self):
         with tempfile.TemporaryDirectory() as d:

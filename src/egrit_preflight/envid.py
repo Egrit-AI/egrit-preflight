@@ -36,19 +36,25 @@ KERNEL_FACTS = {"model": "/proc/device-tree/model", "kernel": "the running kerne
 KERNEL_REASON = "kernel interface, which a container shares with the device"
 
 
-def _read(path, limit=4096):
+def _read(root, path, limit=4096):
     try:
-        return safe.read_small_file(path, limit=limit).decode("ascii", errors="replace")
+        if root == Path("/"):
+            raw = safe.read_small_file(root / path, limit=limit)
+        else:
+            raw = safe.read_inside(root, path, limit=limit)
+        return raw.decode("ascii", errors="replace")
+    except safe.OutsideRootError:
+        raise
     except OSError:
         return ""
 
 
 def _started_at(root, clock_ticks):
     """When process 1 started: the container's start inside a container, the boot on a host. None if unreadable."""
-    stat = _read(root / "proc/1/stat")
+    stat = _read(root, "proc/1/stat")
     # More CPU rows can make /proc/stat larger than 4 KiB; a bounded complete read
     # avoids treating a prefix as a complete boot time, even if that prefix parses.
-    boot_rows = [line for line in _read(root / "proc/stat", limit=safe.MAX_FILE_BYTES).split("\n")
+    boot_rows = [line for line in _read(root, "proc/stat", limit=safe.MAX_FILE_BYTES).split("\n")
                  if line == "btime" or line.startswith(("btime ", "btime\t"))]
     if len(boot_rows) != 1 or type(clock_ticks) is not int or clock_ticks <= 0:
         return None
@@ -77,10 +83,22 @@ def environment(root=Path("/"), hostname=None, clock_ticks=None):
             clock_ticks = os.sysconf("SC_CLK_TCK")
         except (AttributeError, ValueError, OSError):
             clock_ticks = 100
-    started = _started_at(root, clock_ticks)
-    boot_id = _read(root / "proc/sys/kernel/random/boot_id").strip()
-    inputs = [(name, value) for name, value in (("hostname", hostname), ("boot_id", boot_id), ("started_at", started))
-              if value]
+    refused = False
+    try:
+        started = _started_at(root, clock_ticks)
+    except safe.OutsideRootError:
+        started = None
+        refused = True
+    try:
+        boot_id = _read(root, "proc/sys/kernel/random/boot_id").strip()
+    except safe.OutsideRootError:
+        boot_id = ""
+        refused = True
+    # Missing ordinary inputs retain the comparison contract. Explicit path refusal must
+    # not manufacture a seemingly comparable partial identity from the remaining inputs.
+    inputs = [] if refused else [
+        (name, value) for name, value in (("hostname", hostname), ("boot_id", boot_id), ("started_at", started))
+        if value]
     identity = None
     if inputs:
         text = ID_PREFIX + "".join(f"\n{name}={value}" for name, value in inputs)
@@ -91,7 +109,9 @@ def environment(root=Path("/"), hostname=None, clock_ticks=None):
                               "; none found" if complete else "; lookup incomplete"),
             "started_at": started,
             "started_at_source": "start time of process 1 (/proc/1/stat and /proc/stat)" if started else None,
-            "id": identity, "id_inputs": [name for name, _ in inputs], "note": NOTE}
+            "id": identity, "id_inputs": [name for name, _ in inputs],
+            "note": NOTE + (" Comparison id withheld: a process identity receipt escapes the inspected root."
+                            if refused else "")}
 
 
 def _set(fact, scope, reason=None):
