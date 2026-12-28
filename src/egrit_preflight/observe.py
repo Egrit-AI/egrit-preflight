@@ -70,6 +70,10 @@ def _read(root, path):
             return read_l4t_bytes(root)
         if path == "/proc/device-tree/model":
             return safe.read_model_bytes(root, path, limit=65536)
+        # In particular, an alternate root's mountinfo receipt must not
+        # attribute the mounts of some other filesystem to this root.
+        if Path(root) != Path("/"):
+            return safe.read_inside(root, path, limit=65536)
         return safe.read_small_file(root / path.lstrip("/"), limit=65536)
     except OSError:
         return None
@@ -118,7 +122,8 @@ def _read_only_block(mount):
 def mount_evidence(root=Path("/")):
     """What mountinfo shows about host files: the release file's mount if it qualifies, and a count of the
     read-only block-device bind mounts whose path names tegra or nvidia (the NVIDIA Container Toolkit's CSV pattern).
-    Returns None when mountinfo cannot be read as a complete table. No path other than the release file is reported."""
+    Returns None when mountinfo cannot be read as a complete table inside the inspected root. Alternate-root
+    reads use resolved-path containment (not a race-safe open). No path other than the release file is reported."""
     raw = _read(root, "/proc/self/mountinfo")
     if raw is None:
         return None

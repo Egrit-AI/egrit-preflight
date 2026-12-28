@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from egrit_preflight import cli
+from egrit_preflight import cli, safe
 from egrit_preflight.context import collect_context
 from egrit_preflight.envid import scope_facts
 from egrit_preflight.image import load_target_detail
+from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.observe import Refused, mount_evidence, observe_device, parse_mountinfo
 from tests.fakes import FakeRunner
 from tests.test_observe import FILES, JETPACK, NOW, planted
@@ -124,6 +125,80 @@ class MountEvidenceTests(unittest.TestCase):
                 self.assertIsNone(mount_evidence(root))
                 with self.assertRaises(Refused):
                     observe(root)
+
+    def test_mount_receipts_stay_inside_the_inspected_root(self):
+        for case, expected in (
+            ("ordinary", True),
+            ("contained-relative", True),
+            ("contained-absolute", True),
+            ("contained-parent", True),
+            ("escaping-absolute", False),
+            ("escaping-relative", False),
+            ("escaping-parent", False),
+            ("escaping-missing", False),
+            ("missing", False),
+            ("malformed", False),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = container_root(base / "inspected", CASES["read-only bind from a block device"])
+                table = root / "proc/self/mountinfo"
+                raw = table.read_bytes()
+                table.unlink()
+                local_dir = root / "local"
+                local_dir.mkdir()
+                inside = local_dir / "mountinfo"
+                inside.write_bytes(raw)
+                outside_dir = base / "sibling"
+                outside_dir.mkdir()
+                external = outside_dir / "mountinfo"
+                external.write_bytes(raw)
+                if case == "ordinary":
+                    table.write_bytes(raw)
+                elif case == "contained-relative":
+                    table.symlink_to("../../local/mountinfo")
+                elif case == "contained-absolute":
+                    table.symlink_to(inside)
+                elif case == "contained-parent":
+                    table.parent.rmdir()
+                    table.parent.symlink_to(local_dir, target_is_directory=True)
+                elif case == "escaping-absolute":
+                    table.symlink_to(external)
+                elif case == "escaping-relative":
+                    table.symlink_to("../../../sibling/mountinfo")
+                elif case == "escaping-parent":
+                    table.parent.rmdir()
+                    table.parent.symlink_to(outside_dir, target_is_directory=True)
+                elif case == "escaping-missing":
+                    table.symlink_to(outside_dir / "missing")
+                elif case == "malformed":
+                    table.write_bytes(b"invalid\n")
+                with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as reader:
+                    evidence = mount_evidence(root)
+                    facts = collect_inventory(FakeRunner([JETPACK]), root, workspace=root,
+                                              context_hooks={"path_env": "/nonexistent",
+                                                             "opener": lambda _: self.fail("unexpected device open"),
+                                                             "connect": lambda _: self.fail("unexpected socket")})["inventory"]["facts"]
+                    try:
+                        observed = observe(root)
+                    except Refused:
+                        observed = None
+                self.assertEqual(evidence is not None, expected)
+                self.assertEqual(facts["host_file_mounts"]["value"], evidence)
+                self.assertEqual(facts["host_file_mounts"]["status"], "observed" if expected else "unknown")
+                self.assertEqual(facts["jetson_linux"]["value"], "36.5.2")
+                self.assertEqual(facts["jetson_linux"]["status"], "observed")
+                self.assertEqual(facts["jetson_linux"]["scope"], "device" if expected else "unknown")
+                self.assertEqual(facts["jetpack"]["value"], "6.2.3")
+                self.assertFalse(any(Path(call.args[0]).resolve() in (external, outside_dir / "missing")
+                                     for call in reader.call_args_list))
+                if expected:
+                    self.assertEqual(evidence["nvidia_or_tegra_read_only_bind_mounts"], 4)
+                    self.assertTrue(observed["observation"]["partial"])
+                    self.assertEqual(observed["software"], {"jetpack": None, "jetson_linux": "36.5.2"})
+                    self.assertEqual(observed["observation"]["mount_evidence"], evidence)
+                else:
+                    self.assertIsNone(observed)
 
     def test_no_release_file_refuses(self):
         with tempfile.TemporaryDirectory() as d:
