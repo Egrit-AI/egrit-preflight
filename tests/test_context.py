@@ -18,6 +18,7 @@ from unittest.mock import patch
 from egrit_preflight import cli, context
 from egrit_preflight.context import collect_context, decode_capabilities, summary
 from egrit_preflight.inventory import collect_inventory
+from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner, ok, bad
 
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -250,6 +251,60 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(runner.timeouts, [context.SUDO_TIMEOUT])
                 self.assertIsNone(fact["value"])
                 self.assertEqual(fact["status"], "unknown")
+
+    def test_check_sudo_privilege_fact_requires_exact_bound_complete_receipt(self):
+        for variant in ("empty", "wrong_command", "wrong_argument", "mutation", "nontext_argv",
+                        "truncated", "nonbool_truncated", "nontext_stdout", "nontext_stderr",
+                        "unrelated_denial", "unrelated_missing", "contradictory_missing",
+                        "none_result", "list", "tuple", "denied", "missing", "timeout"):
+            with self.subTest(variant=variant):
+                calls = []
+                def runner(argv, timeout):
+                    calls.append(tuple(argv))
+                    self.assertEqual(timeout, context.SUDO_TIMEOUT)
+                    receipt = CmdResult(list(argv), 0)
+                    if variant == "empty":
+                        receipt.argv = []
+                    elif variant == "wrong_command":
+                        receipt.argv[0] = "other"
+                    elif variant == "wrong_argument":
+                        receipt.argv[-1] = "other"
+                    elif variant == "mutation":
+                        argv[-1] = "other"
+                        receipt.argv = argv
+                    elif variant == "nontext_argv":
+                        receipt.argv[-1] = None
+                    elif variant == "truncated":
+                        receipt.truncated = True
+                    elif variant == "nonbool_truncated":
+                        receipt.truncated = 0
+                    elif variant == "nontext_stdout":
+                        receipt.stdout = None
+                    elif variant == "nontext_stderr":
+                        receipt.stderr = b"bad"
+                    elif variant == "unrelated_denial":
+                        receipt = CmdResult(["other"], 1, stderr="denied")
+                    elif variant == "unrelated_missing":
+                        receipt = CmdResult(["other"], 127, not_found=True)
+                    elif variant == "contradictory_missing":
+                        receipt = CmdResult(list(argv), 127, "unexpected", not_found=True)
+                    elif variant == "none_result":
+                        return None
+                    elif variant == "tuple":
+                        receipt.argv = tuple(argv)
+                    elif variant == "denied":
+                        receipt = CmdResult(list(argv), 1, stderr="password required")
+                    elif variant == "missing":
+                        receipt = CmdResult(list(argv), 127, not_found=True)
+                    elif variant == "timeout":
+                        receipt = CmdResult(list(argv), 124, timed_out=True)
+                    return receipt
+                with patch.object(context, "_find_binary", return_value="/fixture/bin/sudo"):
+                    fact = context._sudo(runner, Path("/fixture"), "/fixture/bin")
+                expected = True if variant in ("list", "tuple") else False if variant in ("denied", "missing") else None
+                self.assertEqual(fact["value"], expected)
+                self.assertEqual(fact["status"], "observed" if expected is not None else "unknown")
+                self.assertEqual(calls, [("sudo", "-n", "true")])
 
     def test_check_sudo_receipt_of_missing_binary_retains_unavailable_fact(self):
         result = SimpleNamespace(returncode=127, stdout="", stderr="", timed_out=False, not_found=True)

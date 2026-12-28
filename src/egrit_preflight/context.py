@@ -204,13 +204,20 @@ def _clock(now):
 def _sudo(runner, root, path_env):
     if _find_binary(root, "sudo", path_env) is None:
         return _fact(False, "sudo -n true (not run: no sudo on PATH)")
-    result = runner(["sudo", "-n", "true"], timeout=SUDO_TIMEOUT)
+    requested = ("sudo", "-n", "true")
+    result = runner(list(requested), timeout=SUDO_TIMEOUT)
     source = "sudo -n true"
-    code = result.returncode
-    timeout, missing = result.timed_out, getattr(result, "not_found", None)
+    code = getattr(result, "returncode", None)
+    timeout, missing = getattr(result, "timed_out", None), getattr(result, "not_found", None)
     if (type(code) is not int or type(timeout) is not bool or type(missing) is not bool
-            or (timeout and missing) or (code == 0 and (timeout or missing))
-            or (missing and code != 127)):
+            or getattr(result, "truncated", None) is not False
+            or not isinstance(getattr(result, "stdout", None), str)
+            or not isinstance(getattr(result, "stderr", None), str)
+            or not isinstance(getattr(result, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in result.argv)
+            or tuple(result.argv) != requested
+            or (timeout and (missing or code != 124))
+            or (missing and (code != 127 or result.stdout != ""))):
         return _fact(None, source, "sudo command receipt was incomplete or inconsistent")
     if timeout:
         return _fact(None, source, f"sudo did not answer within {SUDO_TIMEOUT} seconds")
