@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAX_CAPTURE = 1024 * 1024
 
@@ -161,6 +161,48 @@ DOCKER_SELECTORS = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_V
                     "DOCKER_CERT_PATH", "DOCKER_CONFIG")
 
 
+@dataclass(frozen=True)
+class _LocalDockerReceipt:
+    """Validated scoped transport receipt; logical request and sanitized transport stay distinct."""
+
+    logical_argv: tuple
+    argv: tuple
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+    duration_s: float
+    not_found: bool
+    truncated: bool
+    _config: str = field(repr=False)
+
+    def report_text(self, text):
+        return text.replace(self._config, "<local-docker-config>")
+
+    def record(self, limit=2000, output=True):
+        # Keep raw streams for parsing; redact the private scratch path before bounding report text.
+        return CmdResult(list(self.argv), self.returncode, self.report_text(self.stdout), self.report_text(self.stderr),
+                         self.timed_out, self.duration_s, self.not_found, self.truncated).record(limit, output)
+
+
+def local_config_in_text(result, *values):
+    """A scoped transport's private path is not semantic evidence."""
+    return (type(result) is _LocalDockerReceipt and
+            any(isinstance(value, str) and result._config in value for value in values))
+
+
+def bound_docker_request(result, requested, *, local_only=False):
+    """Match the exact logical command or an internally validated, pinned local transport."""
+    captured = getattr(result, "argv", None)
+    if not isinstance(captured, (list, tuple)) or not all(isinstance(part, str) for part in captured):
+        return False
+    requested = tuple(requested)
+    if type(result) is _LocalDockerReceipt:
+        expected = (LOCAL_DOCKER_BINARY, "--host", f"unix://{LOCAL_DOCKER_SOCKET}", *requested[1:])
+        return (local_only and result.logical_argv == requested and tuple(captured) == expected)
+    return tuple(captured) == requested
+
+
 def _require_local_docker(platform, env, lstat):
     if platform != "linux":
         raise LocalDockerUnavailable("--local-only needs a Linux system Docker socket.")
@@ -197,9 +239,20 @@ def local_docker():
     with scratch as config:
         def call(argv, timeout=30.0):
             _require_local_docker(sys.platform, os.environ, os.lstat)
-            actual = _local_docker_argv(argv, config)
-            result = run(actual, timeout, env={"HOME": config, "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
-            # Preserve the endpoint in evidence, but not a random scratch path.
-            result.argv = actual[:1] + actual[3:]
-            return result
+            requested = tuple(argv)
+            actual = tuple(_local_docker_argv(list(requested), config))
+            result = run(list(actual), timeout, env={"HOME": config, "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            # Never relabel a receipt from a different command as the pinned local invocation.
+            captured = getattr(result, "argv", None)
+            if (type(captured) not in (list, tuple) or any(type(part) is not str for part in captured)
+                    or not bound_docker_request(result, actual)
+                    or type(getattr(result, "returncode", None)) is not int
+                    or any(type(getattr(result, field, None)) is not str for field in ("stdout", "stderr"))
+                    or any(type(getattr(result, flag, None)) is not bool
+                           for flag in ("timed_out", "truncated", "not_found"))):
+                return None
+            # Keep the validated endpoint, not the private random configuration path.
+            return _LocalDockerReceipt(requested, actual[:1] + actual[3:], result.returncode,
+                                       result.stdout, result.stderr, result.timed_out,
+                                       getattr(result, "duration_s", 0.0), result.not_found, result.truncated, config)
         yield call

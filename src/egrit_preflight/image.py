@@ -9,7 +9,7 @@ from . import outcomes as o
 from . import pack as packmod
 from . import safe
 from .packages import read_image_packages
-from .runner import run as default_run
+from .runner import bound_docker_request, local_config_in_text, run as default_run
 
 REF_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._\-/:]{0,254}(@sha256:[0-9a-f]{64})?")
 DIGEST_RE = re.compile(r"@(sha256:[0-9a-f]{64})\Z")
@@ -215,18 +215,31 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
     r, data = None, None
     saw_other_platform = False
     saw_multiple = False
+    saw_private_config = False
     # A local index can return its daemon-native child first. Only a confirmed ARM64
     # child can supply the metadata in a local-only report about that platform.
     for extra in ([], ["--platform", "linux/arm64"]):
         requested = ("docker", "image", "inspect", *extra, ref)
         r = runner(list(requested), 30)
         data = None
-        if _local_inspect_receipt(r, requested):
+        if _local_inspect_receipt(r, requested, local_only=local_only):
             docs = safe.loads(r.stdout)
             if local_only and isinstance(docs, list) and len(docs) > 1:
                 saw_multiple = True
                 continue
             data = docs[0] if isinstance(docs, list) and docs and isinstance(docs[0], dict) else None
+        if local_only and data:
+            cfg = data.get("Config")
+            declared = _declared(cfg)
+            raw_labels = cfg.get("Labels") if isinstance(cfg, dict) else None
+            raw_labels = raw_labels if isinstance(raw_labels, dict) else {}
+            # Inspect the selected original label text too, before its bounded display projection.
+            if local_config_in_text(r, data.get("Architecture"), data.get("Os"),
+                                    *declared["env"].values(), *declared["labels"],
+                                    *(raw_labels[key] for key in declared["labels"])):
+                saw_private_config = True
+                data = None
+                break
         arch = data.get("Architecture") if data else None
         if isinstance(arch, str) and arch:
             if not local_only or (arch in ARM64_NAMES and data.get("Os") == "linux"):
@@ -256,7 +269,9 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
         _arch_check(result, checks)
         return None
     if local_only:
-        if saw_multiple:
+        if saw_private_config:
+            summary = "Local inspection returned unusable private transport metadata."
+        elif saw_multiple:
             summary = "Multiple local inspection results were returned for one reference; the linux/arm64 image could not be established."
         elif saw_other_platform:
             summary = "Another platform was found locally, but the linux/arm64 image could not be established."
@@ -264,7 +279,8 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
             summary = "Image could not be inspected in the local Docker image store."
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, summary,
-            remediation="Load the approved linux/arm64 image into the local Docker image store and run again."))
+            remediation="Load the approved linux/arm64 image into the local Docker image store and run again.",
+            command=_brief(r) if saw_private_config else None))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     requested = ("docker", "buildx", "imagetools", "inspect", "--raw", ref)
@@ -747,12 +763,12 @@ def _is_digest(value):
     return isinstance(value, str) and bool(SHA_RE.fullmatch(value))
 
 
-def _local_inspect_receipt(r, requested):
+def _local_inspect_receipt(r, requested, *, local_only=False):
     """A local image result must be complete and bound to this exact query."""
-    return _bound_inspect_receipt(r, requested) and _complete_receipt(r)
+    return _bound_inspect_receipt(r, requested, local_only=local_only) and _complete_receipt(r)
 
 
-def _bound_inspect_receipt(r, requested):
+def _bound_inspect_receipt(r, requested, *, local_only=False):
     """An image metadata receipt must have typed fields and belong to this exact query."""
     return (type(getattr(r, "returncode", None)) is int
             and all(type(getattr(r, flag, None)) is bool
@@ -761,7 +777,7 @@ def _bound_inspect_receipt(r, requested):
             and isinstance(getattr(r, "stderr", None), str)
             and isinstance(getattr(r, "argv", None), (list, tuple))
             and all(isinstance(arg, str) for arg in r.argv)
-            and tuple(r.argv) == requested)
+            and bound_docker_request(r, requested, local_only=local_only))
 
 
 def _registry_loads(text):

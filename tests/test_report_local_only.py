@@ -6,7 +6,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from egrit_preflight import runner
+from dataclasses import FrozenInstanceError
+
+from egrit_preflight import doctor, image, runner
 from egrit_preflight.cli import main
 from tests.fakes import DIGEST, INFO_ARM, bad, local_linux_image_inspect, ok
 
@@ -102,6 +104,155 @@ class LocalReport(unittest.TestCase):
                 self.assertNotIn(CONFIG, out.getvalue())
                 self.assertIn("unix:///run/docker.sock", out.getvalue())
                 self.assertEqual(len(calls), 3 if kind == "hit" else 4)
+
+
+    def test_validated_local_receipt_is_immutable_bound_and_redacts_config(self):
+        logical = ["docker", "--version"]
+        def subprocess_stub(argv, timeout, env):
+            return runner.CmdResult(list(argv), 0, "Docker version 27.0.1, build " + CONFIG,
+                                    "private " + CONFIG)
+        with patch.object(runner, "sys", SimpleNamespace(platform="linux")), \
+             patch.object(runner, "os", SimpleNamespace(environ={}, lstat=endpoint)), \
+             patch.object(runner, "tempfile", SimpleNamespace(TemporaryDirectory=lambda **_: contextlib.nullcontext(CONFIG))), \
+             patch.object(runner, "run", side_effect=subprocess_stub), runner.local_docker() as call:
+            receipt = call(logical)
+        logical[-1] = "other"
+        requested = ("docker", "--version")
+        self.assertEqual(receipt.logical_argv, requested)
+        self.assertTrue(runner.bound_docker_request(receipt, requested, local_only=True))
+        self.assertFalse(runner.bound_docker_request(receipt, requested))
+        self.assertFalse(runner.bound_docker_request(receipt, ("docker", "info"), local_only=True))
+        with self.assertRaises(FrozenInstanceError):
+            receipt.logical_argv = ("docker", "other")
+        bound = doctor._bound_result(receipt, requested, local_only=True)
+        self.assertIs(bound, receipt)
+        self.assertIn(CONFIG, receipt.stdout)
+        self.assertNotIn(CONFIG, str(bound.record()))
+        self.assertEqual(bound.record()["argv"], ["/usr/bin/docker", "--host", "unix:///run/docker.sock", "--version"])
+
+    def test_untrusted_or_mutated_physical_receipts_are_not_relabelled(self):
+        logical = ["docker", "image", "inspect", REF]
+        for variant in ("empty", "wrong_prefix", "wrong_endpoint", "wrong_config", "wrong_reference",
+                        "mutated_request", "nontext_argv", "bool_code", "nontext_stdout",
+                        "nontext_stderr", "nonbool_flag", "none_result"):
+            with self.subTest(variant=variant):
+                def subprocess_stub(argv, timeout, env):
+                    receipt = runner.CmdResult(list(argv), 0, local_linux_image_inspect("arm64"))
+                    if variant == "empty":
+                        receipt.argv = []
+                    elif variant == "wrong_prefix":
+                        receipt.argv[0] = "other"
+                    elif variant == "wrong_endpoint":
+                        receipt.argv[4] = "tcp://other.invalid"
+                    elif variant == "wrong_config":
+                        receipt.argv[2] = "other"
+                    elif variant == "wrong_reference":
+                        receipt.argv[-1] = "other"
+                    elif variant == "mutated_request":
+                        argv[-1] = "other"
+                        receipt.argv = argv
+                    elif variant == "nontext_argv":
+                        receipt.argv[-1] = None
+                    elif variant == "bool_code":
+                        receipt.returncode = False
+                    elif variant == "nontext_stdout":
+                        receipt.stdout = b"synthetic"
+                    elif variant == "nontext_stderr":
+                        receipt.stderr = None
+                    elif variant == "nonbool_flag":
+                        receipt.timed_out = 0
+                    elif variant == "none_result":
+                        return None
+                    return receipt
+                with patch.object(runner, "sys", SimpleNamespace(platform="linux")), \
+                     patch.object(runner, "os", SimpleNamespace(environ={}, lstat=endpoint)), \
+                     patch.object(runner, "tempfile", SimpleNamespace(TemporaryDirectory=lambda **_: contextlib.nullcontext(CONFIG))), \
+                     patch.object(runner, "run", side_effect=subprocess_stub), runner.local_docker() as call:
+                    self.assertIsNone(call(logical))
+
+    def test_plain_lookalike_receipts_do_not_gain_scoped_provenance(self):
+        requested = ("docker", "image", "inspect", REF)
+        for prefix in (("/usr/bin/docker", "--host", "unix:///run/docker.sock"),
+                       ("/usr/bin/docker", "--host", "tcp://other.invalid"),
+                       ("docker", "--host", "unix:///run/docker.sock")):
+            with self.subTest(prefix=prefix):
+                receipt = runner.CmdResult(list(prefix + requested[1:]), 0, local_linux_image_inspect("arm64"))
+                self.assertFalse(runner.bound_docker_request(receipt, requested, local_only=True))
+                self.assertFalse(image._local_inspect_receipt(receipt, requested, local_only=True))
+                self.assertIsNone(doctor._bound_result(receipt, requested, local_only=True))
+        for sequence in (list, tuple):
+            receipt = runner.CmdResult(sequence(requested), 0, local_linux_image_inspect("arm64"))
+            self.assertTrue(image._local_inspect_receipt(receipt, requested, local_only=True))
+            self.assertTrue(image._local_inspect_receipt(receipt, requested))
+
+
+    def _local_report_with_metadata(self, daemon_info, image_info):
+        def subprocess_stub(argv, timeout, env):
+            cmd = argv[5:]
+            if cmd == ["--version"]:
+                stdout = "Docker version 27.0.1, build " + CONFIG
+            elif cmd == ["info", "--format", "{{json .}}"]:
+                stdout = json.dumps(daemon_info).replace("/", "\\/")
+            elif cmd[:2] == ["image", "inspect"]:
+                stdout = json.dumps(image_info).replace("/", "\\/")
+            else:
+                self.fail(cmd)
+            return runner.CmdResult(list(argv), 0, stdout)
+        with patch.object(runner, "sys", SimpleNamespace(platform="linux")), \
+             patch.object(runner, "os", SimpleNamespace(environ={}, lstat=endpoint)), \
+             patch.object(runner, "tempfile", SimpleNamespace(TemporaryDirectory=lambda **_: contextlib.nullcontext(CONFIG))), \
+             patch.object(runner, "run", side_effect=subprocess_stub):
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(main(["report", "--json", "--local-only", "--image", REF, "--strict"], out, err), 3)
+            self.assertNotIn(CONFIG, out.getvalue())
+            self.assertNotIn(CONFIG, err.getvalue())
+            return json.loads(out.getvalue())
+
+    def test_private_config_path_cannot_be_a_daemon_identity(self):
+        for field in ("ServerVersion", "Architecture", "OSType"):
+            with self.subTest(field=field):
+                info = json.loads(INFO_ARM)
+                info[field] = CONFIG
+                report = self._local_report_with_metadata(info, json.loads(local_linux_image_inspect("arm64")))
+                checks = {c["id"]: c for c in report["checks"]}
+                self.assertEqual(checks["docker.daemon"]["outcome"], "UNKNOWN")
+                self.assertEqual(checks["arm64.execution"]["outcome"], "UNKNOWN")
+                self.assertTrue(checks["docker.daemon"]["command"]["output_omitted"])
+                self.assertNotIn("stdout", checks["docker.daemon"]["command"])
+                self.assertNotIn("stderr", checks["docker.daemon"]["command"])
+                self.assertIn("unix:///run/docker.sock", checks["docker.daemon"]["command"]["argv"])
+
+    def test_private_config_path_cannot_be_projected_from_local_image_labels(self):
+        for labels in ({"org.opencontainers.image.version": CONFIG},
+                       {CONFIG + "/cuda": "synthetic"},
+                       {"org.opencontainers.image.version": "x" * 90 + CONFIG}):
+            with self.subTest(labels=labels):
+                data = json.loads(local_linux_image_inspect("arm64"))
+                data[0]["Config"]["Labels"] = labels
+                report = self._local_report_with_metadata(json.loads(INFO_ARM), data)
+                checks = {c["id"]: c for c in report["checks"]}
+                self.assertEqual(checks["docker.daemon"]["outcome"], "PASS")
+                self.assertEqual(checks["image.manifest"]["outcome"], "UNKNOWN")
+                self.assertEqual(checks["image.architecture"]["outcome"], "UNKNOWN")
+                self.assertIn("unix:///run/docker.sock", checks["image.manifest"]["command"]["argv"])
+
+    def test_unrelated_or_ordinary_metadata_keeps_existing_semantics(self):
+        info = json.loads(INFO_ARM)
+        info["OperatingSystem"] = CONFIG  # not projected as raw text
+        data = json.loads(local_linux_image_inspect("arm64"))
+        data[0]["Config"]["Labels"] = {"unrelated.label": CONFIG, "org.opencontainers.image.version": "12.6"}
+        report = self._local_report_with_metadata(info, data)
+        checks = {c["id"]: c for c in report["checks"]}
+        self.assertEqual(checks["docker.daemon"]["outcome"], "PASS")
+        self.assertEqual(checks["image.manifest"]["outcome"], "PASS")
+
+        # A similarly spelled value in an ordinary receipt has no scoped private-path provenance.
+        data[0]["Config"]["Labels"] = {"org.opencontainers.image.version": CONFIG}
+        def fake(argv, timeout):
+            return runner.CmdResult(list(argv), 0, json.dumps(data))
+        with patch.object(image.hostmod, "jetson_release_readable", return_value=False):
+            ordinary = image.inspect_image(REF, runner=fake, local_only=True)
+        self.assertEqual(ordinary["declared_dependencies"]["labels"]["org.opencontainers.image.version"], CONFIG)
 
     def test_transport_rejects_unexpected_docker_commands(self):
         for cmd in (["docker", "buildx", "version"], ["docker", "image", "save", REF],

@@ -8,7 +8,7 @@ from . import context as ctx
 from . import host as hostmod
 from . import outcomes as o
 from . import safe
-from .runner import CmdResult, run as default_run
+from .runner import CmdResult, _LocalDockerReceipt, bound_docker_request, local_config_in_text, run as default_run
 
 DOCKER_INSTALL = "Install Docker Engine (Linux) or Docker Desktop (macOS): https://docs.docker.com/get-docker/"
 DAEMON_HELP = (
@@ -120,11 +120,12 @@ _BUILDX_VERSION = re.compile(r"(?P<label>github\.com/docker/buildx )?v?" + _VERS
                              + r"(?(label)(?:[ \t][^\r\n]+)?)")
 
 
-def _bound_result(result, argv):
+def _bound_result(result, argv, *, local_only=False):
     """Keep only typed receipts for this exact command; never echo an unrelated receipt."""
     captured = getattr(result, "argv", None)
     if (type(captured) not in (list, tuple) or
-            any(type(part) is not str for part in captured) or tuple(captured) != tuple(argv) or
+            any(type(part) is not str for part in captured) or
+            not bound_docker_request(result, argv, local_only=local_only) or
             type(getattr(result, "returncode", None)) is not int or
             any(type(getattr(result, field, None)) is not str for field in ("stdout", "stderr")) or
             any(type(getattr(result, flag, None)) is not bool
@@ -132,6 +133,9 @@ def _bound_result(result, argv):
         return None
     if result.not_found and (result.returncode != 127 or result.stdout or result.timed_out or result.truncated):
         return None
+    # The frozen internal receipt retains its validated sanitized transport and safe record method.
+    if type(result) is _LocalDockerReceipt:
+        return result
     return CmdResult(list(argv), result.returncode, result.stdout, result.stderr,
                      timed_out=result.timed_out, not_found=result.not_found, truncated=result.truncated)
 
@@ -157,7 +161,7 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
               "daemon_architecture": None, "daemon_os": None, "docker_desktop": None}
 
     argv = ("docker", "--version")
-    r = _bound_result(runner(list(argv), 10), argv)
+    r = _bound_result(runner(list(argv), 10), argv, local_only=local_only)
     cli_version = _captured_version(r, _DOCKER_VERSION)
     if cli_version is None:
         # An environment without Docker is a limit of the environment, not a fault (#120).
@@ -180,15 +184,20 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     info = None
     if cli_ok:
         argv = ("docker", "info", "--format", "{{json .}}")
-        r = _bound_result(runner(list(argv), 20), argv)
+        r = _bound_result(runner(list(argv), 20), argv, local_only=local_only)
         info = hostmod.parse_docker_info(r.stdout) if _complete_result(r) else None
+        if info is not None and local_config_in_text(
+                r, info.get("ServerVersion"), info.get("Architecture"), info.get("OSType")):
+            # Do not promote a private transport path (even masked) to an observed identity.
+            info = None
         if info is None and (r is None or r.returncode == 0 or r.not_found or r.timed_out or r.truncated):
             # A missing, incomplete or malformed result is not evidence of daemon unreachability or denial.
             checks.append(o.check("docker.daemon", o.UNKNOWN,
                                   "Docker daemon reachability could not be established: incomplete or malformed "
                                   "docker info result.", command=r.record(output=False) if r is not None else None))
         elif info is None:
-            detail = hostmod.first_line(r.stderr) or "no output from 'docker info'"
+            stderr = r.report_text(r.stderr) if type(r) is _LocalDockerReceipt else r.stderr
+            detail = hostmod.first_line(stderr) or "no output from 'docker info'"
             denied = "permission denied" in (r.stderr or "").lower()
             if denied:
                 checks.append(o.check("docker.daemon", o.FAIL, "Docker daemon refused this user: permission denied.",
