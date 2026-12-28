@@ -299,6 +299,7 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
     res["volumes_replaced_by_tmpfs"] = volumes
     name = name or f"egrit-preflight-{uuid.uuid4().hex[:12]}"
     argv = build_run_argv(ref, test, name, module, volumes)
+    requested = tuple(argv)
     try:
         r = runner(argv, timeout)
     except BaseException:
@@ -314,8 +315,10 @@ def run_smoke(ref, test=DEFAULT_TEST, timeout=60.0, pull=False, allow_mutable=Fa
             or not isinstance(getattr(r, "stderr", None), str)
             or not isinstance(getattr(r, "argv", None), (list, tuple))
             or not all(isinstance(arg, str) for arg in r.argv)
+            or tuple(r.argv) != requested
             or not callable(getattr(r, "record", None))
-            or (r.not_found and (r.returncode != 127 or r.timed_out or r.truncated))
+            or (r.not_found and (r.returncode != 127 or r.timed_out or r.truncated
+                                 or r.stdout != ""))
             or (r.timed_out and r.returncode != 124)):
         gone = _remove(runner, name)
         checks.append(o.check(cid, o.UNKNOWN, "The Docker run receipt was malformed; execution is unverified. "

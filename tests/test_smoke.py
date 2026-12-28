@@ -148,7 +148,6 @@ class Smoke(unittest.TestCase):
                         {"stderr": None}, {"stderr": b""}, {"argv": None}):
             with self.subTest(changes=changes):
                 calls = []
-                receipt = CmdResult(**{"argv": [], "returncode": 0, "stdout": "aarch64\n", **changes})
                 def scripted(argv, timeout):
                     calls.append(list(argv))
                     if argv[:2] == ["docker", "info"]:
@@ -156,7 +155,7 @@ class Smoke(unittest.TestCase):
                     if argv[:3] == ["docker", "image", "inspect"]:
                         return CmdResult(list(argv), 0, "null")
                     if argv[:2] == ["docker", "run"]:
-                        return receipt
+                        return CmdResult(**{"argv": list(argv), "returncode": 0, "stdout": "aarch64\n", **changes})
                     if argv[:2] == ["docker", "rm"]:
                         return CmdResult(list(argv), 0)
                     self.fail("unexpected request")
@@ -165,6 +164,61 @@ class Smoke(unittest.TestCase):
                 self.assertFalse(result["executed"])
                 self.assertIn(["docker", "rm", "-f", "n"], calls)
                 self.assertNotIn("command", result)
+
+    def test_run_receipt_requires_exact_immutable_request_identity(self):
+        for variant in ("empty", "unrelated", "name", "platform", "image", "mutation",
+                        "nonzero", "timeout", "absent_stdout"):
+            with self.subTest(variant=variant):
+                calls = []
+                def scripted(argv, timeout):
+                    calls.append(list(argv))
+                    if argv[:2] == ["docker", "info"]:
+                        return CmdResult(list(argv), 0, "27.0.1")
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return CmdResult(list(argv), 0, "null")
+                    if argv[:2] == ["docker", "rm"]:
+                        return CmdResult(list(argv), 0)
+                    self.assertEqual(argv[:2], ["docker", "run"])
+                    observed = list(argv)
+                    if variant == "empty":
+                        observed = []
+                    elif variant == "unrelated":
+                        observed = ["docker", "version"]
+                    elif variant == "name":
+                        observed[observed.index("n")] = "other"
+                    elif variant == "platform":
+                        observed[observed.index("linux/arm64")] = "linux/amd64"
+                    elif variant == "image":
+                        observed[observed.index(PINNED)] = "other@sha256:" + "b" * 64
+                    elif variant == "mutation":
+                        argv[:] = ["docker", "run", "other"]
+                        observed = argv
+                    elif variant == "nonzero":
+                        return CmdResult(["docker", "version"], 1, stderr="failure")
+                    elif variant == "timeout":
+                        return CmdResult(["docker", "version"], 124, timed_out=True)
+                    elif variant == "absent_stdout":
+                        return CmdResult(observed, 127, "aarch64", not_found=True)
+                    return CmdResult(observed, 0, "aarch64")
+                result = run_smoke(PINNED, runner=scripted, name="n")
+                self.assertEqual(by_id(result, "smoke.arch")["outcome"], "UNKNOWN")
+                self.assertFalse(result["executed"])
+                self.assertNotIn("command", result)
+                self.assertIn(["docker", "rm", "-f", "n"], calls)
+
+    def test_run_receipt_accepts_exact_tuple_and_list(self):
+        for sequence in (tuple, list):
+            with self.subTest(sequence=sequence):
+                def scripted(argv, timeout):
+                    if argv[:2] == ["docker", "info"]:
+                        return CmdResult(sequence(argv), 0, "27.0.1")
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return CmdResult(sequence(argv), 0, "null")
+                    self.assertEqual(argv[:2], ["docker", "run"])
+                    return CmdResult(sequence(argv), 0, "aarch64")
+                result = run_smoke(PINNED, runner=scripted, name="n")
+                self.assertEqual(by_id(result, "smoke.arch")["outcome"], "PASS")
+                self.assertTrue(result["executed"])
 
     def test_truncated_success_is_unknown_not_pass(self):
         calls = []
