@@ -72,21 +72,29 @@ class DoctorDaemonMetadata(unittest.TestCase):
 
     def test_configured_endpoints_keep_inconclusive_metadata_unknown(self):
         endpoints = ({"socket_present": True}, {"docker_host": "unix:///synthetic/docker.sock"})
-        incomplete = ((dict(BASE, Architecture=None), {}),
-                      (BASE, {"truncated": True, "stderr": "permission denied"}),
-                      (BASE, {"timed_out": True, "returncode": 124}),
-                      (BASE, {"not_found": True, "returncode": 127}),
-                      (BASE, {"returncode": False}),
-                      (BASE, {"returncode": 0.0}))
+        # Bound but inconclusive captures retain a privacy-filtered command record.
+        # Malformed typed receipts and contradictory absence with stdout are not receipts.
+        incomplete = ((dict(BASE, Architecture=None), {}, True),
+                      (BASE, {"truncated": True, "stderr": "permission denied"}, True),
+                      (BASE, {"timed_out": True, "returncode": 124}, True),
+                      (BASE, {"not_found": True, "returncode": 127, "raw": ""}, True),
+                      (BASE, {"not_found": True, "returncode": 127}, False),
+                      (BASE, {"returncode": False}, False),
+                      (BASE, {"returncode": 0.0}, False))
         for endpoint in endpoints:
-            for info, flags in incomplete:
+            for info, flags, retain_command in incomplete:
                 with self.subTest(endpoint=endpoint, flags=flags, info=info):
                     result = run_with(info, **endpoint, **flags)
                     checks = {c["id"]: c for c in result["checks"]}
                     daemon = checks["docker.daemon"]
                     self.assertEqual(daemon["outcome"], "UNKNOWN")
                     self.assertNotIn("remediation", daemon)
-                    self.assertTrue(daemon["command"]["output_omitted"])
+                    if retain_command:
+                        self.assertTrue(daemon["command"]["output_omitted"])
+                        self.assertNotIn("stdout", daemon["command"])
+                        self.assertNotIn("stderr", daemon["command"])
+                    else:
+                        self.assertNotIn("command", daemon)
                     self.assertNotIn("not reachable", daemon["summary"])
                     self.assertNotIn("no output", daemon.get("detail", ""))
                     self.assertEqual(checks["arm64.execution"]["outcome"], "UNKNOWN")
