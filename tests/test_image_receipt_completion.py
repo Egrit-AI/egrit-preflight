@@ -116,6 +116,113 @@ class ImageReceiptCompletion(unittest.TestCase):
                 self.assertEqual(manifest["detail"], expected)
                 self.assertNotIn("unrelated local", json.dumps(manifest, default=str))
 
+    def test_registry_receipts_are_typed_and_bound_for_every_query(self):
+        index = {"manifests": INDEX["manifests"] + [{"digest": ATT, "annotations": {
+            "vnd.docker.reference.digest": DIGEST, "vnd.docker.reference.type": image.ATTESTATION_TYPE}}]}
+        attestation = {"layers": [{"annotations": {image.PREDICATE_KEY: "https://spdx.dev/Document"}}]}
+        payloads = {"raw": INDEX, "config": CONFIG, "index": INDEX,
+                    "attestation": attestation, "tags": {"layers": []}}
+        variants = ("bool_code", "float_code", "timed_out", "truncated", "not_found_flag",
+                    "bad_stdout", "bad_stderr", "empty_argv", "wrong_ref", "wrong_format",
+                    "nontext_argv", "mutation", "none_result", "missing_flag", "bad_argv_type",
+                    "list", "tuple")
+        for path, payload in payloads.items():
+            for variant in variants:
+                with self.subTest(path=path, variant=variant):
+                    def runner(argv, timeout):
+                        if argv[:3] == ["docker", "image", "inspect"]:
+                            return CmdResult(list(argv), 1, stderr="unrelated local diagnostic")
+                        observed = reply(argv, payload)
+                        if variant == "bool_code":
+                            observed.returncode = False
+                        elif variant == "float_code":
+                            observed.returncode = 0.0
+                        elif variant == "timed_out":
+                            observed.timed_out = None
+                        elif variant == "truncated":
+                            observed.truncated = 0
+                        elif variant == "not_found_flag":
+                            observed.not_found = ""
+                        elif variant == "bad_stdout":
+                            observed.stdout = observed.stdout.encode()
+                        elif variant == "bad_stderr":
+                            observed.stderr = None
+                        elif variant == "empty_argv":
+                            observed.argv = []
+                        elif variant == "wrong_ref":
+                            observed.argv[-1] = "fixture.invalid/other"
+                        elif variant == "wrong_format":
+                            observed.argv = ["docker", "buildx", "imagetools", "inspect",
+                                             "--format", "invented", argv[-1]]
+                        elif variant == "nontext_argv":
+                            observed.argv[-1] = None
+                        elif variant == "mutation":
+                            argv[-1] = "fixture.invalid/other"
+                            observed.argv = argv
+                        elif variant == "none_result":
+                            return None
+                        elif variant == "missing_flag":
+                            del observed.truncated
+                            # A SimpleNamespace does not inherit the dataclass field's default.
+                            from types import SimpleNamespace
+                            observed = SimpleNamespace(**vars(observed))
+                        elif variant == "bad_argv_type":
+                            observed.argv = " ".join(argv)
+                        elif variant == "tuple":
+                            observed.argv = tuple(argv)
+                        return observed
+
+                    valid = variant in ("list", "tuple")
+                    result, checks = {"digest": None, "platforms": None, "architecture": None}, []
+                    if path == "raw":
+                        got = image._inspect_manifest(REF, result, checks, runner)
+                        self.assertEqual(outcome(checks, "image.manifest"), "PASS" if valid else "UNKNOWN")
+                        self.assertEqual(got, INDEX if valid else None)
+                        if not valid:
+                            self.assertEqual(outcome(checks, "image.architecture"), "UNKNOWN")
+                            self.assertIsNone(result["digest"])
+                            self.assertIsNone(result["architecture"])
+                            self.assertNotIn("source", result)
+                            self.assertNotIn("declared_dependencies", result)
+                            manifest = next(c for c in checks if c["id"] == "image.manifest")
+                            self.assertNotIn("command", manifest)
+                            self.assertEqual(manifest["detail"], "no output")
+                    elif path == "config":
+                        cfg, command = image._registry_config(REF, runner)
+                        self.assertEqual(cfg, CONFIG if valid else None)
+                        if not valid:
+                            self.assertIsNone(command)
+                    elif path == "index":
+                        self.assertEqual(image._fetch_index(REF, runner), INDEX if valid else None)
+                    elif path == "attestation":
+                        image._provenance(REF, index, result, checks, runner)
+                        self.assertEqual(outcome(checks, "image.sbom"), "PASS" if valid else "UNKNOWN")
+                        self.assertEqual(bool(result["provenance"]["attestations"]), valid)
+                    else:
+                        result.update(source="local image", digest=DIGEST)
+                        prov = {"attestations": []}
+                        self.assertEqual(image._tag_artifacts(REF, result, prov, checks, runner), valid)
+                        self.assertEqual(bool(prov["attestations"]), valid)
+
+    def test_bound_registry_missing_cli_and_ordinary_failure_keep_diagnostics(self):
+        for not_found in (False, True):
+            with self.subTest(not_found=not_found):
+                def runner(argv, timeout):
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return CmdResult(list(argv), 1, stderr="unrelated local diagnostic")
+                    return CmdResult(list(argv), 1, stderr="remote failure", not_found=not_found)
+                result, checks = {"digest": None, "platforms": None, "architecture": None}, []
+                image._inspect_manifest(REF, result, checks, runner)
+                manifest = next(c for c in checks if c["id"] == "image.manifest")
+                self.assertEqual(manifest["outcome"], "UNKNOWN")
+                if not_found:
+                    self.assertIn("Docker CLI is missing", manifest["summary"])
+                else:
+                    self.assertEqual(manifest["detail"], "remote failure")
+                    self.assertEqual(manifest["command"]["argv"][-1], REF)
+                self.assertNotIn("unrelated local", json.dumps(manifest))
+                self.assertNotIn("source", result)
+
     def test_registry_index_and_config_need_complete_receipts(self):
         for flag in (*FLAGS, None):
             with self.subTest(flag=flag):

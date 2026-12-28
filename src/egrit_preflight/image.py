@@ -266,21 +266,23 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
             remediation="Load the approved linux/arm64 image into the local Docker image store and run again."))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
-    r2 = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
-    if r2.not_found:
+    requested = ("docker", "buildx", "imagetools", "inspect", "--raw", ref)
+    r2 = runner(list(requested), 60)
+    bound = _bound_inspect_receipt(r2, requested)
+    if bound and r2.not_found:
         # No Docker CLI: nothing was inspected, and advice to pull would be advice nobody here can follow (#135).
         checks.append(o.check("image.manifest", o.UNKNOWN, "Nothing was inspected: the Docker CLI is missing.",
                               available_when=o.WHEN_DOCKER_CLI))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established: nothing was "
                               "inspected.", available_when=o.WHEN_DOCKER_CLI))
         return None
-    if not _complete_receipt(r2):
-        remote_detail = getattr(r2, "stderr", None)
+    if not bound or not _complete_receipt(r2):
+        remote_detail = r2.stderr if bound else ""
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, "Image could not be inspected locally or in its registry.",
             detail=(remote_detail.strip()[-300:] if isinstance(remote_detail, str) else "") or "no output",
             remediation="Check the reference, your network and registry login; or 'docker pull --platform linux/arm64 "
-                        + ref + "' and run again.", command=_brief(r2)))
+                        + ref + "' and run again.", command=_brief(r2) if bound else None))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
     result["source"] = "registry manifest"
@@ -351,7 +353,10 @@ def _registry_config(ref, runner):
     config.Env, config.Labels). When it prints a map keyed by platform instead, the linux/arm64 entry is taken, or
     the only entry. Returns (config, command), with config None when nothing usable came back.
     """
-    r = runner(["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", ref], 60)
+    requested = ("docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", ref)
+    r = runner(list(requested), 60)
+    if not _bound_inspect_receipt(r, requested):
+        return None, None
     doc = safe.loads(r.stdout) if _complete_receipt(r) else None
     if isinstance(doc, dict) and not isinstance(doc.get("architecture"), str):
         entries = {k: v for k, v in doc.items() if isinstance(k, str) and isinstance(v, dict)}
@@ -380,8 +385,9 @@ def classify_predicate(predicate_type):
 
 def _fetch_index(ref, runner):
     """Best-effort registry manifest list for a locally present image. Metadata only; no layers."""
-    r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", ref], 60)
-    if not _complete_receipt(r):
+    requested = ("docker", "buildx", "imagetools", "inspect", "--raw", ref)
+    r = runner(list(requested), 60)
+    if not _bound_inspect_receipt(r, requested) or not _complete_receipt(r):
         return None
     doc = safe.loads(r.stdout)
     return doc if isinstance(doc, dict) else None
@@ -434,8 +440,9 @@ def _provenance(ref, index, result, checks, runner, *, local_only=False):
     repo = repo_name(ref)
     kinds = {}
     for att_digest, subject in entries[:MAX_ATTESTATION_FETCHES]:
-        r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", f"{repo}@{att_digest}"], 60)
-        doc = safe.loads(r.stdout) if _complete_receipt(r) else None
+        requested = ("docker", "buildx", "imagetools", "inspect", "--raw", f"{repo}@{att_digest}")
+        r = runner(list(requested), 60)
+        doc = safe.loads(r.stdout) if _bound_inspect_receipt(r, requested) and _complete_receipt(r) else None
         layers = doc.get("layers") if isinstance(doc, dict) else None
         if not isinstance(layers, list):
             prov["errors"].append(f"attestation manifest {att_digest} could not be read")
@@ -479,8 +486,10 @@ def _tag_artifacts(ref, result, prov, checks, runner):
     found = {}
     for suffix in TAG_ARTIFACT_SUFFIXES:
         tag = f"{repo}:{digest.replace(':', '-')}.{suffix}"
-        r = runner(["docker", "buildx", "imagetools", "inspect", "--raw", tag], 60)
-        if _complete_receipt(r) and isinstance(safe.loads(r.stdout), dict):
+        requested = ("docker", "buildx", "imagetools", "inspect", "--raw", tag)
+        r = runner(list(requested), 60)
+        if (_bound_inspect_receipt(r, requested) and _complete_receipt(r)
+                and isinstance(safe.loads(r.stdout), dict)):
             found[suffix] = tag
     if not found:
         return False
@@ -736,6 +745,11 @@ def _is_digest(value):
 
 def _local_inspect_receipt(r, requested):
     """A local image result must be complete and bound to this exact query."""
+    return _bound_inspect_receipt(r, requested) and _complete_receipt(r)
+
+
+def _bound_inspect_receipt(r, requested):
+    """An image metadata receipt must have typed fields and belong to this exact query."""
     return (type(getattr(r, "returncode", None)) is int
             and all(type(getattr(r, flag, None)) is bool
                     for flag in ("timed_out", "truncated", "not_found"))
@@ -743,8 +757,7 @@ def _local_inspect_receipt(r, requested):
             and isinstance(getattr(r, "stderr", None), str)
             and isinstance(getattr(r, "argv", None), (list, tuple))
             and all(isinstance(arg, str) for arg in r.argv)
-            and tuple(r.argv) == requested
-            and _complete_receipt(r))
+            and tuple(r.argv) == requested)
 
 
 def _complete_receipt(r):
