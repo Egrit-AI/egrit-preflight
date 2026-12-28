@@ -203,11 +203,77 @@ class DoctorEnvironmentTests(unittest.TestCase):
         with Root({limit_path: "15000\n", clone_path: "1\n"}) as root:
             read = doctor.safe.read_small_file
             def unreadable(path, *args, **kwargs):
-                if path == root / clone_path:
+                if Path(path) == root / clone_path:
                     raise PermissionError("fixture")
                 return read(path, *args, **kwargs)
             with patch.object(doctor.safe, "read_small_file", side_effect=unreadable):
                 self.assertIsNone(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"])
+
+    def test_namespace_receipts_do_not_read_escaping_alternate_root_links(self):
+        paths = {"limit": "proc/sys/user/max_user_namespaces",
+                 "clone": "proc/sys/kernel/unprivileged_userns_clone"}
+        for field, raw in (("limit", "15000\n"), ("limit", "0\n"),
+                           ("clone", "1\n"), ("clone", "0\n")):
+            for kind in ("contained_leaf", "contained_parent", "escape_leaf", "escape_relative",
+                         "escape_parent", "escape_dangling", "absent"):
+                with self.subTest(field=field, raw=raw, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    root.mkdir()
+                    files = {paths["limit"]: "15000\n", paths["clone"]: "1\n"}
+                    files.pop(paths[field])
+                    for name, value in files.items():
+                        p = root / name
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text(value)
+                    receipt = root / paths[field]
+                    contained = kind.startswith("contained")
+                    target = (root if contained else base) / "receipt"
+                    if kind.endswith("parent"):
+                        target.mkdir()
+                        (target / receipt.name).write_text(raw)
+                        receipt.parent.parent.mkdir(parents=True, exist_ok=True)
+                        receipt.parent.symlink_to(target)
+                    elif kind != "absent":
+                        receipt.parent.mkdir(parents=True, exist_ok=True)
+                        if kind != "escape_dangling":
+                            target.write_text(raw)
+                        receipt.symlink_to("../../../../receipt" if kind == "escape_relative" else target)
+                    expected = ("not allowed" if raw == "0\n" else "allowed") if contained else None
+                    if kind == "absent" and field == "clone":
+                        expected = "allowed"
+                    read = doctor.safe.read_small_file
+                    reads = []
+                    def trace(path, *args, **kwargs):
+                        reads.append(Path(path).resolve())
+                        return read(path, *args, **kwargs)
+                    with patch.object(doctor.safe, "read_small_file", side_effect=trace):
+                        actual = doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"]
+                        _, human_text = human(root, NO_DOCKER)
+                    self.assertEqual(actual, expected)
+                    self.assertIn("Unprivileged user namespaces: " + (expected or "not established"), human_text)
+                    if kind.startswith("escape"):
+                        self.assertFalse(any(path == target or target in path.parents for path in reads))
+
+
+    def test_live_root_namespace_sysctl_uses_original_bounded_reader(self):
+        path = "/proc/sys/user/max_user_namespaces"
+        with patch.object(doctor.safe, "read_small_file", return_value=b"15000\n") as read, \
+                patch.object(doctor.safe, "read_inside", side_effect=AssertionError("unexpected alternate reader")):
+            self.assertEqual(doctor._namespace_sysctl(Path("/"), path), ("known", 15000))
+        read.assert_called_once_with(Path(path), limit=64)
+
+    def test_trusted_zero_namespace_limit_does_not_depend_on_optional_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            limit = root / "proc/sys/user/max_user_namespaces"
+            limit.parent.mkdir(parents=True)
+            limit.write_text("0\n")
+            clone = root / "proc/sys/kernel/unprivileged_userns_clone"
+            clone.parent.mkdir()
+            clone.symlink_to(base / "absent")
+            self.assertEqual(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"], "not allowed")
 
     def test_non_jetson_arm64_host(self):
         with Root() as root:

@@ -32,7 +32,11 @@ ALWAYS = ("device", "target", "pack", "verify", "engine", "capture")
 def _namespace_sysctl(root, path):
     """Read one bounded ASCII decimal receipt; distinguish absent and unusable."""
     try:
-        raw = safe.read_small_file(Path(root) / path.lstrip("/"), limit=64)
+        if Path(root) == Path("/"):
+            raw = safe.read_small_file(Path(root) / path.lstrip("/"), limit=64)
+        else:
+            # Outside-root refusal is unusable, not an absent optional kernel switch.
+            raw = safe.read_inside(root, path, limit=64)
     except FileNotFoundError:
         return "absent", None
     except OSError:
