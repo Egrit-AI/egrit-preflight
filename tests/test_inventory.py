@@ -10,7 +10,7 @@ from unittest.mock import patch
 from egrit_preflight import cli
 from egrit_preflight.context import summary
 from egrit_preflight.runner import CmdResult
-from egrit_preflight.inventory import collect_inventory
+from egrit_preflight.inventory import collect_inventory, _os_display_name
 from tests.fakes import FakeRunner, ok, bad
 
 
@@ -64,11 +64,14 @@ class InventoryTests(unittest.TestCase):
                 ("ID=nixos\nPRETTY_NAME='NixOS fixture'\n", "NixOS fixture", "/etc/os-release", True),
                 ('ID=nixos\nPRETTY_NAME=""\n', None, "/etc/os-release", True),
                 ("ID=nixos\nPRETTY_NAME=''\n", None, "/etc/os-release", True),
-                ('ID=nixos\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", None),
                 ('ID=nixos\nPRETTY_NAME="NixOS \\"Lab\\""\n', 'NixOS "Lab"', "/etc/os-release", True),
                 ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="Other fixture"\n', None, "/etc/os-release", True),
                 ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="NixOS fixture"\n', None, "/etc/os-release", True),
-                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME="unfinished\n', None, "/etc/os-release", None),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\n PRETTY_NAME="Other"\n', None, "/etc/os-release", True),
+                ('ID=nixos\nPRETTY_NAME="NixOS fixture"\nPRETTY_NAME \t="Other"\n', None, "/etc/os-release", None),
+                ('ID=nixos\nNAME="prefix\nPRETTY_NAME=decoy\n', None, "/etc/os-release", None),
                 ('ID=nixos\r\nPRETTY_NAME="NixOS fixture"\r\nPRETTY_NAME=\r\n', None, "/etc/os-release", True),
                 ('ID=nixos\r\nPRETTY_NAME="NixOS fixture"\r\n', "NixOS fixture", "/etc/os-release", True),
                 ('ID=nixos\n# PRETTY_NAME="ignored"\nPRETTY_NAME="NixOS fixture"\n', "NixOS fixture", "/etc/os-release", True),
@@ -80,6 +83,34 @@ class InventoryTests(unittest.TestCase):
                     self.assertEqual((facts["os"]["value"], facts["os"]["source"]), (name, source))
                     self.assertEqual(facts["os"]["status"], "observed" if name else "unknown")
                     self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
+
+    def test_os_display_name_requires_a_static_unambiguous_record(self):
+        for release, expected in (
+            ('PRETTY_NAME="Fixture"\n PRETTY_NAME="Other"\n', None),
+            ('PRETTY_NAME="Fixture"\nPRETTY_NAME \t="Other"\n', None),
+            ('PRETTY_NAME="Fixture"\rNAME="Other"\n', None),
+            ('NAME="prefix\nPRETTY_NAME=decoy\nSUFFIX="end"\n', None),
+            ('NAME=prefix\\\nPRETTY_NAME=decoy\n', None),
+            ('ID=fixture\nPRETTY_NAME=two words\n', None),
+            ('PRETTY_NAME=fixture;echo\n', None),
+            ('PRETTY_NAME=$(echo fixture)\n', None),
+            ('PRETTY_NAME="literal $VARIABLE"\n', None),
+            ('PRETTY_NAME="Ordinary"\nNAME=\x00\n', None),
+            ('PRETTY_NAME="Ordinary"\u2028NAME=fixture\n', None),
+            ('PRETTY_NAME="   "\n', None),
+            ('PRETTY_NAME="Modèle fictif"\r\n', 'Modèle fictif'),
+            ('# comment\r\n  PRETTY_NAME="Fixture" \r\n', 'Fixture'),
+            ('PRETTY_NAME=single-token\n', 'single-token'),
+            ('PRETTY_NAME=literal\\ space\n', 'literal space'),
+            ('PRETTY_NAME=literal\\;text\n', 'literal;text'),
+            ('PRETTY_NAME="literal \\$VARIABLE"\n', 'literal $VARIABLE'),
+            ("PRETTY_NAME='literal $VARIABLE; text'\n", 'literal $VARIABLE; text'),
+            ('PRETTY_NAME="literal \\q"\n', 'literal \\q'),
+            ('PRETTY_NAME=""\n', None),
+            ('ID=fixture\n', None),
+        ):
+            with self.subTest(release=release):
+                self.assertEqual(_os_display_name(release), expected)
 
     def test_inventory_model_requires_one_complete_printable_value(self):
         with tempfile.TemporaryDirectory() as directory:

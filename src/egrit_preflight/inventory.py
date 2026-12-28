@@ -33,22 +33,22 @@ def _read(root, path):
 
 
 def _os_display_name(release):
-    """Read PRETTY_NAME without treating shell quoting as observed text."""
-    records = [line for line in (release or "").splitlines() if line.startswith("PRETTY_NAME=")]
-    if len(records) != 1:
+    """Read one static PRETTY_NAME receipt without shell evaluation."""
+    lines = safe.os_release_assignment_lines(release)
+    if lines is None:
         return None
-    for line in records:
-        value = line.partition("=")[2].strip()
-        if value.startswith("'"):
-            match = re.fullmatch(r"'([^']*)'", value)
-            return (match.group(1) or None) if match else None
-        if value.startswith('"'):
-            match = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', value)
-            if not match:
-                return None
-            value = re.sub(r'\\(["\\$`])', r'\1', match.group(1))
-        return value or None
-    return None
+    records = [line for line in lines if re.match(r"PRETTY_NAME[ \t]*=", line)]
+    if (len(records) != 1 or not records[0].startswith("PRETTY_NAME=")
+            or not all(safe._static_os_assignment(line) for line in lines)):
+        return None
+    value = records[0].partition("=")[2]
+    if value.startswith("'"):
+        value = value[1:-1]
+    elif value.startswith('"'):
+        value = re.sub(r'\\(["\\$`])', r'\1', value[1:-1])
+    else:
+        value = re.sub(r'\\(.)', r'\1', value)
+    return value if value.strip() else None
 
 
 def _memory_bytes(text, field):

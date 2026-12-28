@@ -75,23 +75,31 @@ def _assignment_padding(line):
     return line[:end]
 
 
+def os_release_assignment_lines(text):
+    """Lexical os-release records; None denotes invalid record delimiters."""
+    if not isinstance(text, str):
+        return None
+    lines = []
+    raw_lines = text.split("\n")
+    for index, raw in enumerate(raw_lines):
+        line = raw.removesuffix("\r") if index < len(raw_lines) - 1 else raw
+        if any(not char.isprintable() and char != "\t" for char in line):
+            return None
+        trimmed = _assignment_padding(line)
+        if trimmed and not trimmed.startswith("#"):
+            lines.append(trimmed)
+    return lines
+
+
 def os_release_id(text):
     """Read one complete ID assignment, returning (value, number of attempts).
 
     This is lexical only: never expand or execute a shell assignment. Count
     competing malformed delimiter spellings, but do not accept them as ID.
     """
-    if not isinstance(text, str):
+    lines = os_release_assignment_lines(text)
+    if lines is None:
         return None, 0
-    lines = []
-    raw_lines = text.split("\n")
-    for index, raw in enumerate(raw_lines):
-        line = raw.removesuffix("\r") if index < len(raw_lines) - 1 else raw
-        if any(not char.isprintable() and char != "\t" for char in line):
-            return None, 0
-        trimmed = _assignment_padding(line)
-        if trimmed and not trimmed.startswith("#"):
-            lines.append(trimmed)
     assignments = [line for line in lines if re.match(r"ID[ \t]*=", line)]
     attempts = len(assignments)
     if (attempts != 1 or not assignments[0].startswith("ID=")
