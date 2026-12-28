@@ -8,7 +8,7 @@ from . import context as ctx
 from . import host as hostmod
 from . import outcomes as o
 from . import safe
-from .device import l4t_release
+from .device import l4t_release, read_l4t_bytes
 from .runner import CmdResult, _LocalDockerReceipt, bound_docker_request, local_config_in_text, run as default_run
 
 DOCKER_INSTALL = "Install Docker Engine (Linux) or Docker Desktop (macOS): https://docs.docker.com/get-docker/"
@@ -70,7 +70,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     root = Path(root)
     path_env = os.environ.get("PATH", ctx.DEFAULT_PATH) if path_env is None else path_env
     try:
-        release = safe.read_small_file(root / "etc/nv_tegra_release", limit=65536)
+        release = read_l4t_bytes(root)
     except OSError:
         release = None
     try:

@@ -10,12 +10,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from egrit_preflight import carrier, cli, engine, report, safe
+from egrit_preflight.device import inspect_device
 from egrit_preflight.doctor import environment
 from egrit_preflight.observe import Refused, observe_device
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.runner import CmdResult
 from tests.fakes import FakeRunner
 from tests.test_observe import FILES, JETPACK, NOW, planted
+from tests.test_observe_mounts import RELEASE_BIND_RO, OVERLAY_ROOT
 
 TENSORRT = (("dpkg-query", "-W", "-f=${Status}\t${Version}\n", "libnvinfer[0-9]*"),
             CmdResult([], 0, "install ok installed\t10.3.0.30-1+cuda12.5\n", ""))
@@ -227,6 +229,91 @@ class EngineRecordTests(unittest.TestCase):
                     self.assertEqual(observed["observation"]["model"], expected)
                     self.assertEqual(observed["observation"]["sources"][-1]["sha256"],
                                      "sha256:" + hashlib.sha256(b"Local fixture\0").hexdigest())
+
+    def test_l4t_receipts_stay_inside_the_inspected_root(self):
+        for case, expected, container in (
+            ("ordinary", "36.5.2", False),
+            ("contained-relative", "36.5.2", False),
+            ("contained-absolute", "36.5.2", False),
+            ("contained-parent", "36.5.2", False),
+            ("escaping-absolute", None, False),
+            ("escaping-relative", None, False),
+            ("escaping-parent", None, False),
+            ("escaping-missing", None, False),
+            ("missing", None, False),
+            ("contained-partial", "36.5.2", True),
+            ("escaping-partial", None, True),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = planted(base / "inspected")
+                release = root / "etc/nv_tegra_release"
+                raw = release.read_bytes()
+                release.unlink()
+                inside_dir = root / "local"
+                inside_dir.mkdir()
+                inside = inside_dir / "nv_tegra_release"
+                inside.write_bytes(raw)
+                outside_dir = base / "sibling"
+                outside_dir.mkdir()
+                external = outside_dir / "nv_tegra_release"
+                external.write_bytes(raw)
+                if case == "ordinary":
+                    release.write_bytes(raw)
+                elif case in ("contained-relative", "contained-partial"):
+                    release.symlink_to("../local/nv_tegra_release")
+                elif case == "contained-absolute":
+                    release.symlink_to(inside)
+                elif case == "contained-parent":
+                    release.parent.rmdir()
+                    release.parent.symlink_to(inside_dir, target_is_directory=True)
+                elif case in ("escaping-absolute", "escaping-partial"):
+                    release.symlink_to(external)
+                elif case == "escaping-relative":
+                    release.symlink_to("../../sibling/nv_tegra_release")
+                elif case == "escaping-parent":
+                    release.parent.rmdir()
+                    release.parent.symlink_to(outside_dir, target_is_directory=True)
+                elif case == "escaping-missing":
+                    release.symlink_to(outside_dir / "missing")
+                if container:
+                    (root / ".dockerenv").touch()
+                    mountinfo = root / "proc/self/mountinfo"
+                    mountinfo.parent.mkdir(parents=True, exist_ok=True)
+                    mountinfo.write_text(OVERLAY_ROOT + RELEASE_BIND_RO)
+                artifact = base / "fixture.engine"
+                artifact.write_bytes(ENGINE)
+                with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as reader:
+                    facts = collect_inventory(runner(), root, workspace=root)["inventory"]["facts"]
+                    build = engine.record(artifact, runner=runner(), root=root, now=NOW)
+                    diagnostic = environment(root, path_env="/fixture/bin",
+                                             opener=lambda path: self.fail("unexpected device open"))
+                    try:
+                        observed = observe_device(runner(), root, lambda: "aarch64", NOW)
+                    except Refused:
+                        observed = None
+                self.assertEqual(facts["jetson_linux"]["value"], expected)
+                self.assertEqual(facts["jetson_linux"]["status"], "observed" if expected else "unknown")
+                self.assertEqual(build["l4t"], expected)
+                self.assertEqual(build["facts"]["l4t"]["status"], "observed" if expected else "unknown")
+                self.assertEqual(diagnostic["jetson_linux"], expected)
+                self.assertEqual(diagnostic["release_file_readable"], expected is not None)
+                self.assertEqual(build["jetpack"], "6.2.3")
+                self.assertEqual(build["engine_sha256"], "sha256:" + hashlib.sha256(ENGINE).hexdigest())
+                self.assertEqual(diagnostic["board"], FILES["proc/device-tree/model"].rstrip("\0"))
+                self.assertFalse(any(Path(call.args[0]).resolve() in (external, outside_dir / "missing")
+                                     for call in reader.call_args_list))
+                if expected is None:
+                    self.assertIsNone(observed)
+                else:
+                    self.assertEqual(observed["software"]["jetson_linux"], expected)
+                    self.assertEqual(observed["observation"].get("partial", False), container)
+                    self.assertEqual(observed["observation"]["sources"][0]["sha256"],
+                                     "sha256:" + hashlib.sha256(raw).hexdigest())
+                # A caller explicitly supplying a fixture file outside the
+                # inspected root has not asked to attribute it to that root.
+                standalone = inspect_device(runner(), external, runtime_facts={})
+                self.assertEqual(standalone["software"]["jetson_linux"], "36.5.2")
 
     def test_the_record_states_its_limits(self):
         with Recorded() as r:

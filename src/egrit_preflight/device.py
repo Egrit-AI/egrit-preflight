@@ -148,11 +148,28 @@ def l4t_release(raw):
     return b".".join(match.groups()).decode("ascii") if match else None
 
 
-def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
+def read_l4t_bytes(root):
+    """Read the canonical release receipt inside its inspected root.
+
+    Use the existing resolved-path containment check for alternate roots, not
+    a race-safe open. Ordinary slash-root reads remain unchanged.
+    """
+    root = Path(root)
+    if root == Path("/"):
+        return safe.read_small_file(root / "etc/nv_tegra_release", limit=65536)
+    return safe.read_inside(root, "/etc/nv_tegra_release", limit=65536)
+
+
+def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None, *, inspected_root=None):
+    """Inspect software; rooted callers use the canonical contained release.
+
+    Without an inspected root, preserve the standalone release_file input.
+    """
     try:
         # Match the bounded observation read and reject non-regular files
         # without a blocking open. Never parse a truncated first line.
-        raw = safe.read_small_file(release_file, limit=65536)
+        raw = (safe.read_small_file(release_file, limit=65536) if inspected_root is None
+               else read_l4t_bytes(inspected_root))
     except OSError:
         raw = None
     l4t = l4t_release(raw)

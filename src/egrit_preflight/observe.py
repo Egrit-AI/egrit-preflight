@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, safe
-from .device import _bound_package_receipt, jetpack_package_complete, jetpack_version, l4t_release
+from .device import _bound_package_receipt, jetpack_package_complete, jetpack_version, l4t_release, read_l4t_bytes
 from .runner import run
 from . import outcomes as o
 
@@ -66,6 +66,8 @@ def _sha(data):
 
 def _read(root, path):
     try:
+        if path == RELEASE_FILE:
+            return read_l4t_bytes(root)
         if path == "/proc/device-tree/model":
             return safe.read_model_bytes(root, path, limit=65536)
         return safe.read_small_file(root / path.lstrip("/"), limit=65536)

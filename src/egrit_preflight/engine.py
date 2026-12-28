@@ -90,7 +90,7 @@ def record(engine_path, runner=None, root=None, now=None):
     runner, root = runner or run, Path(root or "/")
     engine_sha256 = digest(engine_path)
     tensorrt = package_version(runner, RUNTIME_PACKAGES["tensorrt"])
-    device = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={"tensorrt": tensorrt})
+    device = inspect_device(runner, runtime_facts={"tensorrt": tensorrt}, inspected_root=root)
     try:
         model = safe.device_tree_model(safe.read_model_bytes(root, "/proc/device-tree/model", limit=65536),
                                        identity=True)

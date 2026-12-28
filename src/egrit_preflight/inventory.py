@@ -104,7 +104,7 @@ def collect_inventory(runner=run, root=Path("/"), workspace=Path("."), disk_usag
                       check_sudo=False, context_hooks=None, check_network=False, flake_lock_path=None, closure_path=None):
     database = OpkgStatus(root)
     runtimes = {key: runtime_version(runner, key, root, database) for key in RUNTIME_PACKAGES}
-    record = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts=runtimes)
+    record = inspect_device(runner, runtime_facts=runtimes, inspected_root=root)
     facts = {
         "architecture": _fact(record["architecture"], "platform.machine"),
         "kernel": _fact(platform.release() or None, "platform.release"),
