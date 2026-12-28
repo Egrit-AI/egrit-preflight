@@ -7,8 +7,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from egrit_preflight import carrier, cli, engine, report
+from egrit_preflight import carrier, cli, engine, report, safe
 from egrit_preflight.doctor import environment
 from egrit_preflight.observe import Refused, observe_device
 from egrit_preflight.inventory import collect_inventory
@@ -146,6 +147,86 @@ class EngineRecordTests(unittest.TestCase):
                     self.assertEqual(observed["observation"]["model"], expected)
                     self.assertEqual(observed["observation"]["sources"][-1]["sha256"],
                                      "sha256:" + hashlib.sha256(raw).hexdigest())
+
+    def test_model_receipts_stay_inside_the_inspected_root(self):
+        for case, expected in (
+            ("ordinary", "Local fixture"),
+            ("contained-relative", "Local fixture"),
+            ("contained-absolute", "Local fixture"),
+            ("contained-parent", "Local fixture"),
+            ("escaping-absolute", None),
+            ("escaping-relative", None),
+            ("escaping-parent", None),
+            ("escaping-missing", None),
+            ("missing", None),
+            ("alias-only", None),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = planted(base / "inspected")
+                primary = root / "proc/device-tree/model"
+                primary.unlink()
+                local = root / "local"
+                local.mkdir()
+                inside = local / "model"
+                inside.write_bytes(b"Local fixture\0")
+                outside = base / "sibling"
+                outside.mkdir()
+                external = outside / "model"
+                external.write_bytes(b"External fixture\0")
+                if case == "ordinary":
+                    primary.write_bytes(inside.read_bytes())
+                elif case == "contained-relative":
+                    primary.symlink_to("../../local/model")
+                elif case == "contained-absolute":
+                    primary.symlink_to(inside)
+                elif case == "contained-parent":
+                    primary.parent.rmdir()
+                    primary.parent.symlink_to(local, target_is_directory=True)
+                elif case == "escaping-absolute":
+                    primary.symlink_to(external)
+                elif case == "escaping-relative":
+                    primary.symlink_to("../../../sibling/model")
+                elif case == "escaping-parent":
+                    primary.parent.rmdir()
+                    primary.parent.symlink_to(outside, target_is_directory=True)
+                elif case == "escaping-missing":
+                    primary.symlink_to(outside / "missing")
+                alias = root / "sys/firmware/devicetree/base/model"
+                alias.parent.mkdir(parents=True)
+                alias.symlink_to(inside if case == "alias-only" else external)
+                artifact = base / "fixture.engine"
+                artifact.write_bytes(ENGINE)
+                with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as reader:
+                    display = carrier._read_model(root, "/proc/device-tree/model", limit=65536)
+                    alternate = carrier._read_model(root, "/sys/firmware/devicetree/base/model")
+                    inventory = collect_inventory(runner(), root, workspace=root)["inventory"]["facts"]["model"]
+                    build = engine.record(artifact, runner=runner(), root=root, now=NOW)
+                    diagnostic = environment(root, path_env="/fixture/bin",
+                                             opener=lambda path: self.fail("unexpected device open"))
+                    try:
+                        observed = observe_device(runner(), root, lambda: "aarch64", NOW)
+                    except Refused:
+                        observed = None
+                self.assertEqual(display, expected)
+                self.assertEqual(alternate, "Local fixture" if case == "alias-only" else None)
+                self.assertEqual(inventory["value"], expected)
+                self.assertEqual(inventory["status"], "observed" if expected else "unknown")
+                self.assertEqual(build["module"], expected)
+                self.assertEqual(build["facts"]["module"]["status"], "observed" if expected else "unknown")
+                self.assertEqual(diagnostic["board"], expected)
+                self.assertEqual(build["l4t"], "36.5.2")
+                self.assertEqual(build["jetpack"], "6.2.3")
+                self.assertEqual(diagnostic["jetson_linux"], "36.5.2")
+                self.assertEqual(build["engine_sha256"], "sha256:" + hashlib.sha256(ENGINE).hexdigest())
+                self.assertFalse(any(Path(call.args[0]).resolve() in (external, outside / "missing")
+                                     for call in reader.call_args_list))
+                if expected is None:
+                    self.assertIsNone(observed)
+                else:
+                    self.assertEqual(observed["observation"]["model"], expected)
+                    self.assertEqual(observed["observation"]["sources"][-1]["sha256"],
+                                     "sha256:" + hashlib.sha256(b"Local fixture\0").hexdigest())
 
     def test_the_record_states_its_limits(self):
         with Recorded() as r:

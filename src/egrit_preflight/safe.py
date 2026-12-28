@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+from pathlib import Path
 
 MAX_FILE_BYTES = 1024 * 1024
 # Control characters other than tab and newline, including ESC (so no terminal escape sequence survives).
@@ -165,6 +166,16 @@ def read_inside(root, relative, limit=MAX_FILE_BYTES):
     if base != "/" and os.path.commonpath([base, real]) != base:
         raise OSError("link leads out of the inspected root")
     return read_small_file(real, limit=limit)
+
+
+def read_model_bytes(root, relative, limit=65536):
+    """Read model bytes within the inspected root, preserving live-root reads.
+
+    This is resolved-path containment, not a race-safe filesystem open.
+    """
+    if Path(root) == Path("/"):
+        return read_small_file(Path(root) / relative.lstrip("/"), limit=limit)
+    return read_inside(root, relative, limit=limit)
 
 
 def output_path_problem(path):

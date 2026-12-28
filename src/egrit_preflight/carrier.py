@@ -37,6 +37,8 @@ def _fact(value, source, reason="unavailable or unreadable"):
 def _read_bytes(root: Path, rel_path: str, limit: int = 4096):
     target = root / rel_path.lstrip("/")
     try:
+        if rel_path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
+            return safe.read_model_bytes(root, rel_path, limit=limit), None
         return safe.read_small_file(target, limit=limit), None
     except PermissionError:
         return None, "permission denied"

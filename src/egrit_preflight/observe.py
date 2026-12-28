@@ -66,6 +66,8 @@ def _sha(data):
 
 def _read(root, path):
     try:
+        if path == "/proc/device-tree/model":
+            return safe.read_model_bytes(root, path, limit=65536)
         return safe.read_small_file(root / path.lstrip("/"), limit=65536)
     except OSError:
         return None

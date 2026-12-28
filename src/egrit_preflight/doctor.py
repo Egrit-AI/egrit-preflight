@@ -74,7 +74,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     except OSError:
         release = None
     try:
-        model = safe.device_tree_model(safe.read_small_file(root / "proc/device-tree/model", limit=65536),
+        model = safe.device_tree_model(safe.read_model_bytes(root, "/proc/device-tree/model", limit=65536),
                                        identity=True)
     except OSError:
         model = None
