@@ -18,18 +18,27 @@ finally:
 def check_network_hosts(runner):
     outcomes = {}
     for host in HOSTS:
-        result = runner([sys.executable, "-I", "-c", _PROBE, host], timeout=TIMEOUT)
-        # The child emits one ASCII status code. Never repair whitespace,
-        # contradictory command flags or a value from an incomplete capture.
+        requested = (sys.executable, "-I", "-c", _PROBE, host)
+        result = runner(list(requested), timeout=TIMEOUT)
+        # Attribute a response (or timeout) to this exact fixed request only.
+        # Never repair whitespace, contradictory flags, or incomplete captures.
         stdout = getattr(result, "stdout", None)
+        returned = getattr(result, "argv", None)
+        status = getattr(result, "returncode", None)
+        timed_out = getattr(result, "timed_out", None)
+        bound = (isinstance(returned, (list, tuple))
+                 and all(isinstance(arg, str) for arg in returned)
+                 and tuple(returned) == requested and type(status) is int
+                 and type(timed_out) is bool and isinstance(stdout, str)
+                 and isinstance(getattr(result, "stderr", None), str)
+                 and getattr(result, "truncated", None) is False
+                 and getattr(result, "not_found", None) is False)
         code = re.fullmatch(r"([1-5][0-9]{2})(?:\r?\n)?", stdout) if isinstance(stdout, str) else None
-        complete = (type(result.returncode) is int and result.returncode == 0
-                    and all(getattr(result, flag, None) is False
-                            for flag in ("timed_out", "truncated", "not_found")))
-        if complete and code:
+        if bound and status == 0 and not timed_out and code:
             outcomes[host] = {"http_status": int(code[1]), "reason": None}
         else:
-            reason = "request timed out" if getattr(result, "timed_out", None) is True else "HTTPS response not established"
+            reason = ("request timed out" if bound and status == 124 and timed_out
+                      else "HTTPS response not established")
             outcomes[host] = {"http_status": None, "reason": reason}
     return {"value": outcomes, "source": "explicit direct HTTPS HEAD; no redirects or authentication",
             "status": "observed", "reason": None}
