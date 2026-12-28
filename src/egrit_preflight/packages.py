@@ -90,6 +90,22 @@ class _Limit(Exception):
     pass
 
 
+class _DuplicateJsonMember(ValueError):
+    pass
+
+
+_AMBIGUOUS_JSON = object()
+
+
+def _unique_json_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateJsonMember()
+        result[key] = value
+    return result
+
+
 class _ArchiveReason(str):
     """Human archive reason plus a stable code, without changing the reader's tuple."""
 
@@ -202,7 +218,11 @@ def _blob(outer, member, deadline, budget):
         budget.keep(member.size)
         data = head + f.read(MAX_JSON)
         try:
-            return {"json": json.loads(data.decode("utf-8"))}
+            return {"json": json.loads(data.decode("utf-8"), object_pairs_hook=_unique_json_members)}
+        except _DuplicateJsonMember:
+            # Retain ambiguity separately from absent or unparseable metadata. A selected
+            # manifest with repeated members must not fall through to another description.
+            return {"json": _AMBIGUOUS_JSON}
         except (ValueError, UnicodeDecodeError, RecursionError):
             return None
     return None
@@ -219,6 +239,8 @@ INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docke
 
 def _from_index(doc, jsons, architecture, depth=0):
     """Layer paths of one unambiguous inspected platform in an OCI index, or None."""
+    if doc is _AMBIGUOUS_JSON:
+        raise _DuplicateJsonMember()
     if depth > 4 or not isinstance(doc, dict):
         return None
     if "layers" in doc:
@@ -252,6 +274,8 @@ def _layer_order(jsons, architecture):
     if found:
         return found
     manifest = jsons.get("manifest.json")
+    if manifest is _AMBIGUOUS_JSON:
+        raise _DuplicateJsonMember()
     if isinstance(manifest, list) and len(manifest) == 1 and isinstance(manifest[0], dict):
         layers = manifest[0].get("Layers")
         if isinstance(layers, list) and all(isinstance(x, str) for x in layers):
@@ -296,7 +320,12 @@ def read_archive(stream, deadline=None, architecture="arm64"):
     except (tarfile.TarError, EOFError, OSError, zlib.error):
         return None, [], _ArchiveReason("the exported image is not a readable tar archive", "archive_unreadable")
 
-    order = _layer_order(jsons, architecture)
+    try:
+        order = _layer_order(jsons, architecture)
+    except _DuplicateJsonMember:
+        return None, [], _ArchiveReason(
+            "the exported archive has repeated JSON object members in its selected image manifest or index",
+            "manifest_unusable")
     if not order:
         return None, [], _ArchiveReason(
             "the exported archive names no single image and its layers (no usable index.json or manifest.json)",

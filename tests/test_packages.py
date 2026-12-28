@@ -345,6 +345,96 @@ class ArchiveEvidenceBoundaries(unittest.TestCase):
                                                            "var/lib/dpkg/status.d/duplicate": removed})],
                                                   fmt=fmt), "repeats a package")
 
+    def _manifest_fixtures(self):
+        import hashlib
+        empty, installed = layer({}), layer({STATUS: JETPACK_LIKE})
+
+        def digest(data):
+            return "sha256:" + hashlib.sha256(data).hexdigest()
+
+        def blob(data):
+            return ("blobs/sha256/" + digest(data).split(":")[1], data)
+
+        old, new = digest(empty), digest(installed)
+        ordinary = json.dumps({"layers": [{"digest": new}]}).encode()
+        old_manifest = json.dumps({"layers": [{"digest": old}]}).encode()
+        descriptor = lambda data, arch="arm64": {"digest": digest(data), "platform": {
+            "os": "linux", "architecture": arch}}
+        index = lambda *descriptors: json.dumps({"manifests": descriptors}).encode()
+        docker = b'[{"Layers":["installed/layer.tar"]}]'
+        entries = [("empty/layer.tar", empty), ("installed/layer.tar", installed),
+                   blob(empty), blob(installed), blob(ordinary), blob(old_manifest)]
+
+        def export(archive_index=None, manifest=docker, *documents):
+            items = list(entries)
+            if manifest is not None:
+                items.append(("manifest.json", manifest))
+            if archive_index is not None:
+                items.append(("index.json", archive_index))
+            items.extend(blob(doc) for doc in documents)
+            return _tar(items)
+
+        selected = [
+            ("docker-conflict", export(None, b'[{"Layers":["empty/layer.tar"],"Layers":["installed/layer.tar"]}]')),
+            ("docker-escaped", export(None, br'[{"Layers":["empty/layer.tar"],"Laye\u0072s":["installed/layer.tar"]}]')),
+            ("docker-identical", export(None, b'[{"Layers":["installed/layer.tar"],"Layers":["installed/layer.tar"]}]')),
+            ("docker-nested", export(None, br'[{"Layers":["installed/layer.tar"],"meta":{"x":1,"\u0078":1}}]')),
+        ]
+        manifests = (
+            ("oci-layers", ('{"layers":[{"digest":"%s"}],"layers":[{"digest":"%s"}]}' % (old, new)).encode()),
+            ("oci-digest", ('{"layers":[{"digest":"%s","digest":"%s"}]}' % (old, new)).encode()),
+            ("oci-identical", ('{"layers":[{"digest":"%s","digest":"%s"}]}' % (new, new)).encode()),
+            ("oci-escaped", (r'{"layers":[{"digest":"%s","dige\u0073t":"%s"}]}' % (old, new)).encode()),
+        )
+        for label, doc in manifests:
+            selected.append((label, export(index(descriptor(doc)), docker, doc)))
+        repeated_index = ('{"manifests":[{"digest":"%s"}],"manifests":[{"digest":"%s"}]}'
+                          % (digest(old_manifest), digest(ordinary))).encode()
+        selected.append(("oci-top-index", export(repeated_index)))
+        selected.append(("oci-nested-index", export(index(descriptor(repeated_index)), docker, repeated_index)))
+        descriptor_duplicate = ('{"manifests":[{"digest":"%s","digest":"%s"}]}'
+                                % (digest(old_manifest), digest(ordinary))).encode()
+        selected.append(("oci-top-descriptor", export(descriptor_duplicate)))
+        selected.append(("oci-nested-descriptor",
+                         export(index(descriptor(descriptor_duplicate)), docker, descriptor_duplicate)))
+        unrelated = manifests[1][1]
+        controls = [
+            ("plain-docker", export()),
+            ("absent-selected-index", export(b'{"manifests":[]}')),
+            ("ordinary-unparseable-index", export(b'{"manifests":')),
+            ("unrelated-duplicate-blob", export(None, docker, unrelated)),
+            ("plain-oci", export(index(descriptor(ordinary)), None)),
+            ("unselected-docker-manifest", export(index(descriptor(ordinary)),
+                                                  b'[{"Layers":[],"Layers":["installed/layer.tar"]}]')),
+            ("unselected-foreign-oci-manifest",
+             export(index(descriptor(ordinary), descriptor(unrelated, "amd64")), None, unrelated)),
+        ]
+        return selected, controls
+
+    def test_selected_archive_manifests_refuse_repeated_json_members(self):
+        selected, _ = self._manifest_fixtures()
+        for label, archive in selected:
+            with self.subTest(label=label):
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(text)
+                self.assertEqual(paths, [])
+                self.assertEqual(reason.code, "manifest_unusable")
+                self.assertIn("repeated JSON object members", reason)
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    self.assert_unknown(archive, "repeated JSON object members")
+
+    def test_archive_manifest_selection_preserves_unrelated_and_absent_metadata(self):
+        _, controls = self._manifest_fixtures()
+        for label, archive in controls:
+            with self.subTest(label=label):
+                text, paths, reason = db_of(archive)
+                self.assertIsNone(reason)
+                self.assertEqual(runtime_versions(text, paths)["cuda"]["value"], "12.6.68")
+                self.assertEqual(runtime_versions(text, paths)["tensorrt"]["value"], "10.3.0.30")
+                with patch("egrit_preflight.host.jetson_release_readable", return_value=False):
+                    report = run(archive)
+                self.assertEqual(by_id(report, "runtime.cuda")["detail"]["image_source"], "observed_in_image")
+
     def test_root_and_parent_opaque_markers_remove_lower_databases(self):
         # A root opaque marker hides every lower root child, including var. The upper layer's own files survive.
         for fmt in ("docker", "oci"):
