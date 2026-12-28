@@ -18,12 +18,12 @@ from tests.fakes import FakeRunner
 from tests.test_capture import Session
 
 
-def _ok(stdout="", stderr="", returncode=0):
-    return SimpleNamespace(argv=[], returncode=returncode, stdout=stdout, stderr=stderr, timed_out=False, truncated=False, not_found=False)
+def _ok(stdout="", stderr="", returncode=0, argv=()):
+    return SimpleNamespace(argv=list(argv), returncode=returncode, stdout=stdout, stderr=stderr, timed_out=False, truncated=False, not_found=False)
 
 
-def _timeout():
-    return SimpleNamespace(argv=[], returncode=-1, stdout="", stderr="", timed_out=True, truncated=False, not_found=False)
+def _timeout(argv=()):
+    return SimpleNamespace(argv=list(argv), returncode=-1, stdout="", stderr="", timed_out=True, truncated=False, not_found=False)
 
 
 class NixCapabilityTests(unittest.TestCase):
@@ -123,7 +123,7 @@ class NixCapabilityTests(unittest.TestCase):
         (self.root / "proc/1").mkdir(parents=True)
         (self.root / "proc/1/cgroup").write_text("0::/init.scope\n")
 
-        fact = self._collect_on_mock_host(lambda argv, **k: _ok("nix (Nix) 2.24.9\n"))
+        fact = self._collect_on_mock_host(lambda argv, **k: _ok("nix (Nix) 2.24.9\n", argv=argv))
         val = fact["value"]
         self.assertEqual(val["state"], "observed")
         self.assertTrue(val["nix_installed"])
@@ -288,18 +288,18 @@ class NixCapabilityTests(unittest.TestCase):
 
     def test_timeout_and_malformed_version(self):
         self._make_nix_bin("/usr/local/bin/nix")
-        fact_to = self._collect_on_mock_host(lambda *a, **k: _timeout())
+        fact_to = self._collect_on_mock_host(lambda argv, **k: _timeout(argv))
         self.assertEqual(fact_to["status"], "unknown")
         self.assertEqual(fact_to["value"]["state"], "timeout")
         self.assertEqual(fact_to["value"]["nix_version_state"], "timeout")
 
-        fact_bad = self._collect_on_mock_host(lambda *a, **k: _ok("garbage output\n"))
+        fact_bad = self._collect_on_mock_host(lambda argv, **k: _ok("garbage output\n", argv=argv))
         self.assertEqual(fact_bad["value"]["nix_version"], None)
         self.assertEqual(fact_bad["value"]["nix_version_state"], "error")
 
     def test_version_observation_requires_complete_typed_receipt(self):
         self._make_nix_bin()
-        base = dict(argv=[], returncode=0, stdout="nix (Nix) 2.24.9\n", stderr="",
+        base = dict(returncode=0, stdout="nix (Nix) 2.24.9\n", stderr="",
                     timed_out=False, truncated=False, not_found=False)
         for change in ({}, {"returncode": False}, {"returncode": 0.0},
                        {"not_found": True}, {"not_found": None}, {"not_found": 0},
@@ -308,19 +308,55 @@ class NixCapabilityTests(unittest.TestCase):
                        {"stdout": b"nix (Nix) 2.24.9"}, {"stdout": None},
                        {"stderr": b"bad"}, {"stderr": None}):
             with self.subTest(change=change):
-                receipt = SimpleNamespace(**{**base, **change})
-                fact = self._collect_on_mock_host(lambda *args, **kwargs: receipt)
+                def runner(argv, **kwargs):
+                    return SimpleNamespace(**{"argv": list(argv), **base, **change})
+                fact = self._collect_on_mock_host(runner)
                 value = fact["value"]
                 self.assertTrue(value["nix_installed"])
                 self.assertEqual(value["nix_version"], None if change else "2.24.9")
                 self.assertEqual(value["nix_version_state"], "error" if change else "observed")
 
+    def test_version_receipt_requires_exact_immutable_offline_query(self):
+        self._make_nix_bin()
+        for variant in ("empty", "wrong_binary", "wrong_flag", "mutation", "nontext",
+                        "unrelated_timeout", "unrelated_denied", "list", "tuple"):
+            with self.subTest(variant=variant):
+                def runner(argv, timeout, *, env):
+                    receipt = _ok("nix (Nix) 2.24.9\n", argv=argv)
+                    if variant == "empty":
+                        receipt.argv = []
+                    elif variant == "wrong_binary":
+                        receipt.argv[0] = "/other/bin/nix"
+                    elif variant == "wrong_flag":
+                        receipt.argv[1] = "--other"
+                    elif variant == "mutation":
+                        argv[-1] = "--other"
+                        receipt.argv = argv
+                    elif variant == "nontext":
+                        receipt.argv[-1] = None
+                    elif variant == "unrelated_timeout":
+                        receipt = _timeout(["unrelated"])
+                    elif variant == "unrelated_denied":
+                        receipt = _ok(stderr="permission denied: site-private", returncode=1,
+                                      argv=["unrelated"])
+                    elif variant == "tuple":
+                        receipt.argv = tuple(argv)
+                    return receipt
+                fact = self._collect_on_mock_host(runner)
+                value = fact["value"]
+                # Binary still exists; an unrelated receipt cannot establish its version or status.
+                self.assertTrue(value["nix_installed"])
+                valid = variant in ("list", "tuple")
+                self.assertEqual(value["nix_version"], "2.24.9" if valid else None)
+                self.assertEqual(value["nix_version_state"], "observed" if valid else "error")
+                self.assertNotIn("site-private", json.dumps(fact))
+
     def test_multiline_version_output_does_not_establish_a_version(self):
         self._make_nix_bin()
         for extra in ("nix (Nix) 2.25.0", "site-private diagnostic"):
             with self.subTest(extra=extra):
-                result = _ok(f"nix (Nix) 2.24.9\n{extra}\n")
-                fact = self._collect_on_mock_host(lambda *args, **kwargs: result)
+                fact = self._collect_on_mock_host(
+                    lambda argv, **kwargs: _ok(f"nix (Nix) 2.24.9\n{extra}\n", argv=argv))
                 self.assertTrue(fact["value"]["nix_installed"])
                 self.assertIsNone(fact["value"]["nix_version"])
                 self.assertEqual(fact["value"]["nix_version_state"], "error")
@@ -374,8 +410,8 @@ class NixCapabilityTests(unittest.TestCase):
         def failed(*args, **kwargs):
             raise OSError("site-private detail")
 
-        for runner, state in ((failed, "error"), (lambda *a, **k: _ok(stderr="permission denied: site-private",
-                                                                      returncode=1), "denied")):
+        for runner, state in ((failed, "error"), (lambda argv, **k: _ok(stderr="permission denied: site-private",
+                                                                      returncode=1, argv=argv), "denied")):
             with self.subTest(state=state):
                 fact = self._collect_on_mock_host(runner)
                 self.assertEqual(fact["value"]["nix_version_state"], state)
@@ -391,7 +427,7 @@ class NixCapabilityTests(unittest.TestCase):
             self.assertNotIn("NIX_CONFIG", env)
             self.assertNotIn("site-private", json.dumps(env))
             self.assertEqual(env["NIX_USER_CONF_FILES"], "/dev/null")
-            return _ok("nix (Nix) 2.24.9\n")
+            return _ok("nix (Nix) 2.24.9\n", argv=argv)
 
         with patch.dict(os.environ, {"NIX_CONFIG": "site-private", "HOME": "/site-private"}):
             fact = self._collect_on_mock_host(isolated, path_env="/custom/bin")

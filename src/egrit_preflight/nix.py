@@ -132,7 +132,8 @@ def _find_nix_binary(root, path_env=None):
 
 def _query_nix_version(runner, nix_bin):
     """Run bounded `nix --offline --version` and parse version."""
-    argv = [nix_bin, "--offline", "--version"]
+    requested = (nix_bin, "--offline", "--version")
+    argv = list(requested)
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/var/empty",
            "NIX_USER_CONF_FILES": "/dev/null", "NIX_CONF_DIR": "/var/empty"}
     # Older injected runners only accept argv and timeout. Keep their discovery passive.
@@ -154,7 +155,10 @@ def _query_nix_version(runner, nix_bin):
             or type(getattr(result, "timed_out", None)) is not bool
             or type(getattr(result, "truncated", None)) is not bool
             or not isinstance(getattr(result, "stdout", None), str)
-            or not isinstance(getattr(result, "stderr", None), str)):
+            or not isinstance(getattr(result, "stderr", None), str)
+            or not isinstance(getattr(result, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in result.argv)
+            or tuple(result.argv) != requested):
         return None, "error", "malformed nix version query receipt"
     if result.timed_out:
         return None, "timeout", "nix --version timed out"
