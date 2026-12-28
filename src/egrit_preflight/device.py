@@ -52,7 +52,18 @@ def jetpack_version(package):
 def package_version(runner, pattern):
     """The single installed version of the packages matching `pattern`, as an inventory fact."""
     source = "dpkg-query " + pattern
-    result = runner(["dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern], timeout=5)
+    requested = ("dpkg-query", "-W", "-f=${Status}\t${Version}\n", pattern)
+    result = runner(list(requested), timeout=5)
+    # Do not accept a package observation or trigger an alternate database
+    # lookup using a receipt for a different command or malformed streams.
+    if (type(getattr(result, "returncode", None)) is not int
+            or not isinstance(getattr(result, "stdout", None), str)
+            or not isinstance(getattr(result, "stderr", None), str)
+            or not isinstance(getattr(result, "argv", None), (list, tuple))
+            or not all(isinstance(arg, str) for arg in result.argv)
+            or tuple(result.argv) != requested):
+        return {"value": None, "source": source, "status": "unknown",
+                "reason": "package query returned a malformed or unrelated receipt"}
     if command_absent(result):
         return {"value": None, "source": source, "status": "unknown", "reason": ABSENT}
     if not jetpack_package_complete(result):

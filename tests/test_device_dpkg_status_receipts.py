@@ -1,10 +1,13 @@
 """Runtime package rows are synthetic, never dpkg or Jetson observations."""
 
 import tempfile
+from dataclasses import replace
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 
-from egrit_preflight.device import inspect_device
+from egrit_preflight.device import inspect_device, package_version, runtime_version
+from egrit_preflight.libversions import ABSENT
 from egrit_preflight.runner import CmdResult
 
 
@@ -20,7 +23,7 @@ def device(cuda, tensorrt="install ok installed\t10.3.0.30-1+cuda12.5\n"):
         if args[0] != "dpkg-query" or timeout != 5:
             raise AssertionError("unexpected command")
         captured = outputs[args[-1]]
-        return captured if isinstance(captured, CmdResult) else result(captured)
+        return replace(captured if isinstance(captured, CmdResult) else result(captured), argv=list(args))
 
     with tempfile.TemporaryDirectory() as directory:
         release = Path(directory) / "nv_tegra_release"
@@ -45,6 +48,71 @@ class DeviceDpkgStatusReceipts(unittest.TestCase):
         self.assertEqual(record["runtimes"]["cuda"], "12.6.68")
         self.assertEqual(record["runtime_sources"]["cuda"]["status"], "observed")
         self.assertEqual(record["status"], "declared")
+
+    def test_runtime_package_receipt_is_bound_to_exact_query(self):
+        valid = "install ok installed\t12.6.68-1\n"
+        for variant in ("empty", "wrong_pattern", "wrong_format", "wrong_command",
+                        "mutated", "nontext_stderr", "bytes_stdout", "none_result"):
+            with self.subTest(variant=variant):
+                def runner(args, timeout):
+                    receipt = CmdResult(list(args), 0, valid)
+                    if variant == "empty":
+                        receipt.argv = []
+                    elif variant == "wrong_pattern":
+                        receipt.argv[-1] = "libnvinfer[0-9]*"
+                    elif variant == "wrong_format":
+                        receipt.argv[2] = "-f=other"
+                    elif variant == "wrong_command":
+                        receipt.argv[0] = "other-query"
+                    elif variant == "mutated":
+                        args[-1] = "libnvinfer[0-9]*"
+                        receipt.argv = args
+                    elif variant == "nontext_stderr":
+                        receipt.stderr = None
+                    elif variant == "bytes_stdout":
+                        receipt.stdout = valid.encode()
+                    elif variant == "none_result":
+                        return None
+                    return receipt
+                fact = package_version(runner, "cuda-cudart-*")
+                self.assertIsNone(fact["value"])
+                self.assertEqual(fact["status"], "unknown")
+                self.assertNotEqual(fact["reason"], ABSENT)
+        for sequence in (list, tuple):
+            with self.subTest(sequence=sequence):
+                fact = package_version(lambda args, timeout: CmdResult(sequence(args), 0, valid),
+                                       "cuda-cudart-*")
+                self.assertEqual(fact["value"], "12.6.68")
+                self.assertEqual(fact["status"], "observed")
+
+    def test_only_bound_command_absence_permits_runtime_fallback(self):
+        fallback = {"value": "12.6", "source": "fixture", "status": "observed", "reason": None}
+        for mode in ("empty", "wrong_pattern", "mutated", "nontext_stderr", "bound"):
+            with self.subTest(mode=mode):
+                def runner(args, timeout):
+                    receipt = CmdResult(list(args), 127, stderr="missing", not_found=True)
+                    if mode == "empty":
+                        receipt.argv = []
+                    elif mode == "wrong_pattern":
+                        receipt.argv[-1] = "libnvinfer[0-9]*"
+                    elif mode == "mutated":
+                        args[-1] = "libnvinfer[0-9]*"
+                        receipt.argv = args
+                    elif mode == "nontext_stderr":
+                        receipt.stderr = None
+                    return receipt
+                with patch("egrit_preflight.device.opkg_version", return_value=fallback) as opkg, \
+                        patch("egrit_preflight.device.library_version") as library:
+                    fact = runtime_version(runner, "cuda")
+                    if mode == "bound":
+                        self.assertEqual(fact, fallback)
+                        opkg.assert_called_once()
+                    else:
+                        self.assertIsNone(fact["value"])
+                        self.assertEqual(fact["status"], "unknown")
+                        self.assertNotEqual(fact["reason"], ABSENT)
+                        opkg.assert_not_called()
+                    library.assert_not_called()
 
     def test_unrecognised_selection_is_not_a_single_confirmed_version(self):
         for status in ("fictional", "INSTALL", "install?", "inst\u0430ll"):
