@@ -7,10 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from egrit_preflight import cli
+from egrit_preflight import cli, safe
 from egrit_preflight.context import summary
 from egrit_preflight.runner import CmdResult
 from egrit_preflight.inventory import collect_inventory, _os_display_name
+from egrit_preflight.nix import read_os_release
 from tests.fakes import FakeRunner, ok, bad
 
 
@@ -83,6 +84,83 @@ class InventoryTests(unittest.TestCase):
                     self.assertEqual((facts["os"]["value"], facts["os"]["source"]), (name, source))
                     self.assertEqual(facts["os"]["status"], "observed" if name else "unknown")
                     self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
+
+    def test_release_source_containment_and_precedence(self):
+        for case, source, expected, error, nixos in (
+            ("plain", "/etc/os-release", "Local fixture", None, False),
+            ("vendor", "/usr/lib/os-release", "Vendor fixture", None, True),
+            ("contained-relative", "/etc/os-release", "Vendor fixture", None, True),
+            ("contained-absolute", "/etc/os-release", "Vendor fixture", None, True),
+            ("contained-parent", "/etc/os-release", "Vendor fixture", None, True),
+            ("escape-preferred", "/etc/os-release", None, "error", None),
+            ("escape-preferred-relative", "/etc/os-release", None, "error", None),
+            ("escape-missing", "/etc/os-release", None, "error", None),
+            ("escape-vendor", "/usr/lib/os-release", None, "error", None),
+            ("escape-parent", "/etc/os-release", None, "error", None),
+            ("escape-vendor-parent", "/usr/lib/os-release", None, "error", None),
+            ("dangling-contained", "/usr/lib/os-release", "Vendor fixture", None, True),
+            ("empty-preferred", "/etc/os-release", None, None, None),
+            ("malformed-preferred", "/etc/os-release", None, "error", None),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                fixture = Path(directory)
+                root = fixture / "inspected"
+                external = fixture / "sibling"
+                external.mkdir()
+                external_release = external / "os-release"
+                external_release.write_text('ID=nixos\nPRETTY_NAME="External fixture"\n')
+                config = root / "etc/os-release"
+                vendor = root / "usr/lib/os-release"
+                config.parent.mkdir(parents=True)
+                vendor.parent.mkdir(parents=True)
+                vendor.write_text('ID=nixos\nPRETTY_NAME="Vendor fixture"\n')
+                if case == "plain":
+                    config.write_text('ID=debian\nPRETTY_NAME="Local fixture"\n')
+                elif case == "contained-relative":
+                    config.symlink_to("../usr/lib/os-release")
+                elif case == "contained-absolute":
+                    config.symlink_to(vendor)
+                elif case == "contained-parent":
+                    config.parent.rmdir()
+                    config.parent.symlink_to("usr/lib", target_is_directory=True)
+                elif case == "escape-preferred":
+                    config.symlink_to(external_release)
+                elif case == "escape-preferred-relative":
+                    config.symlink_to("../../sibling/os-release")
+                elif case == "escape-missing":
+                    config.symlink_to(external / "missing")
+                elif case == "escape-vendor":
+                    vendor.unlink()
+                    vendor.symlink_to(external_release)
+                elif case == "escape-parent":
+                    config.parent.rmdir()
+                    config.parent.symlink_to(external, target_is_directory=True)
+                elif case == "escape-vendor-parent":
+                    vendor.unlink()
+                    vendor.parent.rmdir()
+                    vendor.parent.symlink_to(external, target_is_directory=True)
+                elif case == "dangling-contained":
+                    config.symlink_to("../missing")
+                elif case == "empty-preferred":
+                    config.touch()
+                elif case == "malformed-preferred":
+                    config.write_bytes(b"\xff")
+
+                with patch.object(safe, "read_small_file", wraps=safe.read_small_file) as read_file:
+                    release, state, path = read_os_release(root)
+                    facts = collect_inventory(FakeRunner([]), root, workspace=root,
+                                              disk_usage=lambda _: SimpleNamespace(free=1234))["inventory"]["facts"]
+                # A refused release source must not be read then discarded.
+                # Other inventory file sources are outside this receipt's scope.
+                self.assertFalse(any(
+                    Path(call.args[0]).resolve() in (external_release.resolve(), (external / "missing").resolve())
+                    for call in read_file.call_args_list
+                ))
+                self.assertEqual((state, path), (error, source))
+                self.assertEqual((facts["os"]["value"], facts["os"]["source"]), (expected, source))
+                self.assertEqual(facts["os"]["status"], "observed" if expected else "unknown")
+                self.assertIs(facts["nix"]["value"]["nixos"]["detected"], nixos)
+                self.assertNotIn("External fixture", release or "")
 
     def test_os_display_name_requires_a_static_unambiguous_record(self):
         for release, expected in (

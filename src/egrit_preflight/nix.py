@@ -69,10 +69,13 @@ def _under(root, path):
     return Path(root) / path.lstrip("/")
 
 
-def _read_text(root, path, limit=65536, *, strict=False):
-    target = _under(root, path)
+def _read_text(root, path, limit=65536, *, strict=False, contained=False):
     try:
-        return safe.read_small_file(target, limit=limit).decode("utf-8", errors="strict" if strict else "replace"), None
+        if contained and Path(root) != Path("/"):
+            data = safe.read_inside(root, path, limit=limit)
+        else:
+            data = safe.read_small_file(_under(root, path), limit=limit)
+        return data.decode("utf-8", errors="strict" if strict else "replace"), None
     except PermissionError:
         return None, "denied"
     except FileNotFoundError:
@@ -177,12 +180,17 @@ def _query_nix_version(runner, nix_bin):
 
 
 def read_os_release(root):
-    """Read the local release file, falling back to the vendor file only when missing."""
+    """Read a release file within its inspected root; vendor fallback only if missing.
+
+    Escaping links are unreadable rather than missing. This uses the existing
+    resolved-path containment check, not a guarantee against concurrent link
+    or filesystem changes.
+    """
     release_path = "/etc/os-release"
-    os_release, os_err = _read_text(root, release_path, strict=True)
+    os_release, os_err = _read_text(root, release_path, strict=True, contained=True)
     if os_err == "missing":
         release_path = "/usr/lib/os-release"
-        os_release, os_err = _read_text(root, release_path, strict=True)
+        os_release, os_err = _read_text(root, release_path, strict=True, contained=True)
     return os_release, os_err, release_path
 
 
