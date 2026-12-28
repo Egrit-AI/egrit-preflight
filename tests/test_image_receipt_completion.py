@@ -100,6 +100,22 @@ class ImageReceiptCompletion(unittest.TestCase):
                     self.assertEqual(result["declared_dependencies"]["env"]["CUDA_VERSION"], "12.6")
                     self.assertEqual(len(calls), 2 if retry else 1)
 
+    def test_failed_registry_detail_does_not_borrow_local_or_raise(self):
+        for remote, expected in ((None, "no output"), (0, "no output"),
+                                 (b"invalid", "no output"), ("  ", "no output"),
+                                 ("remote failure", "remote failure")):
+            with self.subTest(remote=remote):
+                def runner(argv, timeout):
+                    if argv[:3] == ["docker", "image", "inspect"]:
+                        return CmdResult(list(argv), 1, stderr="unrelated local diagnostic")
+                    return CmdResult(list(argv), 1, stderr=remote)
+                result, checks = {"digest": None, "platforms": None, "architecture": None}, []
+                image._inspect_manifest(REF, result, checks, runner)
+                manifest = next(c for c in checks if c["id"] == "image.manifest")
+                self.assertEqual(manifest["outcome"], "UNKNOWN")
+                self.assertEqual(manifest["detail"], expected)
+                self.assertNotIn("unrelated local", json.dumps(manifest, default=str))
+
     def test_registry_index_and_config_need_complete_receipts(self):
         for flag in (*FLAGS, None):
             with self.subTest(flag=flag):

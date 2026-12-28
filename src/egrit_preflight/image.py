@@ -275,9 +275,10 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
                               "inspected.", available_when=o.WHEN_DOCKER_CLI))
         return None
     if not _complete_receipt(r2):
+        remote_detail = getattr(r2, "stderr", None)
         checks.append(o.check(
             "image.manifest", o.UNKNOWN, "Image could not be inspected locally or in its registry.",
-            detail=r2.stderr.strip()[-300:] or "no output",
+            detail=(remote_detail.strip()[-300:] if isinstance(remote_detail, str) else "") or "no output",
             remediation="Check the reference, your network and registry login; or 'docker pull --platform linux/arm64 "
                         + ref + "' and run again.", command=_brief(r2)))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
