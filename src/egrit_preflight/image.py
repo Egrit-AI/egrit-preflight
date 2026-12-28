@@ -285,11 +285,14 @@ def _inspect_manifest(ref, result, checks, runner, *, local_only=False):
                         + ref + "' and run again.", command=_brief(r2) if bound else None))
         checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
         return None
-    result["source"] = "registry manifest"
     raw = r2.stdout
     doc = safe.loads(raw)
     if not isinstance(doc, dict):
-        doc = {}
+        checks.append(o.check("image.manifest", o.UNKNOWN,
+                              "Registry response was not a JSON object.", command=_brief(r2)))
+        checks.append(o.check("image.architecture", o.UNKNOWN, "Architecture not established."))
+        return None
+    result["source"] = "registry manifest"
     if not result["digest"]:
         result["digest"] = "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
         result["digest_note"] = "digest of the manifest document as served for this reference"

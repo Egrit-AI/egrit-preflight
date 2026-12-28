@@ -223,6 +223,61 @@ class ImageReceiptCompletion(unittest.TestCase):
                 self.assertNotIn("unrelated local", json.dumps(manifest))
                 self.assertNotIn("source", result)
 
+    def test_registry_raw_requires_a_json_object_before_observing_metadata(self):
+        malformed = ("", "  ", "invented non-JSON", '{"x":', "[]", "null",
+                     '"invented"', "42", "true")
+        for raw in malformed:
+            for pinned in (None, DIGEST):
+                for available_config in (False, True):
+                    with self.subTest(raw=raw, pinned=pinned, available_config=available_config):
+                        calls = []
+                        def runner(argv, timeout):
+                            calls.append(tuple(argv))
+                            if argv[:3] == ["docker", "image", "inspect"]:
+                                return CmdResult(list(argv), 1)
+                            if "--format" in argv:
+                                return reply(argv, CONFIG) if available_config else CmdResult(list(argv), 1)
+                            return CmdResult(list(argv), 0, raw)
+                        result = {"digest": pinned, "architecture": None, "platforms": None}
+                        checks = []
+                        got = image._inspect_manifest(REF, result, checks, runner)
+                        self.assertIsNone(got)
+                        self.assertEqual(outcome(checks, "image.manifest"), "UNKNOWN")
+                        self.assertEqual(outcome(checks, "image.architecture"), "UNKNOWN")
+                        self.assertEqual(result["digest"], pinned)
+                        self.assertIsNone(result["architecture"])
+                        self.assertIsNone(result["platforms"])
+                        self.assertNotIn("source", result)
+                        self.assertNotIn("digest_note", result)
+                        self.assertNotIn("declared_dependencies", result)
+                        self.assertEqual(len(calls), 3)
+                        self.assertFalse(any("--format" in c for c in calls))
+
+    def test_registry_raw_valid_objects_keep_existing_inspection_paths(self):
+        for obj, index in ((INDEX, True), ({}, False), ({"schemaVersion": 2}, False)):
+            for pinned in (None, DIGEST):
+                for available_config in (False, True):
+                    with self.subTest(obj=obj, pinned=pinned, available_config=available_config):
+                        calls = []
+                        raw = json.dumps(obj)
+                        def runner(argv, timeout):
+                            calls.append(tuple(argv))
+                            if argv[:3] == ["docker", "image", "inspect"]:
+                                return CmdResult(list(argv), 1)
+                            if "--format" in argv:
+                                return reply(argv, CONFIG) if available_config else CmdResult(list(argv), 1)
+                            return CmdResult(list(argv), 0, raw)
+                        result = {"digest": pinned, "architecture": None, "platforms": None}
+                        checks = []
+                        self.assertEqual(image._inspect_manifest(REF, result, checks, runner), obj)
+                        self.assertEqual(outcome(checks, "image.manifest"), "PASS")
+                        self.assertEqual(result["source"], "registry manifest")
+                        import hashlib
+                        self.assertEqual(result["digest"], pinned or
+                                         "sha256:" + hashlib.sha256(raw.encode()).hexdigest())
+                        self.assertEqual(result["architecture"], "arm64" if index or available_config else None)
+                        self.assertEqual(len(calls), 3 if index else 4)
+
     def test_registry_index_and_config_need_complete_receipts(self):
         for flag in (*FLAGS, None):
             with self.subTest(flag=flag):
