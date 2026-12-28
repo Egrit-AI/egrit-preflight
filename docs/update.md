@@ -70,8 +70,9 @@ SHA-256 digests of the input files only.
 ## Checks
 
 An inventory that shows a sign of a container (a Docker or Podman marker file, or a Docker, Podman, Kubernetes or LXC
-control-group path), or lacks those fields, is not taken to describe the board: every check that reads it is then
-`UNKNOWN`. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use,
+control-group path), lacks those fields, or explicitly refused a control-group receipt outside its inspected root, is
+not taken to describe the board: every check that reads it is then `UNKNOWN`. That source refusal is recorded as an
+ambiguous Nix scope with `cgroup_state: outside_root`, not as proof of container membership. A container that leaves neither sign, such as systemd-nspawn, which NixOS containers use,
 or Kubernetes or LXC with a private control-group namespace, is not recognised.
 Take the inventory on the board itself.
 

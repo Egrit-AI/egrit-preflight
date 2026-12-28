@@ -157,6 +157,10 @@ def read_small_file(path, limit=MAX_FILE_BYTES):
     return data
 
 
+class OutsideRootError(OSError):
+    """A resolved input path leaves its declared inspected filesystem."""
+
+
 def read_inside(root, relative, limit=MAX_FILE_BYTES):
     """read_small_file for a path under `root`, refusing a link that leads out of an alternate root.
 
@@ -164,7 +168,7 @@ def read_inside(root, relative, limit=MAX_FILE_BYTES):
     path = os.path.join(str(root), relative.lstrip("/"))
     real, base = os.path.realpath(path), os.path.realpath(str(root))
     if base != "/" and os.path.commonpath([base, real]) != base:
-        raise OSError("link leads out of the inspected root")
+        raise OutsideRootError("link leads out of the inspected root")
     return read_small_file(real, limit=limit)
 
 

@@ -10,13 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from egrit_preflight import cli, safe
+from egrit_preflight import cli, safe, update
 from egrit_preflight.inventory import collect_inventory
 from egrit_preflight.evidence_validation import validate_evidence
 from egrit_preflight.nix import _detect_nixos, collect_nix_capability, inspect_flake_lock, inspect_closure_paths
 from egrit_preflight.smoke import _os_release_has_id
 from tests.fakes import FakeRunner
 from tests.test_capture import Session
+from tests.test_update import OLD, NEW, inventory as update_inventory, outcomes
 
 
 def _ok(stdout="", stderr="", returncode=0, argv=()):
@@ -421,12 +422,34 @@ class NixCapabilityTests(unittest.TestCase):
                                                       context_hooks={"path_env": "/nonexistent",
                                                                      "opener": lambda _: self.fail("unexpected device open"),
                                                                      "connect": lambda _: self.fail("unexpected socket")})
+                    refused_source = case.startswith("escaping-")
+                    board_admitted = not (marked or corroborating or refused_source)
+                    # Carry the actual produced scope/container/context through
+                    # the native saved-inventory consumer with independent
+                    # positive *synthetic* staging/rollback/cache/base receipts.
+                    saved = json.loads(update_inventory())
+                    saved["inventory"]["context"] = inventory["inventory"]["context"]
+                    saved["inventory"]["facts"]["container"] = inventory["inventory"]["facts"]["container"]
+                    saved["inventory"]["facts"]["nix"]["value"]["scope"] = inventory["inventory"]["facts"]["nix"]["value"]["scope"]
+                    saved["update_clients"] = inventory["update_clients"]
+                    saved_raw = json.dumps(saved).encode("utf-8")
+                    self.assertEqual(update.parse_inventory(saved_raw, "fixture") is not update.NOT_HOST,
+                                     board_admitted)
+                    self.assertIs(update.parse_update_clients(saved_raw, "fixture")[1], board_admitted)
+                    assessment = update.assess(OLD, NEW, saved_raw)
+                    assessed = outcomes(assessment)
+                    for check in ("staging_space", "rollback", "cache_keys", "base"):
+                        self.assertEqual(assessed["update." + check], "PASS" if board_admitted else "UNKNOWN")
+                    self.assertEqual(assessed["update.candidate_closure"], "PASS")
+                    self.assertFalse(assessment["hardware_verified"])
                     expected_scope = "container" if marked and corroborating else (
-                        "ambiguous" if marked or corroborating else "unestablished")
+                        "ambiguous" if marked or corroborating or refused_source else "unestablished")
                     expected_state = {"container": "observed", "ambiguous": "ambiguous",
                                       "unestablished": "unknown"}[expected_scope]
                     expected = {"scope": expected_scope, "state": expected_state,
                                 "markers": ["/.dockerenv"] if marked else []}
+                    if refused_source:
+                        expected["cgroup_state"] = "outside_root"
                     self.assertEqual(result["value"]["scope"], expected)
                     self.assertEqual(inventory["inventory"]["facts"]["nix"]["value"]["scope"], expected)
                     self.assertEqual(result["value"]["nix_store_state"], "observed")

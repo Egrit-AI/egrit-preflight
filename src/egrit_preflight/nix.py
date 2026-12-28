@@ -76,6 +76,8 @@ def _read_text(root, path, limit=65536, *, strict=False, contained=False):
         else:
             data = safe.read_small_file(_under(root, path), limit=limit)
         return data.decode("utf-8", errors="strict" if strict else "replace"), None
+    except safe.OutsideRootError:
+        return None, "outside_root"
     except PermissionError:
         return None, "denied"
     except FileNotFoundError:
@@ -90,7 +92,13 @@ def _detect_scope(root):
     markers = ["/" + marker for marker in found]
     # Corroboration must describe the inspected filesystem. An escaping
     # alternate-root cgroup receipt is unreadable, not container evidence.
-    cgroup_text, _ = _read_text(root, "/proc/1/cgroup", contained=True)
+    cgroup_text, cgroup_state = _read_text(root, "/proc/1/cgroup", contained=True)
+    if cgroup_state == "outside_root":
+        # This is uncertainty about the source, not positive membership.
+        # Do not emit the ordinary no-sign scope accepted by saved-inventory
+        # update readers (including older readers).
+        return {"scope": "ambiguous", "state": "ambiguous", "markers": markers,
+                "cgroup_state": "outside_root"}
     cgroup_container = False
     if cgroup_text:
         for line in cgroup_text.splitlines():
@@ -193,7 +201,9 @@ def read_os_release(root):
     if os_err == "missing":
         release_path = "/usr/lib/os-release"
         os_release, os_err = _read_text(root, release_path, strict=True, contained=True)
-    return os_release, os_err, release_path
+    # Keep the release reader's existing unreadable/error contract. Only
+    # cgroup scope has a separate outside-root provenance state.
+    return os_release, "error" if os_err == "outside_root" else os_err, release_path
 
 
 def _detect_nixos(root):
