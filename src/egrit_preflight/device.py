@@ -131,17 +131,29 @@ def runtime_version(runner, key, root=Path("/"), database=None):
     return opkg_version(key, root, database) or library_version(key, root)
 
 
+def l4t_release(raw):
+    """Project the bounded first ASCII release header, not an invented control-character row."""
+    if not isinstance(raw, bytes):
+        return None
+    line, separator, _rest = raw.partition(b"\n")
+    if separator and line.endswith(b"\r"):
+        line = line[:-1]
+    if (not line or len(line) > 1024 or re.search(rb"[^\t -~]", line)
+            or line.count(b"REVISION:") != 1):
+        return None
+    match = re.match(rb"^#[ \t]*R([0-9]+)[ \t]*\(release\),[ \t]*REVISION:[ \t]*"
+                     rb"([0-9]+(?:\.[0-9]+)*)(?=[ \t]*,|[ \t]*$)", line)
+    return b".".join(match.groups()).decode("ascii") if match else None
+
+
 def inspect_device(runner=run, release_file=Path("/etc/nv_tegra_release"), runtime_facts=None):
     try:
         # Match the bounded observation read and reject non-regular files
         # without a blocking open. Never parse a truncated first line.
         raw = safe.read_small_file(release_file, limit=65536)
-        first_line = raw.partition(b"\n")[0]
-        release = first_line.decode("ascii", errors="replace") if len(first_line) <= 1024 else ""
     except OSError:
-        release = ""
-    match = re.match(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)", release)
-    l4t = ".".join(match.groups()) if match else None
+        raw = None
+    l4t = l4t_release(raw)
 
     requested = ("dpkg-query", "-W", "-f=${Status}\t${Version}", "nvidia-jetpack")
     package = runner(list(requested), timeout=5)

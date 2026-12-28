@@ -8,6 +8,7 @@ from . import context as ctx
 from . import host as hostmod
 from . import outcomes as o
 from . import safe
+from .device import l4t_release
 from .runner import CmdResult, _LocalDockerReceipt, bound_docker_request, local_config_in_text, run as default_run
 
 DOCKER_INSTALL = "Install Docker Engine (Linux) or Docker Desktop (macOS): https://docs.docker.com/get-docker/"
@@ -25,7 +26,6 @@ PERMISSION_HELP_NO_SUDO = (
     "or to set up rootless Docker for it.")
 # Container runtimes doctor looks for on PATH, besides Docker (#120). Found means present, not working.
 OTHER_RUNTIMES = ("podman", "nerdctl", "ctr", "runc", "crun", "apptainer")
-L4T_RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
 ALWAYS = ("device", "target", "pack", "verify", "engine", "capture")
 
 
@@ -69,8 +69,10 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     """What doctor can always read, before any runtime check: board, L4T, container, GPU nodes, runtimes."""
     root = Path(root)
     path_env = os.environ.get("PATH", ctx.DEFAULT_PATH) if path_env is None else path_env
-    release = _read_text(root, "/etc/nv_tegra_release")
-    match = L4T_RELEASE.match(release.splitlines()[0]) if release else None
+    try:
+        release = safe.read_small_file(root / "etc/nv_tegra_release", limit=65536)
+    except OSError:
+        release = None
     model = (_read_text(root, "/proc/device-tree/model") or "").strip("\x00\n ") or None
     markers = [m for m in ctx.CONTAINER_MARKERS if (root / m).exists()]
     status = _read_text(root, "/proc/self/status") or ""
@@ -80,7 +82,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
     nodes = ctx._gpu_device_nodes(root, opener, stat_path)
     return {
         "board": safe.as_str(model) if model else None,
-        "jetson_linux": ".".join(match.groups()) if match else None,
+        "jetson_linux": l4t_release(release),
         "release_file_readable": release is not None,
         "container": bool(markers),
         "gpu_device_nodes_openable": sorted(p for p, v in nodes.items() if v == "openable"),

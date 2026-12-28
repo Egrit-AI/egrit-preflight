@@ -12,6 +12,7 @@ from egrit_preflight import cli
 from egrit_preflight.image import load_target_detail
 from egrit_preflight.observe import Refused, observe_device
 from egrit_preflight.device import inspect_device
+from egrit_preflight.doctor import environment
 from egrit_preflight.runner import CmdResult
 from tests.fakes import DIGEST, INFO_ARM, FakeRunner, bad, docker_ok, image_inspect, inspect_rule, ok
 
@@ -52,6 +53,55 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual([s["sha256"] for s in obs["sources"]],
                          ["sha256:" + hashlib.sha256(raw).hexdigest() for raw in exact_sources])
         self.assertIn("not authenticated", obs["scope"])
+
+    def test_l4t_receipt_grammar_is_shared_by_device_doctor_and_observer(self):
+        valid = b"# R36 (release), REVISION: 5.2, BOARD: fixture"
+        cases = (
+            ("EOF", valid, "36.5.2"),
+            ("LF", valid + b"\n", "36.5.2"),
+            ("CRLF", valid + b"\r\n", "36.5.2"),
+            ("later_metadata", valid + b"\nSECOND-LINE=fixture\n", "36.5.2"),
+            ("tabs", b"#\tR36\t(release),\tREVISION: 5.2, BOARD: fixture", "36.5.2"),
+            ("exact_bound", valid + b"x" * (1024 - len(valid)) + b"\n", "36.5.2"),
+            ("oversized_header", valid + b"x" * (1025 - len(valid)) + b"\n", None),
+            ("oversized_file", valid + b"\n" + b"x" * 65536, None),
+            ("vertical_tab", valid.replace(b" R", b"\vR"), None),
+            ("form_feed", valid.replace(b"REVISION: ", b"REVISION:\f"), None),
+            ("embedded_cr", valid.replace(b" R", b"\rR"), None),
+            ("bare_cr", valid + b"\r", None),
+            ("nul_tail", valid + b"\x00\n", None),
+            ("binary_tail", valid + b"\xff\n", None),
+            ("line_separator", valid.replace(b" BOARD", b"\xe2\x80\xa8BOARD"), None),
+            ("unicode_digit", valid.replace(b"36", "３６".encode()), None),
+            ("duplicate_revision", valid + b", REVISION: 8.1\n", None),
+            ("contradictory_revision", b"# R36 (release), REVISION: 5.2.other, BOARD: fixture", None),
+            ("second_header", b"garbage\n" + valid, None),
+            ("empty", b"", None),
+        )
+        for label, raw, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as d:
+                root = planted(d)
+                (root / "etc/nv_tegra_release").write_bytes(raw)
+                runner = FakeRunner([JETPACK])
+                with patch("egrit_preflight.device.platform.machine", return_value="aarch64"):
+                    declared = inspect_device(runner, root / "etc/nv_tegra_release", runtime_facts={})
+                diagnostic = environment(root, path_env="/fixture/bin",
+                                         opener=lambda path: self.fail("unexpected device open"))
+                try:
+                    observed = self.observe(root)
+                except Refused:
+                    observed = None
+                self.assertEqual(declared["software"], {"jetpack": "6.2.3", "jetson_linux": expected})
+                self.assertEqual(diagnostic["jetson_linux"], expected)
+                self.assertEqual(diagnostic["release_file_readable"], len(raw) <= 65536)
+                self.assertEqual(diagnostic["board"], FILES["proc/device-tree/model"].rstrip("\0"))
+                if expected is None:
+                    self.assertIsNone(observed)
+                else:
+                    self.assertEqual(observed["status"], "observed")
+                    self.assertEqual(observed["software"], {"jetpack": "6.2.3", "jetson_linux": expected})
+                    self.assertEqual(observed["observation"]["sources"][0]["sha256"],
+                                     "sha256:" + hashlib.sha256(raw).hexdigest())
 
     def test_every_missing_fact_refuses_and_names_its_reason(self):
         # Prevents a partial record graded observed when a fact was not read.

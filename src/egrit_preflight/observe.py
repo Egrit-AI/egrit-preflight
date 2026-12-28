@@ -20,11 +20,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, safe
-from .device import _bound_package_receipt, jetpack_package_complete, jetpack_version
+from .device import _bound_package_receipt, jetpack_package_complete, jetpack_version, l4t_release
 from .runner import run
 from . import outcomes as o
 
-RELEASE = re.compile(r"^#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?=\s*,|\s*$)")
 RELEASE_FILE = "/etc/nv_tegra_release"
 # Disk filesystems a device's own root partition can carry. Overlay, tmpfs and other pseudo filesystems never qualify.
 BLOCK_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs")
@@ -169,8 +168,7 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
         reasons.append("/etc/nv_tegra_release could not be read")
     else:
         sources.append({"source": "/etc/nv_tegra_release", "sha256": _sha(release)})
-        match = RELEASE.match(release.decode("ascii", errors="replace").splitlines()[0] if release else "")
-        l4t = ".".join(match.groups()) if match else None
+        l4t = l4t_release(release)
         if l4t is None:
             reasons.append("/etc/nv_tegra_release names no Jetson Linux release this tool recognises")
 
