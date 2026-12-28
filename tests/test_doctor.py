@@ -122,5 +122,145 @@ class Doctor(unittest.TestCase):
         self.assertEqual(host.normalise_arch("aarch64"), "arm64")
 
 
+    def test_unbound_or_untyped_doctor_receipts_are_unknown_and_not_echoed(self):
+        cases = (
+            ("argv", ["unrelated", "secret-marker"]),
+            ("argv", None),
+            ("argv", "docker"),
+            ("returncode", False),
+            ("returncode", "0"),
+            ("stdout", None),
+            ("stdout", b"synthetic"),
+            ("stderr", None),
+            ("stderr", b"synthetic"),
+            ("not_found", 0),
+            ("timed_out", 0),
+            ("truncated", 0),
+            ("not_found", True),
+        )
+        for target, check_id, field in (
+                ("--version", "docker.cli", "cli_version"),
+                ("info", "docker.daemon", "daemon_version"),
+                ("buildx", "docker.buildx", "buildx_version")):
+            for attr, value in cases:
+                with self.subTest(target=target, attr=attr, value=value):
+                    fake = FakeRunner(docker_ok(INFO_ARM))
+
+                    def runner(argv, timeout):
+                        receipt = fake(argv, timeout)
+                        if argv[1] == target:
+                            setattr(receipt, attr, value)
+                        return receipt
+
+                    with tempfile.TemporaryDirectory() as root:
+                        result = run_doctor(runner, "Darwin", "arm64", root=root,
+                                            env_hooks={"path_env": ""})
+                    check = by_id(result, check_id)
+                    self.assertEqual(check["outcome"], "UNKNOWN")
+                    self.assertEqual(check["evidence"], "none")
+                    self.assertNotIn("command", check)
+                    self.assertIsNone(result["docker"][field])
+                    if target == "--version":
+                        self.assertEqual(fake.calls, [["docker", "--version"]])
+                    if target != "buildx":
+                        self.assertEqual(by_id(result, "arm64.execution")["outcome"], "UNKNOWN")
+
+    def test_bound_doctor_receipt_tuple_and_daemon_privacy(self):
+        fake = FakeRunner(docker_ok(INFO_ARM))
+
+        def runner(argv, timeout):
+            receipt = fake(argv, timeout)
+            receipt.argv = tuple(receipt.argv)
+            return receipt
+
+        with tempfile.TemporaryDirectory() as root:
+            result = run_doctor(runner, "Darwin", "arm64", root=root, env_hooks={"path_env": ""})
+        for check_id in ("docker.cli", "docker.daemon", "docker.buildx", "arm64.execution"):
+            self.assertEqual(by_id(result, check_id)["outcome"], "PASS")
+        command = by_id(result, "docker.daemon")["command"]
+        self.assertTrue(command["output_omitted"])
+        self.assertNotIn("stdout", command)
+        self.assertNotIn("stderr", command)
+
+
+    def test_absent_and_mutated_request_receipts_cannot_establish_readiness(self):
+        for target, check_id in (("--version", "docker.cli"), ("info", "docker.daemon"),
+                                 ("buildx", "docker.buildx")):
+            for mode in ("absent", "mutated"):
+                with self.subTest(target=target, mode=mode):
+                    fake = FakeRunner(docker_ok(INFO_ARM))
+
+                    def runner(argv, timeout):
+                        receipt = fake(argv, timeout)
+                        if argv[1] == target:
+                            if mode == "absent":
+                                return None
+                            argv[:] = ["unrelated", "secret-marker"]
+                            receipt.argv = argv
+                        return receipt
+
+                    with tempfile.TemporaryDirectory() as root:
+                        result = run_doctor(runner, "Darwin", "arm64", root=root,
+                                            env_hooks={"path_env": ""})
+                    check = by_id(result, check_id)
+                    self.assertEqual(check["outcome"], "UNKNOWN")
+                    self.assertNotIn("command", check)
+
+    def test_bound_doctor_failures_and_incomplete_receipts_keep_distinct_diagnostics(self):
+        scenarios = (
+            ("--version", CmdResult([], 127, "", "missing", not_found=True), "docker.cli", "UNKNOWN", "not found"),
+            ("info", bad("permission denied"), "docker.daemon", "FAIL", "permission denied"),
+            ("buildx", bad("unknown command"), "docker.buildx", "UNKNOWN", "not found"),
+            ("--version", CmdResult([], 124, "", "timeout", timed_out=True), "docker.cli", "UNKNOWN", "could not be read"),
+            ("info", CmdResult([], 1, "", "permission denied", truncated=True), "docker.daemon", "UNKNOWN", "incomplete"),
+            ("buildx", CmdResult([], 124, "", "timeout", timed_out=True), "docker.buildx", "UNKNOWN", "could not be read"),
+        )
+        for target, replacement, check_id, outcome, summary in scenarios:
+            with self.subTest(target=target, replacement=replacement):
+                fake = FakeRunner(docker_ok(INFO_ARM))
+
+                def runner(argv, timeout):
+                    receipt = fake(argv, timeout)
+                    if argv[1] == target:
+                        replacement.argv = list(argv)
+                        return replacement
+                    return receipt
+
+                with tempfile.TemporaryDirectory() as root:
+                    result = run_doctor(runner, "Darwin", "arm64", root=root, env_hooks={"path_env": ""})
+                check = by_id(result, check_id)
+                self.assertEqual(check["outcome"], outcome)
+                self.assertIn(summary, check["summary"])
+                self.assertIn("command", check)
+                if target == "info":
+                    self.assertTrue(check["command"]["output_omitted"])
+                    self.assertNotIn("stdout", check["command"])
+                    self.assertNotIn("stderr", check["command"])
+
+    def test_not_found_with_successful_stdout_is_contradictory(self):
+        for target, check_id in (("--version", "docker.cli"), ("info", "docker.daemon"),
+                                 ("buildx", "docker.buildx")):
+            with self.subTest(target=target):
+                fake = FakeRunner(docker_ok(INFO_ARM))
+
+                def runner(argv, timeout):
+                    receipt = fake(argv, timeout)
+                    if argv[1] == target:
+                        receipt.returncode = 127
+                        receipt.not_found = True
+                    return receipt
+
+                with tempfile.TemporaryDirectory() as root:
+                    result = run_doctor(runner, "Darwin", "arm64", root=root, env_hooks={"path_env": ""})
+                check = by_id(result, check_id)
+                self.assertEqual(check["outcome"], "UNKNOWN")
+                self.assertNotIn("command", check)
+                self.assertNotIn("not found", check["summary"])
+                if target == "--version":
+                    self.assertEqual(fake.calls, [["docker", "--version"]])
+                if target != "buildx":
+                    self.assertEqual(by_id(result, "arm64.execution")["outcome"], "UNKNOWN")
+
+
 if __name__ == "__main__":
     unittest.main()

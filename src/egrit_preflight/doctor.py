@@ -8,7 +8,7 @@ from . import context as ctx
 from . import host as hostmod
 from . import outcomes as o
 from . import safe
-from .runner import run as default_run
+from .runner import CmdResult, run as default_run
 
 DOCKER_INSTALL = "Install Docker Engine (Linux) or Docker Desktop (macOS): https://docs.docker.com/get-docker/"
 DAEMON_HELP = (
@@ -120,16 +120,32 @@ _BUILDX_VERSION = re.compile(r"(?P<label>github\.com/docker/buildx )?v?" + _VERS
                              + r"(?(label)(?:[ \t][^\r\n]+)?)")
 
 
+def _bound_result(result, argv):
+    """Keep only typed receipts for this exact command; never echo an unrelated receipt."""
+    captured = getattr(result, "argv", None)
+    if (type(captured) not in (list, tuple) or
+            any(type(part) is not str for part in captured) or tuple(captured) != tuple(argv) or
+            type(getattr(result, "returncode", None)) is not int or
+            any(type(getattr(result, field, None)) is not str for field in ("stdout", "stderr")) or
+            any(type(getattr(result, flag, None)) is not bool
+                for flag in ("not_found", "timed_out", "truncated"))):
+        return None
+    if result.not_found and (result.returncode != 127 or result.stdout or result.timed_out or result.truncated):
+        return None
+    return CmdResult(list(argv), result.returncode, result.stdout, result.stderr,
+                     timed_out=result.timed_out, not_found=result.not_found, truncated=result.truncated)
+
+
 def _captured_version(result, pattern):
-    if not _complete_result(result) or not isinstance(result.stdout, str):
+    if not _complete_result(result):
         return None
     match = pattern.fullmatch(result.stdout.strip())
     return match["version"] if match else None
 
 
 def _complete_result(result):
-    return (type(result.returncode) is int and result.returncode == 0
-            and not any(getattr(result, flag, False) for flag in ("not_found", "timed_out", "truncated")))
+    return (result is not None and result.returncode == 0
+            and not (result.not_found or result.timed_out or result.truncated))
 
 
 def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmod.BINFMT_AARCH64, *, local_only=False,
@@ -140,17 +156,20 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     docker = {"cli_version": None, "daemon_version": None, "buildx_version": None,
               "daemon_architecture": None, "daemon_os": None, "docker_desktop": None}
 
-    r = runner(["docker", "--version"], 10)
+    argv = ("docker", "--version")
+    r = _bound_result(runner(list(argv), 10), argv)
     cli_version = _captured_version(r, _DOCKER_VERSION)
     if cli_version is None:
         # An environment without Docker is a limit of the environment, not a fault (#120).
         detail = ("Docker CLI not found: container checks cannot run in this environment."
-                  if r.not_found or r.returncode != 0 else
+                  if r is not None and not (r.timed_out or r.truncated)
+                  and (r.not_found or r.returncode != 0) else
                   "Docker CLI version could not be read: container checks cannot run in this environment.")
         checks.append(o.check("docker.cli", o.UNKNOWN, detail,
                               remediation=DOCKER_INSTALL if env["sudo_may_work"] else
                               "Use a machine where Docker is installed, or ask whoever runs this environment for one.",
-                              command=r.record(), available_when=o.WHEN_DOCKER_CLI))
+                              command=r.record() if r is not None else None,
+                              available_when=o.WHEN_DOCKER_CLI))
         cli_ok = False
     else:
         docker["cli_version"] = cli_version
@@ -160,14 +179,14 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
 
     info = None
     if cli_ok:
-        r = runner(["docker", "info", "--format", "{{json .}}"], 20)
+        argv = ("docker", "info", "--format", "{{json .}}")
+        r = _bound_result(runner(list(argv), 20), argv)
         info = hostmod.parse_docker_info(r.stdout) if _complete_result(r) else None
-        if info is None and (type(r.returncode) is not int or r.returncode == 0
-                             or any(getattr(r, flag, False) for flag in ("not_found", "timed_out", "truncated"))):
+        if info is None and (r is None or r.returncode == 0 or r.not_found or r.timed_out or r.truncated):
             # A missing, incomplete or malformed result is not evidence of daemon unreachability or denial.
             checks.append(o.check("docker.daemon", o.UNKNOWN,
                                   "Docker daemon reachability could not be established: incomplete or malformed "
-                                  "docker info result.", command=r.record(output=False)))
+                                  "docker info result.", command=r.record(output=False) if r is not None else None))
         elif info is None:
             detail = hostmod.first_line(r.stderr) or "no output from 'docker info'"
             denied = "permission denied" in (r.stderr or "").lower()
@@ -200,16 +219,17 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
     if local_only:
         checks.append(o.check("docker.buildx", o.UNKNOWN, "Not checked in local-only mode."))
     elif cli_ok:
-        r = runner(["docker", "buildx", "version"], 10)
+        argv = ("docker", "buildx", "version")
+        r = _bound_result(runner(list(argv), 10), argv)
         buildx_version = _captured_version(r, _BUILDX_VERSION)
         if buildx_version is not None:
             docker["buildx_version"] = buildx_version
             checks.append(o.check("docker.buildx", o.PASS, f"Docker Buildx {docker['buildx_version']}.",
                                   evidence=o.OBSERVED, command=r.record()))
         else:
-            if r.returncode == 0 and not r.not_found:
+            if r is None or r.timed_out or r.truncated or (r.returncode == 0 and not r.not_found):
                 checks.append(o.check("docker.buildx", o.UNKNOWN, "Docker Buildx version could not be read.",
-                                      command=r.record()))
+                                      command=r.record() if r is not None else None))
             else:
                 checks.append(o.check(
                     "docker.buildx", o.UNKNOWN,
