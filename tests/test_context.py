@@ -828,6 +828,41 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(connected, [])
                 self.assertEqual(opened, [root / "dev/nvmap"])
 
+    def test_stat_metadata_requires_defined_file_type_bits(self):
+        for mode in (0, 0o644, 0xFFFF):
+            for peer_mode in (stat.S_IFREG, stat.S_IFSOCK):
+                with self.subTest(mode=mode, peer=peer_mode), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    connected, opened = [], []
+                    modes = {"docker.sock": mode, "containerd.sock": peer_mode,
+                             "nvidia0": mode, "nvmap": stat.S_IFCHR | 0o660}
+
+                    def metadata(path):
+                        if path.name not in modes:
+                            raise FileNotFoundError()
+                        return SimpleNamespace(st_mode=modes[path.name])
+
+                    facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(
+                        stat_path=metadata, connect=connected.append, opener=opened.append,
+                        list_fds=fds({}), own_pid=1))
+                    runtime = facts["container_runtime"]
+                    value = runtime["value"]
+                    self.assertEqual(value["sockets"]["/var/run/docker.sock"],
+                                     "metadata unreadable: invalid file mode")
+                    if peer_mode == stat.S_IFSOCK:
+                        self.assertEqual(runtime["status"], "observed")
+                        self.assertIs(value["daemon_reachable"], True)
+                        self.assertEqual(connected, [root / "run/containerd/containerd.sock"])
+                    else:
+                        self.assertEqual(runtime["status"], "unknown")
+                        self.assertIsNone(value["daemon_reachable"])
+                        self.assertEqual(value["sockets"]["/run/containerd/containerd.sock"], "not a socket")
+                        self.assertEqual(connected, [])
+                    nodes = facts["gpu_device_nodes"]["value"]
+                    self.assertEqual(nodes["/dev/nvidia0"], "metadata unreadable: invalid file mode")
+                    self.assertEqual(nodes["/dev/nvmap"], "openable")
+                    self.assertEqual(opened, [root / "dev/nvmap"])
+
     def test_socket_metadata_gaps_keep_aggregate_unknown_unless_a_peer_connects(self):
         for peer, expected in (("absent", None), ("reachable", True)):
             with self.subTest(peer=peer), tempfile.TemporaryDirectory() as directory:

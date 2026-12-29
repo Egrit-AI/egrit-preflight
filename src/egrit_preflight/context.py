@@ -31,6 +31,10 @@ CAPABILITIES = (
 GPU_DEVICE_NODES = ("/dev/nvhost-ctrl-gpu", "/dev/nvidia0", "/dev/nvidiactl", "/dev/nvmap")
 RUNTIME_BINARIES = ("docker", "dockerd", "containerd")
 RUNTIME_SOCKETS = ("/var/run/docker.sock", "/run/containerd/containerd.sock")
+_FILE_TYPES = frozenset((
+    stat.S_IFBLK, stat.S_IFCHR, stat.S_IFDIR, stat.S_IFIFO, stat.S_IFLNK, stat.S_IFREG, stat.S_IFSOCK,
+    stat.S_IFDOOR, stat.S_IFPORT, stat.S_IFWHT,
+)) - {0}
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 SUDO_TIMEOUT = 5
 SMALL_SHM_BYTES = 512 * 1024 * 1024
@@ -184,7 +188,7 @@ def _stat_mode_observation(path, stat_path):
     except OSError as exc:
         return None, "metadata unreadable: " + safe.as_str(exc.strerror or type(exc).__name__)
     mode = getattr(metadata, "st_mode", None)
-    if type(mode) is not int or mode < 0 or mode > 0xFFFF:
+    if type(mode) is not int or not 0 <= mode <= 0xFFFF or stat.S_IFMT(mode) not in _FILE_TYPES:
         return None, "metadata unreadable: invalid file mode"
     return mode, None
 
