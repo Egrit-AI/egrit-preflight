@@ -61,6 +61,58 @@ class NixCapabilityTests(unittest.TestCase):
         self.assertEqual(value["nix_binary"], fallback)
         self.assertEqual(value["nix_version_state"], "unknown")
 
+    def test_alternate_root_rejects_foreign_nix_presence_receipts(self):
+        with tempfile.TemporaryDirectory() as outside:
+            foreign = Path(outside)
+            binary = foreign / "nix"
+            binary.touch(mode=0o755)
+            store = foreign / "store"
+            store.mkdir()
+            marker = foreign / "NIXOS"
+            marker.touch()
+            (foreign / "current-system").symlink_to("/nix/var/nix/profiles/system-42-link")
+            for name, target in (("usr/local/bin/nix", binary), ("nix/store", store), ("etc/NIXOS", marker),
+                                 ("run", foreign)):
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+            (self.root / "etc/os-release").write_text("ID=ubuntu\n")
+
+            def forbidden(*args, **kwargs):
+                self.fail("alternate-root discovery must not execute Nix")
+
+            value = collect_nix_capability(runner=forbidden, root=self.root)["value"]
+            for name, expected in (("nix_installed", None), ("nix_binary", None), ("nix_store_state", "error"),
+                                   ("nix_version_state", "error")):
+                with self.subTest(name=name):
+                    self.assertEqual(value[name], expected)
+            nixos = value["nixos"]
+            for name, expected in (("etc_nixos_marker", None), ("active_system_state", "error"),
+                                   ("referenced_system_generation", None), ("active_system_path", None)):
+                with self.subTest(name=name):
+                    self.assertEqual(nixos[name], expected)
+
+    def test_alternate_root_retains_contained_nix_metadata(self):
+        self._make_nix_bin("/bin/real-nix")
+        binary = self.root / "usr/local/bin/nix"
+        binary.parent.mkdir(parents=True)
+        binary.symlink_to(self.root / "bin/real-nix")
+        (self.root / "contents/store").mkdir(parents=True)
+        (self.root / "nix").mkdir()
+        (self.root / "nix/store").symlink_to("../contents/store")
+        (self.root / "etc").mkdir()
+        (self.root / "etc/os-release").write_text("ID=nixos\n")
+        (self.root / "contents/marker").touch()
+        (self.root / "etc/NIXOS").symlink_to("../contents/marker")
+        (self.root / "run").symlink_to("contents")
+        (self.root / "contents/current-system").symlink_to("/nix/var/nix/profiles/system-42-link")
+        value = collect_nix_capability(root=self.root)["value"]
+        self.assertIs(value["nix_installed"], True)
+        self.assertEqual(value["nix_binary"], "/usr/local/bin/nix")
+        self.assertEqual(value["nix_store_state"], "observed")
+        self.assertIs(value["nixos"]["etc_nixos_marker"], True)
+        self.assertEqual(value["nixos"]["referenced_system_generation"], 42)
+
     def test_nix_absent_non_nixos(self):
         (self.root / "etc").mkdir()
         (self.root / "etc/os-release").write_text('ID=ubuntu\nPRETTY_NAME="Ubuntu 22.04"\n')

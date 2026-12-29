@@ -17,7 +17,7 @@ import stat
 from pathlib import Path
 
 from . import safe
-from .context import container_markers
+from .context import _rooted_observation_path, container_markers
 from .nix_cache import inspect_cache_configuration
 from .runner import run
 
@@ -127,8 +127,8 @@ def _find_nix_binary(root, path_env=None):
         if candidate in seen:
             continue
         seen.add(candidate)
-        target = _under(root, candidate)
         try:
+            target = _rooted_observation_path(root, _under(root, candidate))
             if stat.S_ISREG(target.stat().st_mode):
                 if os.access(target, os.X_OK):
                     return candidate, "observed"
@@ -215,7 +215,7 @@ def _detect_nixos(root):
     etc_nixos_exists = None
     etc_nixos_err = None
     try:
-        _under(root, "/etc/NIXOS").stat()
+        _rooted_observation_path(root, _under(root, "/etc/NIXOS")).stat()
         etc_nixos_exists = True
     except (FileNotFoundError, NotADirectoryError):
         etc_nixos_exists = False
@@ -230,6 +230,9 @@ def _detect_nixos(root):
     current_system_state = "missing"
     current_sys_path = _under(root, "/run/current-system")
     try:
+        # Read the local link text without following its leaf target. The
+        # parent directory itself must belong to the inspected root.
+        current_sys_path = _rooted_observation_path(root, current_sys_path.parent) / current_sys_path.name
         mode = current_sys_path.lstat().st_mode
         if stat.S_ISLNK(mode):
             # The target may contain a hostname or a private mount path.
@@ -730,7 +733,8 @@ def collect_nix_capability(runner=run, root=Path("/"), path_env=None, flake_lock
 
     store_state = "missing"
     try:
-        if stat.S_ISDIR(_under(root, "/nix/store").stat().st_mode):
+        store_path = _rooted_observation_path(root, _under(root, "/nix/store"))
+        if stat.S_ISDIR(store_path.stat().st_mode):
             store_state = "observed"
     except (FileNotFoundError, NotADirectoryError):
         pass
