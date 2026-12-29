@@ -483,6 +483,48 @@ class ContextTests(unittest.TestCase):
         caps.append("CAP_63")
         self.assertIn("Privileged operations: limited to", "\n".join(summary({"capabilities": {"value": caps}})))
 
+    def test_python_wheels_observation_is_bounded_to_its_sources(self):
+        for source, expected, status in (("contained", True, "observed"), ("missing", False, "observed"),
+                                         ("external", None, "unknown"), ("bundled", True, "observed")):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory)
+                root = workspace / "target"
+                root.mkdir()
+                bundled = workspace / "interpreter/ensurepip"
+                wheels = root / "usr/share/python-wheels"
+                if source == "contained":
+                    plant(root, {"usr/share/python-wheels/pip-1-py3-none-any.whl": ""})
+                if source in ("external", "bundled"):
+                    external = workspace / "foreign"
+                    plant(external, {"pip-1-py3-none-any.whl": ""})
+                    wheels.parent.mkdir(parents=True)
+                    wheels.symlink_to(external, target_is_directory=True)
+                if source == "bundled":
+                    plant(bundled, {"_bundled/pip-1-py3-none-any.whl": ""})
+
+                def find_spec(name):
+                    if name == "ensurepip":
+                        return SimpleNamespace(origin=str(bundled / "__init__.py"))
+                    return object() if name == "venv" else None
+
+                enumerated = []
+                iterdir = Path.iterdir
+
+                def record_iterdir(path):
+                    enumerated.append(path)
+                    return iterdir(path)
+
+                with patch.object(Path, "iterdir", record_iterdir):
+                    facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(find_spec=find_spec))
+                fact = facts["python_environments"]
+                self.assertEqual(fact["value"], {"venv": True, "ensurepip": expected, "pip": False})
+                self.assertEqual(fact["status"], status)
+                if source == "external":
+                    self.assertNotIn(wheels, enumerated)
+                    self.assertIn("/usr/share/python-wheels", fact["reason"])
+                    self.assertNotIn(str(workspace), fact["reason"])
+                    self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
+
     def test_host_like_case(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

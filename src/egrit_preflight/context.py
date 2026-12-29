@@ -123,6 +123,7 @@ def _python_environments(root, find_spec):
 
     venv, pip = present("venv"), present("pip")
     ensurepip = False
+    gaps = []
     if present("ensurepip"):
         # Debian and Ubuntu ship the module but remove the wheels it installs from, unless python3-venv is present.
         try:
@@ -130,14 +131,25 @@ def _python_environments(root, find_spec):
             origin = Path(spec.origin).parent if spec and spec.origin else None
         except (ImportError, ValueError):
             origin = None
-        wheels = []
-        for directory in ([origin / "_bundled"] if origin else []) + [_under(root, "/usr/share/python-wheels")]:
+        def contains_pip_wheel(directory):
+            return any(path.name.startswith("pip-") and path.suffix == ".whl" for path in directory.iterdir())
+
+        if origin is not None:
             try:
-                wheels += [p for p in directory.iterdir() if p.name.startswith("pip-") and p.suffix == ".whl"]
+                ensurepip = contains_pip_wheel(origin / "_bundled")
             except OSError:
                 pass
-        ensurepip = bool(wheels)
-    return {"venv": venv, "ensurepip": ensurepip, "pip": pip}
+        if not ensurepip:
+            wheel_path = "/usr/share/python-wheels"
+            try:
+                directory = _rooted_observation_path(root, _under(root, wheel_path))
+                ensurepip = contains_pip_wheel(directory)
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            except OSError as exc:
+                ensurepip = None
+                gaps.append(f"{wheel_path} {_why(exc)}")
+    return {"venv": venv, "ensurepip": ensurepip, "pip": pip}, gaps
 
 
 def _stat_observation(path, stat_path):
@@ -664,8 +676,11 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     else:
         facts["admin_without_password"] = _fact(None, "sudo -n true (not run)", NOT_CHECKED_SUDO)
 
-    facts["python_environments"] = _fact(_python_environments(root, find_spec),
-                                         "this Python's module search path (venv, ensurepip, pip); nothing run")
+    python_environments, python_gaps = _python_environments(root, find_spec)
+    facts["python_environments"] = _partial_fact(
+        python_environments, python_gaps,
+        "this Python's module search path (venv, ensurepip, pip) and the target's distribution wheels; nothing run",
+        "Python environment availability not established")
     runtime = _container_runtime(root, path_env, connect, stat_path)
     gaps = [f"{name} PATH lookup incomplete" for name in RUNTIME_BINARIES if runtime[name] is None]
     facts["container_runtime"] = _partial_fact(runtime, gaps,
@@ -757,6 +772,10 @@ def summary(facts):
         add("ok", "Install Python packages: venv and pip are available in this Python")
     elif can_venv:
         add("ok", "Install Python packages: venv with ensurepip is available (pip only inside a new venv)")
+    elif py.get("venv") and py.get("ensurepip") is None:
+        pip_status = "pip is available" if py.get("pip") else "pip is unavailable"
+        add("ok" if py.get("pip") else "!", f"Install Python packages: {pip_status}, "
+                                            "venv with ensurepip availability is unknown")
     elif py.get("pip"):
         add("ok", "Install Python packages: pip is available, venv with ensurepip is not")
     else:
