@@ -168,7 +168,11 @@ def _container_runtime(root, path_env, connect, stat_path):
 def _gpu_device_nodes(root, opener, stat_path):
     nodes = {}
     for path in GPU_DEVICE_NODES:
-        target = _under(root, path)
+        try:
+            target = _rooted_observation_path(root, _under(root, path))
+        except safe.OutsideRootError:
+            nodes[path] = "metadata unreadable: OutsideRootError"
+            continue
         meta, reason = _stat_observation(target, stat_path)
         if reason is not None:
             nodes[path] = reason
@@ -381,8 +385,8 @@ def _pairs_state(pairs, read):
     return None, gaps
 
 
-def _rooted_sys_path(root, path):
-    """Validate resolved paths before sysfs reads or enumeration; keep normal live sysfs links."""
+def _rooted_observation_path(root, path):
+    """Validate resolved paths before reads, metadata or enumeration; keep normal live sysfs links."""
     if Path(root) == Path("/"):
         return path
     return Path(safe.resolve_inside(root, str(Path(path).relative_to(root))))
@@ -391,7 +395,7 @@ def _rooted_sys_path(root, path):
 def _sys_entries(root, directory):
     # Enumerate only after validating the directory's resolved target; retain lexical entry paths
     # (relative to the inspected root) for validation of each subsequent receipt.
-    _rooted_sys_path(root, directory)
+    _rooted_observation_path(root, directory)
     return directory.iterdir()
 
 
@@ -426,7 +430,7 @@ def _clocks_locked(root, read):
     original_read = read
 
     def read(path):
-        return original_read(_rooted_sys_path(root, path))
+        return original_read(_rooted_observation_path(root, path))
 
     try:
         pairs, core_gaps = _cpu_pairs(root, read)
@@ -540,7 +544,7 @@ def _throttling(root, read):
     original_read = read
 
     def read(path):
-        return original_read(_rooted_sys_path(root, path))
+        return original_read(_rooted_observation_path(root, path))
 
     try:
         zones = sorted(p for p in _sys_entries(root, _under(root, THERMAL_SYSFS))
@@ -593,7 +597,7 @@ def _gpu_other_users(root, own_pid, list_fds):
         try:
             # Validate the directory, not the fd link targets: their raw spelling is
             # the observation, and must never be dereferenced as an input file.
-            _rooted_sys_path(root, pid_dir / "fd")
+            _rooted_observation_path(root, pid_dir / "fd")
             targets = list_fds(pid_dir)
         except (FileNotFoundError, ProcessLookupError):
             continue  # the process ended while being read

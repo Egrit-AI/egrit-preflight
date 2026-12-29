@@ -438,6 +438,57 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(attempted, [root / "dev/nvhost-ctrl-gpu"])
         self.assertEqual(nodes["/dev/nvhost-ctrl-gpu"], "openable")
 
+    def test_gpu_node_receipts_validate_root_before_metadata_or_open(self):
+        for source in ("dev", "dev/nvidia0"):
+            for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                with self.subTest(source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    plant(root, {"dev/nvidia0": "fixture", "dev/nvmap": "fixture"})
+                    receipt = root / source
+                    target = (root if kind == "contained" else base) / "receipt"
+                    receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                    receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                       if kind == "escape_relative" else target)
+                    reads, opens = [], []
+                    def metadata(path):
+                        reads.append(Path(path).resolve())
+                        path.stat()
+                        return SimpleNamespace(st_mode=stat.S_IFCHR)
+                    def opener(path):
+                        opens.append(Path(path).resolve())
+                    nodes = context._gpu_device_nodes(root, opener, metadata)
+                    if kind == "contained":
+                        self.assertEqual(nodes["/dev/nvidia0"], "openable")
+                        self.assertEqual(nodes["/dev/nvmap"], "openable")
+                        self.assertEqual(len(opens), 2)
+                    else:
+                        self.assertIn("OutsideRootError", nodes["/dev/nvidia0"])
+                        if source == "dev":
+                            self.assertFalse(opens)
+                            self.assertFalse(reads)
+                        else:
+                            self.assertEqual(nodes["/dev/nvmap"], "openable")
+                            self.assertEqual(opens, [root / "dev/nvmap"])
+                        self.assertFalse(any(path == target or target in path.parents for path in reads + opens))
+
+    def test_context_inventory_keeps_contained_gpu_node_but_not_escaped_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            plant(root, {"dev/nvmap": "fixture"})
+            outside = base / "foreign"
+            outside.touch()
+            (root / "dev/nvidia0").symlink_to(outside)
+            opened = []
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(
+                opener=opened.append, connect=lambda path: self.fail("unexpected connect"),
+                list_fds=fds({}), own_pid=1))
+            nodes = facts["gpu_device_nodes"]["value"]
+            self.assertEqual(nodes["/dev/nvmap"], "openable")
+            self.assertIn("OutsideRootError", nodes["/dev/nvidia0"])
+            self.assertEqual(opened, [root / "dev/nvmap"])
+
     def test_socket_metadata_separates_absence_from_failed_inspection(self):
         root = Path("/staged")
         attempted = []

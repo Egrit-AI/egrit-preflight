@@ -275,6 +275,27 @@ class DoctorEnvironmentTests(unittest.TestCase):
             clone.symlink_to(base / "absent")
             self.assertEqual(doctor_in(root, NO_DOCKER)["environment"]["user_namespaces"], "not allowed")
 
+    def test_refused_gpu_node_does_not_qualify_gpu_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            root.mkdir()
+            node = root / "dev/nvidia0"
+            node.parent.mkdir()
+            outside = base / "foreign"
+            outside.touch()
+            node.symlink_to(outside)
+            inspected, opened = [], []
+            def metadata(path):
+                inspected.append(Path(path).resolve())
+                path.stat()
+                return SimpleNamespace(st_mode=0o020644)
+            env = doctor.environment(root, path_env="/usr/bin", opener=opened.append, stat_path=metadata)
+            self.assertEqual(env["gpu_device_nodes_openable"], [])
+            self.assertNotIn(outside, inspected)
+            self.assertEqual(opened, [])
+            self.assertNotIn("gpu-probe", doctor.usable_here(env, True, True)["available"])
+
     def test_non_jetson_arm64_host(self):
         with Root() as root:
             r = doctor_in(root, NO_DOCKER)
