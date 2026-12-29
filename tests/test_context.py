@@ -928,6 +928,39 @@ class BoardStateTests(unittest.TestCase):
             if "exclusive" in line and "Not visible from here" not in line:
                 self.assertIn("not establish exclusive", line)
 
+    def test_gpu_holder_receipts_never_list_outside_inspected_root(self):
+        for source in ("proc", "proc/200", "proc/200/fd"):
+            for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                with self.subTest(source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    for pid, target in (("200", "/dev/nvidia0"), ("201", "/dev/nvhost-ctrl-gpu"),
+                                        ("202", "/dev/null"), ("1", "/dev/nvidia0")):
+                        fd = root / "proc" / pid / "fd"
+                        fd.mkdir(parents=True)
+                        (fd / "3").symlink_to(target)
+                    receipt = root / source
+                    target = (root if kind == "contained" else base) / "receipt"
+                    receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                    receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                       if kind == "escape_relative" else target)
+                    accesses = []
+                    native = os.listdir
+                    def list_dir(path):
+                        accesses.append(Path(path).resolve())
+                        return native(path)
+                    with patch.object(os, "listdir", list_dir):
+                        value, reason = context._gpu_other_users(root, 1, context._list_fds)
+                    if kind == "contained":
+                        self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 0}, None))
+                    elif source == "proc":
+                        self.assertIsNone(value)
+                        self.assertIn("OutsideRootError", reason)
+                    else:
+                        self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 1}, None))
+                    if kind.startswith("escape"):
+                        self.assertFalse(any(path == target or target in path.parents for path in accesses))
+
     def test_default_fd_reader_follows_planted_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

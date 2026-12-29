@@ -581,7 +581,7 @@ def _list_fds(pid_dir):
 def _gpu_other_users(root, own_pid, list_fds):
     """Other processes visible to this user that hold a GPU device node open. Counts only; no pid or name kept."""
     try:
-        pids = [p for p in _under(root, "/proc").iterdir() if p.name.isdigit()]
+        pids = [p for p in _sys_entries(root, _under(root, "/proc")) if p.name.isdigit()]
     except OSError as exc:
         return None, _why(exc)
     if len(pids) > MAX_PROCESSES:
@@ -591,6 +591,9 @@ def _gpu_other_users(root, own_pid, list_fds):
         if pid_dir.name == str(own_pid):
             continue
         try:
+            # Validate the directory, not the fd link targets: their raw spelling is
+            # the observation, and must never be dereferenced as an input file.
+            _rooted_sys_path(root, pid_dir / "fd")
             targets = list_fds(pid_dir)
         except (FileNotFoundError, ProcessLookupError):
             continue  # the process ended while being read
