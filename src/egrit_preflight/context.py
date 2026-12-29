@@ -146,17 +146,22 @@ def _python_environments(root, find_spec):
     venv, pip = present("venv"), present("pip")
     ensurepip = False
     gaps = []
-    if present("ensurepip"):
+    try:
+        spec = find_spec("ensurepip")
+    except (ImportError, ValueError, OSError):
+        spec = None
+        ensurepip = None
+        gaps.append("ensurepip module lookup unavailable")
+    if spec is not None:
         # Debian and Ubuntu ship the module but remove the wheels it installs from, unless python3-venv is present.
-        try:
-            spec = find_spec("ensurepip")
-            origin = Path(spec.origin).parent if spec and spec.origin else None
-        except (ImportError, ValueError):
-            origin = None
-        if origin is not None:
-            ensurepip, gap = _pip_wheel_observation(origin, origin / "_bundled")
+        origin = getattr(spec, "origin", None)
+        if isinstance(origin, str) and "\0" not in origin and Path(origin).is_absolute():
+            bundled_root = Path(origin).parent
+            ensurepip, gap = _pip_wheel_observation(bundled_root, bundled_root / "_bundled")
             if gap:
                 gaps.append(f"interpreter bundled wheels {gap}")
+        else:
+            gaps.append("interpreter bundled wheel origin unavailable")
         if not ensurepip:
             wheel_path = "/usr/share/python-wheels"
             ensurepip, gap = _pip_wheel_observation(root, _under(root, wheel_path))

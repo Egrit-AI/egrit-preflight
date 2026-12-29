@@ -573,6 +573,41 @@ class ContextTests(unittest.TestCase):
                     self.assertNotIn(str(workspace), fact["reason"])
                     self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
 
+    def test_ensurepip_only_uses_one_specification_lookup_and_distinguishes_refusal(self):
+        for mode, expected in (("missing", False), ("import-refused", None), ("origin-error", None),
+                               ("permission-refused", None), ("virtual-origin", None),
+                               ("one-observed-origin", True), ("virtual-with-target-wheel", True)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                if mode in ("one-observed-origin", "virtual-with-target-wheel"):
+                    plant(root, {"usr/share/python-wheels/pip-1-py3-none-any.whl": ""})
+                calls = []
+
+                def find_spec(name):
+                    if name != "ensurepip":
+                        return object() if name == "venv" else None
+                    calls.append(name)
+                    if mode == "missing":
+                        return None
+                    if mode == "import-refused":
+                        raise ImportError("private fixture path")
+                    if mode == "origin-error":
+                        raise ValueError("private fixture path")
+                    if mode == "permission-refused":
+                        raise PermissionError("private fixture path")
+                    if mode.startswith("virtual"):
+                        return SimpleNamespace(origin="frozen")
+                    return SimpleNamespace(origin=str(root / "ensurepip/__init__.py"))
+
+                facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(find_spec=find_spec))
+                fact = facts["python_environments"]
+                self.assertEqual(fact["value"], {"venv": True, "ensurepip": expected, "pip": False})
+                self.assertEqual(fact["status"], "unknown" if expected is None else "observed")
+                self.assertEqual(calls, ["ensurepip"])
+                if expected is None:
+                    self.assertNotIn("private fixture path", fact["reason"])
+                    self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
+
     def test_host_like_case(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
