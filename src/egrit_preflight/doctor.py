@@ -83,7 +83,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
                                        identity=True)
     except OSError:
         model = None
-    markers = [m for m in ctx.CONTAINER_MARKERS if (root / m).exists()]
+    markers, markers_complete = ctx.container_markers(root)
     status_refused = False
     try:
         status = ctx.read_process_status(root).decode("utf-8", "replace")
@@ -101,13 +101,13 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
         "board": model or None,
         "jetson_linux": l4t_release(release),
         "release_file_readable": release is not None,
-        "container": bool(markers),
+        "container": bool(markers) if markers or markers_complete else None,
         "gpu_device_nodes_openable": sorted(p for p, v in nodes.items() if v == "openable"),
         "runtimes_on_path": [name for name in ("docker",) + OTHER_RUNTIMES
                              if ctx._find_binary(root, name, path_env)],
         "user_namespaces": _user_namespaces(root),
         # sudo advice only where sudo could work: on PATH, outside a container, without no_new_privs.
-        "sudo_may_work": sudo and not markers and not no_new_privs and not status_refused,
+        "sudo_may_work": sudo and markers_complete and not markers and not no_new_privs and not status_refused,
         "docker_socket_present": _default_docker_socket_present(root),
     }
 

@@ -25,6 +25,7 @@ from .runner import run
 from . import outcomes as o
 
 RELEASE_FILE = "/etc/nv_tegra_release"
+CONTAINER_MARKERS = (".dockerenv", "run/.containerenv")
 # Disk filesystems a device's own root partition can carry. Overlay, tmpfs and other pseudo filesystems never qualify.
 BLOCK_FILESYSTEMS = ("ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs")
 PARTIAL_SCOPE = ("Partial: only Jetson Linux was read, from a host file bind-mounted read-only from a block device into "
@@ -159,14 +160,32 @@ def _partial(arch, l4t, release, evidence, now):
                             "scope": PARTIAL_SCOPE + SCOPE}}
 
 
+def container_markers(root):
+    """Return positively observed markers and whether every lookup was conclusive."""
+    root = Path(root)
+    found = []
+    complete = True
+    for marker in CONTAINER_MARKERS:
+        try:
+            path = root / marker if root == Path("/") else Path(safe.resolve_inside(root, marker))
+            path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            complete = False
+        else:
+            found.append(marker)
+    return found, complete
+
+
 def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=None):
     """The observed target record, or Refused with every reason. Reads files under `root` and one package query."""
     reasons, sources = [], []
-    in_container = False
-    for marker in (".dockerenv", "run/.containerenv"):
-        if (root / marker).exists():
-            in_container = True
-            reasons.append(f"a container marker (/{marker}) is present: these files need not be the device's")
+    markers, complete = container_markers(root)
+    for marker in markers:
+        reasons.append(f"a container marker (/{marker}) is present: these files need not be the device's")
+    if not markers and not complete:
+        reasons.append("container markers could not be fully checked: the device's file scope is not established")
     arch = machine() or None
     if arch != "aarch64":
         reasons.append(f"the architecture is {arch or 'unknown'}, not aarch64")
@@ -210,7 +229,7 @@ def observe_device(runner=run, root=Path("/"), machine=platform.machine, now=Non
             model = model_text
 
     if reasons:
-        if in_container and arch == "aarch64" and l4t is not None:
+        if markers and arch == "aarch64" and l4t is not None:
             evidence = mount_evidence(root)
             if evidence and evidence["release_file"]:
                 return _partial(arch, l4t, release, evidence, now)

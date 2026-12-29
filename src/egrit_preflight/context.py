@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import safe
-from .observe import mount_evidence
+from .observe import CONTAINER_MARKERS, container_markers, mount_evidence
 from .runner import run
 
 # Linux capability numbers to names (linux/capability.h). Bits beyond this list are reported by number.
@@ -28,7 +28,6 @@ CAPABILITIES = (
     "CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE", "CAP_MAC_ADMIN", "CAP_SYSLOG", "CAP_WAKE_ALARM",
     "CAP_BLOCK_SUSPEND", "CAP_AUDIT_READ", "CAP_PERFMON", "CAP_BPF", "CAP_CHECKPOINT_RESTORE",
 )
-CONTAINER_MARKERS = (".dockerenv", "run/.containerenv")
 GPU_DEVICE_NODES = ("/dev/nvhost-ctrl-gpu", "/dev/nvidia0", "/dev/nvidiactl", "/dev/nvmap")
 RUNTIME_BINARIES = ("docker", "dockerd", "containerd")
 RUNTIME_SOCKETS = ("/var/run/docker.sock", "/run/containerd/containerd.sock")
@@ -620,22 +619,6 @@ def _default_getrlimit():
     except ImportError:
         return None
     return resource.getrlimit
-
-
-def container_markers(root):
-    """Return positively observed markers and whether every lookup was conclusive."""
-    found = []
-    complete = True
-    for marker in CONTAINER_MARKERS:
-        try:
-            _under(root, marker).stat()
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except OSError:
-            complete = False
-        else:
-            found.append(marker)
-    return found, complete
 
 
 def read_process_status(root):

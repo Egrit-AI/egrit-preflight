@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from egrit_preflight import cli
+from egrit_preflight import carrier, cli, context, envid
 from egrit_preflight.image import load_target_detail
 from egrit_preflight.observe import Refused, observe_device
 from egrit_preflight.device import inspect_device
@@ -270,6 +270,49 @@ class ObserveTests(unittest.TestCase):
                 with self.assertRaises(Refused) as caught:
                     self.observe(planted(d, extra=(marker,)))
                 self.assertTrue(any("container marker" in r for r in caught.exception.reasons))
+
+    def test_alternate_root_container_marker_paths_control_evidence_scope(self):
+        for case in ("no_marker", "contained", "foreign", "missing_foreign", "foreign_parent", "mixed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
+                base = Path(d)
+                root = planted(base / "root")
+                (root / "usr/bin").mkdir(parents=True)
+                sudo = root / "usr/bin/sudo"
+                sudo.write_text("")
+                sudo.chmod(0o755)
+                outside = base / "marker"
+                if case != "missing_foreign":
+                    outside.touch()
+                if case == "contained":
+                    (root / "receipt").touch()
+                    (root / ".dockerenv").symlink_to("receipt")
+                elif case in ("foreign", "missing_foreign", "mixed"):
+                    (root / ".dockerenv").symlink_to(outside)
+                    if case == "mixed":
+                        (root / "run").mkdir()
+                        (root / "run/.containerenv").touch()
+                elif case == "foreign_parent":
+                    (base / ".containerenv").touch()
+                    (root / "run").symlink_to(base)
+
+                positive = case in ("contained", "mixed")
+                complete = case in ("no_marker", "contained")
+                expected_markers = {"contained": [".dockerenv"], "mixed": ["run/.containerenv"]}.get(case, [])
+                markers = context.container_markers(root)
+                self.assertEqual(markers, (expected_markers, complete))
+                visible = environment(root, path_env="/usr/bin")
+                self.assertIs(visible["container"], True if positive else False if complete else None)
+                self.assertIs(visible["sudo_may_work"], case == "no_marker")
+                identity = envid.environment(root, hostname="fixture", clock_ticks=100)
+                self.assertEqual(identity["kind"], "container" if positive else "host" if complete else "unknown")
+                carrier_scope = carrier.collect_carrier_discovery(root)["scope"]
+                self.assertEqual(carrier_scope, "container" if positive else "host-or-unestablished")
+                if case == "no_marker":
+                    self.assertEqual(self.observe(root)["status"], "observed")
+                else:
+                    expected = "marker .* is present" if positive else "could not be fully checked"
+                    with self.assertRaisesRegex(Refused, expected):
+                        self.observe(root)
 
     def test_image_target_reads_the_record_and_the_cli_refuses_plainly(self):
         # Prevents an observed record that image --target cannot read, or a refusal that exits 0.
