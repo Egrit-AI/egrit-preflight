@@ -1544,6 +1544,27 @@ class BoardStateTests(unittest.TestCase):
             value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
 
+    def test_vanished_or_unreadable_fd_does_not_hide_a_confirmed_gpu_holder(self):
+        for failure in (FileNotFoundError, PermissionError):
+            for valid_target, expected in (("/dev/nvidia0", (1, 0)), ("/dev/null", (0, 1))):
+                with self.subTest(failure=failure, valid_target=valid_target), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    fd = root / "proc/200/fd"
+                    fd.mkdir(parents=True)
+                    (fd / "3").symlink_to("/dev/null")
+                    (fd / "4").symlink_to(valid_target)
+                    native = os.readlink
+
+                    def readlink(path):
+                        if Path(path) == fd / "3":
+                            raise failure()
+                        return native(path)
+
+                    with patch.object(os, "readlink", readlink):
+                        value, reason = context._gpu_other_users(root, 1, context._list_fds)
+                    self.assertIsNone(reason)
+                    self.assertEqual((value["holding_gpu_nodes"], value["processes_not_inspected"]), expected)
+
     def test_no_frequency_or_temperature_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

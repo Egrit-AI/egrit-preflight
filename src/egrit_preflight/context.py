@@ -655,7 +655,14 @@ def _throttling(root, read):
 
 def _list_fds(pid_dir):
     fd_dir = pid_dir / "fd"
-    return [os.readlink(fd_dir / name) for name in os.listdir(fd_dir)]
+    targets = []
+    for name in os.listdir(fd_dir):
+        try:
+            targets.append(os.readlink(fd_dir / name))
+        except OSError:
+            # Losing one descriptor's observation does not discard valid peers.
+            targets.append(None)
+    return targets
 
 
 def _gpu_other_users(root, own_pid, list_fds):
@@ -680,8 +687,10 @@ def _gpu_other_users(root, own_pid, list_fds):
         except OSError:
             not_inspected += 1
             continue
-        if any(GPU_HOLDER_NODES.fullmatch(t) for t in targets):
+        if any(t is not None and GPU_HOLDER_NODES.fullmatch(t) for t in targets):
             holding += 1
+        elif None in targets:
+            not_inspected += 1
     return {"holding_gpu_nodes": holding, "processes_not_inspected": not_inspected}, None
 
 
