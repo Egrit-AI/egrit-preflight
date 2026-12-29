@@ -9,6 +9,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import safe
+from .context import _rooted_observation_path
 from .observe import container_markers
 
 # Known NVIDIA reference carriers (carrier board IDs, distinct from module IDs like p3767/p3701)
@@ -39,6 +40,7 @@ def _read_bytes(root: Path, rel_path: str, limit: int = 4096):
     try:
         if rel_path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
             return safe.read_model_bytes(root, rel_path, limit=limit), None
+        _rooted_observation_path(root, target)
         return safe.read_small_file(target, limit=limit), None
     except PermissionError:
         return None, "permission denied"
@@ -141,6 +143,7 @@ def _discover_eeproms(root, entries):
         # Device directories may be sysfs aliases, but an attribute must
         # itself be a regular file, not a symlink to unrelated metadata.
         try:
+            _rooted_observation_path(root, dev)
             if not stat.S_ISREG(eeprom_path.lstat().st_mode):
                 continue
         except OSError:
@@ -256,6 +259,7 @@ def _discover_dt_node_statuses(root, entries):
     nodes = []
     for entry in entries:
         try:
+            _rooted_observation_path(root, entry)
             if not entry.is_dir():
                 continue
         except OSError:
@@ -289,12 +293,13 @@ def _scan_directory(root, source, reader, scope):
     reason = None
     values = []
     try:
-        with os.scandir(root / source.lstrip("/")) as listing:
+        directory = root / source.lstrip("/")
+        checked = _rooted_observation_path(root, directory)
+        with os.scandir(checked) as listing:
             names = [entry.name for entry in islice(listing, _ENTRY_LIMIT + 1)]
         if len(names) > _ENTRY_LIMIT:
             reason = "directory entry limit exceeded"
         else:
-            directory = root / source.lstrip("/")
             values = reader(root, [directory / name for name in sorted(names)])
             count = len(names)
     except PermissionError:

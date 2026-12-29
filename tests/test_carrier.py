@@ -238,6 +238,76 @@ class CarrierDiscoveryTests(unittest.TestCase):
                 self.assertEqual(status["status"], "unknown")
                 self.assertEqual(status["reason"], "directory entry limit exceeded")
 
+    def test_carrier_directory_receipts_stay_inside_alternate_root(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as foreign:
+            root = Path(tmp)
+            external = Path(foreign)
+            for name, rel, entry in (
+                ("storage", "sys/block", "nvme0n1"),
+                ("video", "sys/class/video4linux", "video0"),
+                ("usb", "sys/bus/usb/devices", "1-1/idVendor"),
+            ):
+                with self.subTest(name=name):
+                    source = root / rel
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    _write(external, f"{name}/{entry}", "046d")
+                    source.symlink_to(external / name, target_is_directory=True)
+                    record = collect_carrier_discovery(root)
+                    self.assertEqual(record["peripherals"][name], [])
+                    self.assertEqual(record["enumeration"][name]["status"], "unknown")
+                    self.assertIsNone(record["enumeration"][name]["value"])
+                    source.unlink()
+
+    def test_carrier_active_attribute_lookups_stay_inside_alternate_root(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as foreign:
+            root = Path(tmp)
+            external = Path(foreign)
+            for rel, entry, attr, payload in (
+                ("sys/class/net", "eth0", "operstate", "up"),
+                ("sys/bus/i2c/devices", "0-0057", "eeprom", "opaque"),
+                ("proc/device-tree", "pcie@1", "status", "okay"),
+            ):
+                directory = root / rel
+                directory.mkdir(parents=True)
+                _write(external, f"{entry}/{attr}", payload)
+                (directory / entry).symlink_to(external / entry, target_is_directory=True)
+
+            result = collect_carrier_discovery(root)
+            for expected, actual in (
+                ([], result["eeproms"]),
+                ([{"name": "eth0", "operstate": None}], result["peripherals"]["network"]),
+                ([], result["device_tree"]["node_statuses"]),
+            ):
+                with self.subTest(actual=actual):
+                    self.assertEqual(actual, expected)
+            self.assertEqual(result["enumeration"]["network"]["value"], 1)
+            self.assertNotIn(str(external), json.dumps(result))
+
+    def test_carrier_admits_contained_aliases_without_reading_eeprom_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "fixtures/network/operstate", "up")
+            _write(root, "fixtures/i2c/eeprom", "opaque")
+            _write(root, "fixtures/node/status", "okay")
+            (root / "fixtures/video/video0").mkdir(parents=True)
+            for rel, fixture in (
+                ("sys/class/net/eth0", "network"),
+                ("sys/bus/i2c/devices/0-0057", "i2c"),
+                ("proc/device-tree/pcie@1", "node"),
+                ("sys/class/video4linux", "video"),
+            ):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(root / "fixtures" / fixture, target_is_directory=True)
+
+            result = collect_carrier_discovery(root)
+            self.assertEqual(result["peripherals"]["network"], [{"name": "eth0", "operstate": "up"}])
+            self.assertEqual(result["eeproms"], [{
+                "path": "/sys/bus/i2c/devices/0-0057/eeprom", "status": "observed", "presence_only": True,
+            }])
+            self.assertEqual(result["device_tree"]["node_statuses"], [{"node": "pcie@1", "status": "okay"}])
+            self.assertEqual(result["peripherals"]["video"], [{"device": "video0"}])
+
     def test_carrier_output_omits_site_specific_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
