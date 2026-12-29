@@ -552,6 +552,62 @@ class ContextTests(unittest.TestCase):
                             self.assertEqual(connects, [root / other.lstrip("/")])
                             self.assertFalse(any(path == target or target in path.parents for path in reads + connects))
 
+    def test_peripheral_enumeration_stays_inside_alternate_root(self):
+        usb = "sys/bus/usb/devices"
+        for source in ("dev", usb, usb + "/1-1", usb + "/1-1/idVendor"):
+            for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                with self.subTest(source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    plant(root, {"dev/video0": "fixture", "dev/video2": "fixture", "dev/notvideo": "",
+                                 usb + "/1-1/idVendor": "abcd", usb + "/1-2/idVendor": "1234",
+                                 usb + "/interface/other": ""})
+                    receipt = root / source
+                    target = (root if kind == "contained" else base) / "receipt"
+                    receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                    receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                       if kind == "escape_relative" else target)
+                    listed, inspected = [], []
+                    original_list = Path.iterdir
+                    original_exists = Path.exists
+                    def listing(path):
+                        listed.append(path.resolve())
+                        return original_list(path)
+                    def exists(path):
+                        inspected.append(path.resolve())
+                        return original_exists(path)
+                    with patch.object(Path, "iterdir", listing), patch.object(Path, "exists", exists):
+                        cameras = context._cameras(root)
+                        usb_count = context._usb_devices(root)
+                    expected_cameras = None if source == "dev" and kind != "contained" else ["/dev/video0", "/dev/video2"]
+                    expected_usb = None if source != "dev" and kind != "contained" else 2
+                    self.assertEqual(cameras, expected_cameras)
+                    self.assertEqual(usb_count, expected_usb)
+                    if kind.startswith("escape"):
+                        self.assertFalse(any(path == target or target in path.parents for path in listed + inspected))
+
+    def test_camera_names_only_do_not_follow_device_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            (root / "dev").mkdir(parents=True)
+            (root / "dev/video7").symlink_to(base / "unreadable")
+            with patch.object(Path, "exists", side_effect=AssertionError("camera target inspected")):
+                self.assertEqual(context._cameras(root), ["/dev/video7"])
+
+    def test_inventory_peripheral_refusal_is_unknown_not_zero(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            plant(root, {"dev/video0": "fixture", "sys/bus/usb/devices/1-1/idVendor": "abcd"})
+            source = root / "sys/bus/usb/devices/1-1/idVendor"
+            outside = base / "foreign"
+            source.rename(outside)
+            source.symlink_to(outside)
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+            self.assertEqual(facts["cameras"]["value"], ["/dev/video0"])
+            self.assertEqual((facts["usb_devices"]["value"], facts["usb_devices"]["status"]), (None, "unknown"))
+
     def test_unopenable_nodes_and_unreadable_sources(self):
         def refuse(path):
             raise PermissionError(13, "Permission denied")

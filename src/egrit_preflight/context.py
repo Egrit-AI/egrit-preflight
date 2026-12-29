@@ -305,7 +305,7 @@ def _telemetry(runner, root, path_env):
 
 def _cameras(root):
     try:
-        return sorted("/dev/" + p.name for p in _under(root, "/dev").iterdir()
+        return sorted("/dev/" + p.name for p in _sys_entries(root, _under(root, "/dev"))
                       if re.fullmatch(r"video[0-9]{1,3}", p.name))
     except OSError:
         return None
@@ -314,7 +314,8 @@ def _cameras(root):
 def _usb_devices(root):
     """How many USB devices sysfs lists (entries with a vendor id). Counts only; no ids or names are kept."""
     try:
-        return sum(1 for p in _under(root, "/sys/bus/usb/devices").iterdir() if (p / "idVendor").exists())
+        return sum(1 for p in _sys_entries(root, _under(root, "/sys/bus/usb/devices"))
+                   if _rooted_observation_path(root, p / "idVendor").exists())
     except OSError:
         return None
 
