@@ -381,17 +381,17 @@ def _pairs_state(pairs, read):
     return None, gaps
 
 
-def _rooted_clock_path(root, path):
-    """Validate resolved paths before clock reads or enumeration; keep normal live sysfs links."""
+def _rooted_sys_path(root, path):
+    """Validate resolved paths before sysfs reads or enumeration; keep normal live sysfs links."""
     if Path(root) == Path("/"):
         return path
     return Path(safe.resolve_inside(root, str(Path(path).relative_to(root))))
 
 
-def _clock_entries(root, directory):
+def _sys_entries(root, directory):
     # Enumerate only after validating the directory's resolved target; retain lexical entry paths
     # (relative to the inspected root) for validation of each subsequent receipt.
-    _rooted_clock_path(root, directory)
+    _rooted_sys_path(root, directory)
     return directory.iterdir()
 
 
@@ -399,7 +399,7 @@ def _cpu_pairs(root, read):
     """One pair per online core. A core is offline only when its `online` file says 0; a missing cpufreq directory on
     an online core is a gap, not an offline core."""
     pairs, gaps = [], []
-    cores = sorted((p for p in _clock_entries(root, _under(root, CPU_SYSFS)) if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
+    cores = sorted((p for p in _sys_entries(root, _under(root, CPU_SYSFS)) if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
                    key=lambda p: int(p.name[3:]))
     for core in cores:
         try:
@@ -426,7 +426,7 @@ def _clocks_locked(root, read):
     original_read = read
 
     def read(path):
-        return original_read(_rooted_clock_path(root, path))
+        return original_read(_rooted_sys_path(root, path))
 
     try:
         pairs, core_gaps = _cpu_pairs(root, read)
@@ -438,7 +438,7 @@ def _clocks_locked(root, read):
                                                "; ".join(cpu_gaps) or "no online core")
     gaps += [g if g.startswith("cpu") else f"cpu {g}" for g in cpu_gaps]  # core gaps already name their core
     try:
-        gpus = sorted(p for p in _clock_entries(root, _under(root, DEVFREQ_SYSFS)) if GPU_DEVFREQ.fullmatch(p.name))
+        gpus = sorted(p for p in _sys_entries(root, _under(root, DEVFREQ_SYSFS)) if GPU_DEVFREQ.fullmatch(p.name))
     except OSError as exc:
         gpus, out["gpu"] = None, _why(exc)
         gaps.append(f"gpu {out['gpu']}")
@@ -485,15 +485,19 @@ def _thermal_integer(value):
     return int(value)
 
 
-def _zone(zone, read):
+def _zone(root, zone, read):
     """One zone: (kind, state, complete). state is "crossed", "below", "no relevant trip" or None (not comparable);
     complete is False when any listed trip point or the temperature could not be read or recognised."""
+    type_refused = False
     try:
         kind = safe.as_str(read(zone / "type")) or zone.name
+    except safe.OutsideRootError:
+        kind = zone.name
+        type_refused = True
     except OSError:
         kind = zone.name
     try:
-        names = [p.name for p in zone.iterdir()]
+        names = [p.name for p in _sys_entries(root, zone)]
     except OSError:
         return kind, None, False
     indices = sorted({int(m.group(1)) for m in (re.fullmatch(r"trip_point_([0-9]{1,3})_(?:type|temp)", n)
@@ -502,7 +506,7 @@ def _zone(zone, read):
         temp = _thermal_integer(read(zone / "temp"))
     except (OSError, ValueError):
         return kind, None, False
-    complete, relevant = True, []
+    complete, relevant = not type_refused, []
     for n in indices:
         try:
             trip_kind = read(zone / f"trip_point_{n}_type")
@@ -533,8 +537,14 @@ def _zone(zone, read):
 def _throttling(root, read):
     """Thermal zones whose temperature is at or above a passive, hot or critical trip point: an observed threshold
     crossing, not proof of throttling. Zone types and counts only; no temperature is kept. Returns (value, gaps)."""
+    original_read = read
+
+    def read(path):
+        return original_read(_rooted_sys_path(root, path))
+
     try:
-        zones = sorted(p for p in _under(root, THERMAL_SYSFS).iterdir() if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
+        zones = sorted(p for p in _sys_entries(root, _under(root, THERMAL_SYSFS))
+                       if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
     except OSError as exc:
         return None, [_why(exc)]
     if not zones:
@@ -542,7 +552,7 @@ def _throttling(root, read):
     value = {"zones_compared": 0, "zones_not_comparable": 0, "zones_without_relevant_trip": 0,
              "zones_at_or_above_trip": []}
     for zone in zones:
-        kind, state, complete = _zone(zone, read)
+        kind, state, complete = _zone(root, zone, read)
         if state == "crossed":
             value["zones_at_or_above_trip"].append(kind)
             value["zones_compared"] += 1

@@ -648,6 +648,87 @@ class BoardStateTests(unittest.TestCase):
         self.assertIn("[!] Thermal trip points: gpu-thermal at or above a passive, hot or critical trip point; the "
                       "board may be throttling, so timings taken now are not representative", "\n".join(summary(facts)))
 
+    def test_thermal_receipts_stay_inside_alternate_root(self):
+        thermal = "sys/class/thermal"
+        sources = (thermal, thermal + "/thermal_zone0", thermal + "/thermal_zone0/type",
+                   thermal + "/thermal_zone0/temp", thermal + "/thermal_zone0/trip_point_1_type",
+                   thermal + "/thermal_zone0/trip_point_1_temp")
+        for source in sources:
+            for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                with self.subTest(source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    plant(root, board_sysfs(temp=TRIP))
+                    receipt = root / source
+                    target = (root if kind == "contained" else base) / "receipt"
+                    receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                    receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                       if kind == "escape_relative" else target)
+                    accesses = []
+                    read = context._read_sys
+                    list_dir = Path.iterdir
+                    def trace_read(path):
+                        accesses.append(Path(path).resolve())
+                        return read(path)
+                    def trace_dir(path):
+                        accesses.append(path.resolve())
+                        return list_dir(path)
+                    with patch.object(Path, "iterdir", trace_dir):
+                        value, gaps = context._throttling(root, trace_read)
+                    if kind == "contained":
+                        self.assertEqual(gaps, [])
+                        self.assertEqual(value, {"zones_compared": 2, "zones_not_comparable": 0,
+                                                 "zones_without_relevant_trip": 0,
+                                                 "zones_at_or_above_trip": ["gpu-thermal"]})
+                    elif source == thermal:
+                        self.assertIsNone(value)
+                        self.assertTrue(any("OutsideRootError" in gap for gap in gaps))
+                    else:
+                        self.assertTrue(gaps)
+                        self.assertEqual(value, {"zones_compared": 1, "zones_not_comparable": 1,
+                                                 "zones_without_relevant_trip": 0,
+                                                 "zones_at_or_above_trip": ["gpu-thermal"]})
+                    if kind.startswith("escape"):
+                        self.assertFalse(any(path == target or target in path.parents for path in accesses))
+
+    def test_refused_zone_type_never_labels_contained_crossing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            plant(root, board_sysfs(temp=TRIP))
+            label = root / "sys/class/thermal/thermal_zone1/type"
+            foreign = base / "foreign"
+            label.rename(foreign)
+            foreign.write_text("foreign-label\n")
+            label.symlink_to(foreign)
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+            fact = facts["throttling"]
+            self.assertEqual(fact["status"], "unknown")
+            self.assertEqual(fact["value"], {"zones_compared": 2, "zones_not_comparable": 1,
+                                             "zones_without_relevant_trip": 0,
+                                             "zones_at_or_above_trip": ["thermal_zone1"]})
+            self.assertNotIn("foreign-label", json.dumps(fact))
+            self.assertNotIn(str(foreign), json.dumps(fact))
+            self.assertIn("thermal_zone1 at or above", "\n".join(summary(facts)))
+
+    def test_refused_trip_keeps_independent_same_zone_crossing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            files = board_sysfs(temp=TRIP)
+            zone = "sys/class/thermal/thermal_zone1"
+            files[zone + "/trip_point_2_type"] = "critical\n"
+            files[zone + "/trip_point_2_temp"] = "105000\n"
+            plant(root, files)
+            source = root / zone / "trip_point_2_temp"
+            target = base / "outside"
+            source.rename(target)
+            source.symlink_to(target)
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+            fact = facts["throttling"]
+            self.assertEqual((fact["status"], fact["value"]["zones_not_comparable"]), ("unknown", 1))
+            self.assertEqual(fact["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
+
     def test_non_decimal_thermal_receipts_are_not_comparable(self):
         # Python int accepts underscore separators and explicit plus signs,
         # which are not decimal thermal sysfs receipts.
