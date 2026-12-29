@@ -191,15 +191,19 @@ def _container_runtime(root, path_env, connect, stat_path):
         found, complete = _binary_lookup(root, _binary_candidates(name, path_env))
         value[name] = found is not None if complete else None
     sockets = {}
+    socket_metadata_complete = True
     for path in RUNTIME_SOCKETS:
         try:
             target = _rooted_observation_path(root, _under(root, path))
         except safe.OutsideRootError:
             sockets[path] = "metadata unreadable: OutsideRootError"
+            socket_metadata_complete = False
             continue
         meta, reason = _stat_observation(target, stat_path)
         if reason is not None:
             sockets[path] = reason
+            if reason != "absent":
+                socket_metadata_complete = False
             continue
         if not stat.S_ISSOCK(meta.st_mode):
             sockets[path] = "not a socket"
@@ -212,7 +216,8 @@ def _container_runtime(root, path_env, connect, stat_path):
         except OSError as exc:
             sockets[path] = "connection failed: " + safe.as_str(exc.strerror or type(exc).__name__)
     value["sockets"] = sockets
-    value["daemon_reachable"] = "reachable" in sockets.values()
+    reachable = "reachable" in sockets.values()
+    value["daemon_reachable"] = reachable if reachable or socket_metadata_complete else None
     return value
 
 
@@ -705,6 +710,8 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
         "Python environment availability not established")
     runtime = _container_runtime(root, path_env, connect, stat_path)
     gaps = [f"{name} PATH lookup incomplete" for name in RUNTIME_BINARIES if runtime[name] is None]
+    if runtime["daemon_reachable"] is None:
+        gaps.append("daemon reachability not established: socket metadata incomplete")
     facts["container_runtime"] = _partial_fact(runtime, gaps,
                                                "PATH lookup; daemon sockets connected to and closed, nothing sent",
                                                "runtime presence not established")

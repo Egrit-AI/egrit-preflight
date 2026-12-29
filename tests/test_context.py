@@ -757,7 +757,7 @@ class ContextTests(unittest.TestCase):
                 "/var/run/docker.sock": "metadata unreadable: permission denied",
                 "/run/containerd/containerd.sock": "metadata unreadable: Input/output error",
             })
-            self.assertFalse(report["daemon_reachable"])
+            self.assertIsNone(report["daemon_reachable"])
             text = "\n".join(summary({"container_runtime": {"value": report}}))
             self.assertIn("[!] Run containers: daemon reachability not established", text)
             self.assertNotIn("no daemon socket", text)
@@ -772,6 +772,29 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(report["sockets"]["/var/run/docker.sock"], "absent")
         self.assertTrue(report["daemon_reachable"])
         self.assertEqual(attempted, [root / "run/containerd/containerd.sock"])
+
+    def test_socket_metadata_gaps_keep_aggregate_unknown_unless_a_peer_connects(self):
+        for peer, expected in (("absent", None), ("reachable", True)):
+            with self.subTest(peer=peer), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                attempted = []
+
+                def metadata(path):
+                    if path.name == "docker.sock":
+                        raise PermissionError(13, "unavailable socket metadata")
+                    if path.name == "containerd.sock" and peer == "reachable":
+                        return SimpleNamespace(st_mode=stat.S_IFSOCK)
+                    raise FileNotFoundError()
+
+                facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(
+                    stat_path=metadata, connect=attempted.append, list_fds=fds({}), own_pid=1))
+                fact = facts["container_runtime"]
+                self.assertIs(fact["value"]["daemon_reachable"], expected)
+                self.assertEqual(fact["status"], "unknown" if expected is None else "observed")
+                self.assertEqual(attempted, [] if expected is None else [root / "run/containerd/containerd.sock"])
+                self.assertNotIn("unavailable socket metadata", str(fact))
+                if expected is None:
+                    self.assertIn("daemon reachability not established", fact["reason"])
 
     def test_runtime_socket_receipts_validate_root_before_metadata_or_connect(self):
         for endpoint in context.RUNTIME_SOCKETS:
