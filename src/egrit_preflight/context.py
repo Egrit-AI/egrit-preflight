@@ -114,6 +114,28 @@ def _connect(path, timeout=1.0):
         sock.close()
 
 
+def _pip_wheel_observation(root, directory):
+    gap = None
+    try:
+        directory = _rooted_observation_path(root, directory)
+        for path in directory.iterdir():
+            if not (path.name.startswith("pip-") and path.suffix == ".whl"):
+                continue
+            try:
+                wheel = _rooted_observation_path(root, path)
+                if stat.S_ISREG(wheel.stat().st_mode):
+                    return True, None
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                gap = gap or _why(exc)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as exc:
+        gap = gap or _why(exc)
+    return (None if gap else False), gap
+
+
 def _python_environments(root, find_spec):
     def present(name):
         try:
@@ -131,24 +153,19 @@ def _python_environments(root, find_spec):
             origin = Path(spec.origin).parent if spec and spec.origin else None
         except (ImportError, ValueError):
             origin = None
-        def contains_pip_wheel(directory):
-            return any(path.name.startswith("pip-") and path.suffix == ".whl" for path in directory.iterdir())
-
         if origin is not None:
-            try:
-                ensurepip = contains_pip_wheel(origin / "_bundled")
-            except OSError:
-                pass
+            ensurepip, gap = _pip_wheel_observation(origin, origin / "_bundled")
+            if gap:
+                gaps.append(f"interpreter bundled wheels {gap}")
         if not ensurepip:
             wheel_path = "/usr/share/python-wheels"
-            try:
-                directory = _rooted_observation_path(root, _under(root, wheel_path))
-                ensurepip = contains_pip_wheel(directory)
-            except (FileNotFoundError, NotADirectoryError):
-                pass
-            except OSError as exc:
+            ensurepip, gap = _pip_wheel_observation(root, _under(root, wheel_path))
+            if ensurepip:
+                gaps.clear()
+            elif gap:
+                gaps.append(f"{wheel_path} {gap}")
+            if gaps:
                 ensurepip = None
-                gaps.append(f"{wheel_path} {_why(exc)}")
     return {"venv": venv, "ensurepip": ensurepip, "pip": pip}, gaps
 
 

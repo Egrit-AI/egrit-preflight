@@ -525,6 +525,54 @@ class ContextTests(unittest.TestCase):
                     self.assertNotIn(str(workspace), fact["reason"])
                     self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
 
+    def test_python_wheels_require_contained_regular_metadata_and_keep_unknown(self):
+        for source, expected in (("foreign-leaf", None), ("directory-leaf", False),
+                                 ("denied-bundled", None), ("contained-leaf", True),
+                                 ("denied-then-contained", True), ("foreign-then-contained", True)):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory)
+                root = workspace / "target"
+                target = root / "usr/share/python-wheels"
+                interpreter = workspace / "interpreter/ensurepip"
+                bundled = interpreter / "_bundled"
+                target.mkdir(parents=True)
+                bundled.mkdir(parents=True)
+                leaf = target / "pip-a.whl"
+                if source in ("foreign-leaf", "foreign-then-contained"):
+                    foreign = workspace / "foreign.whl"
+                    foreign.touch()
+                    leaf.symlink_to(foreign)
+                if source == "directory-leaf":
+                    leaf.mkdir()
+                if source in ("contained-leaf", "denied-then-contained", "foreign-then-contained"):
+                    wheel = target / "wheel-data"
+                    wheel.touch()
+                    (target / "pip-z.whl").symlink_to(wheel)
+
+                def find_spec(name):
+                    if name == "ensurepip":
+                        return SimpleNamespace(origin=str(interpreter / "__init__.py"))
+                    return object() if name in ("venv", "pip") else None
+
+                iterdir = Path.iterdir
+
+                def read_directory(path):
+                    if path == bundled and source.startswith("denied-"):
+                        raise PermissionError("synthetic private interpreter path")
+                    if path == target:
+                        return iter(sorted(iterdir(path)))
+                    return iterdir(path)
+
+                with patch.object(Path, "iterdir", read_directory):
+                    facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(find_spec=find_spec))
+                fact = facts["python_environments"]
+                self.assertEqual(fact["value"], {"venv": True, "ensurepip": expected, "pip": True})
+                self.assertEqual(fact["status"], "unknown" if expected is None else "observed")
+                if expected is None:
+                    self.assertIn("permission denied" if source == "denied-bundled" else "OutsideRootError", fact["reason"])
+                    self.assertNotIn(str(workspace), fact["reason"])
+                    self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
+
     def test_host_like_case(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
