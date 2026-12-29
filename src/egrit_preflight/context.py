@@ -145,7 +145,11 @@ def _container_runtime(root, path_env, connect, stat_path):
     value = {name: _find_binary(root, name, path_env) is not None for name in RUNTIME_BINARIES}
     sockets = {}
     for path in RUNTIME_SOCKETS:
-        target = _under(root, path)
+        try:
+            target = _rooted_observation_path(root, _under(root, path))
+        except safe.OutsideRootError:
+            sockets[path] = "metadata unreadable: OutsideRootError"
+            continue
         meta, reason = _stat_observation(target, stat_path)
         if reason is not None:
             sockets[path] = reason

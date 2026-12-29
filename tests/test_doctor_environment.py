@@ -296,6 +296,47 @@ class DoctorEnvironmentTests(unittest.TestCase):
             self.assertEqual(opened, [])
             self.assertNotIn("gpu-probe", doctor.usable_here(env, True, True)["available"])
 
+    def test_refused_default_socket_is_neither_present_nor_absent(self):
+        routes = [(("docker", "info"), bad("Cannot connect to the Docker daemon"))] + docker_ok()
+        for kind, presence in (("contained", True), ("absent", False), ("escape_leaf", None),
+                               ("escape_parent", None), ("escape_dangling", None)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = base / "inside"
+                endpoint = root / "var/run/docker.sock"
+                endpoint.parent.mkdir(parents=True)
+                target = (root if kind == "contained" else base) / "receipt"
+                if kind == "escape_parent":
+                    target.mkdir()
+                    (target / endpoint.name).touch()
+                    endpoint.parent.rmdir()
+                    endpoint.parent.symlink_to(target)
+                elif kind != "absent":
+                    if kind != "escape_dangling":
+                        target.touch()
+                    endpoint.symlink_to(target)
+                with patch.dict(doctor.os.environ, {"DOCKER_HOST": ""}):
+                    result = doctor_in(root, routes, machine="x86_64")
+                    independent_denial = doctor_in(root, DENIED, machine="x86_64")
+                    successful_daemon = doctor_in(root, docker_ok(), machine="x86_64")
+                with patch.dict(doctor.os.environ, {"DOCKER_HOST": "unix:///synthetic/configured.sock"}):
+                    configured_failure = doctor_in(root, routes, machine="x86_64")
+                self.assertEqual(by_id(successful_daemon, "docker.daemon")["outcome"], "PASS")
+                self.assertEqual(by_id(configured_failure, "docker.daemon")["outcome"], "FAIL")
+                self.assertIs(result["environment"]["docker_socket_present"], presence)
+                daemon = by_id(result, "docker.daemon")
+                if presence is None:
+                    self.assertEqual(daemon["outcome"], "UNKNOWN")
+                    self.assertIn("socket presence could not be established", daemon["summary"])
+                    self.assertNotIn("remediation", daemon)
+                    self.assertNotIn(str(target), json.dumps(result))
+                elif presence:
+                    self.assertEqual(daemon["outcome"], "FAIL")
+                else:
+                    self.assertIn("no daemon socket", daemon["summary"])
+                self.assertEqual(by_id(independent_denial, "docker.daemon")["outcome"], "FAIL")
+                self.assertIn("permission denied", by_id(independent_denial, "docker.daemon")["summary"])
+
     def test_non_jetson_arm64_host(self):
         with Root() as root:
             r = doctor_in(root, NO_DOCKER)

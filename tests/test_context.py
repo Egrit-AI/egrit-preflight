@@ -520,6 +520,38 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(report["daemon_reachable"])
         self.assertEqual(attempted, [root / "run/containerd/containerd.sock"])
 
+    def test_runtime_socket_receipts_validate_root_before_metadata_or_connect(self):
+        for endpoint in context.RUNTIME_SOCKETS:
+            for source in (endpoint.lstrip("/"), str(Path(endpoint.lstrip("/")).parent)):
+                for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                    with self.subTest(endpoint=endpoint, source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                        base = Path(directory)
+                        root = base / "inside"
+                        plant(root, {socket_path.lstrip("/"): "fixture" for socket_path in context.RUNTIME_SOCKETS})
+                        receipt = root / source
+                        target = (root if kind == "contained" else base) / "receipt"
+                        receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                        receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                           if kind == "escape_relative" else target)
+                        reads, connects = [], []
+                        def metadata(path):
+                            reads.append(Path(path).resolve())
+                            path.stat()
+                            return SimpleNamespace(st_mode=stat.S_IFSOCK)
+                        def connect(path):
+                            connects.append(Path(path).resolve())
+                        report = context._container_runtime(root, "/fixture/bin", connect, metadata)
+                        other = next(path for path in context.RUNTIME_SOCKETS if path != endpoint)
+                        self.assertEqual(report["sockets"][other], "reachable")
+                        self.assertTrue(report["daemon_reachable"])
+                        if kind == "contained":
+                            self.assertEqual(report["sockets"][endpoint], "reachable")
+                            self.assertEqual(len(connects), 2)
+                        else:
+                            self.assertIn("OutsideRootError", report["sockets"][endpoint])
+                            self.assertEqual(connects, [root / other.lstrip("/")])
+                            self.assertFalse(any(path == target or target in path.parents for path in reads + connects))
+
     def test_unopenable_nodes_and_unreadable_sources(self):
         def refuse(path):
             raise PermissionError(13, "Permission denied")

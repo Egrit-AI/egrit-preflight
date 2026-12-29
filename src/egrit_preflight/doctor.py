@@ -62,6 +62,14 @@ def _user_namespaces(root):
     return "allowed" if clone == 1 else "not allowed"
 
 
+def _default_docker_socket_present(root):
+    """True/False for ordinary contained lookup; None for a refused alternate-root path."""
+    try:
+        return ctx._rooted_observation_path(root, root / ctx.RUNTIME_SOCKETS[0].lstrip("/")).exists()
+    except safe.OutsideRootError:
+        return None
+
+
 def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_path=os.stat):
     """What doctor can always read, before any runtime check: board, L4T, container, GPU nodes, runtimes."""
     root = Path(root)
@@ -100,7 +108,7 @@ def environment(root=Path("/"), path_env=None, opener=ctx._open_read_only, stat_
         "user_namespaces": _user_namespaces(root),
         # sudo advice only where sudo could work: on PATH, outside a container, without no_new_privs.
         "sudo_may_work": sudo and not markers and not no_new_privs and not status_refused,
-        "docker_socket_present": any((root / s.lstrip("/")).exists() for s in ctx.RUNTIME_SOCKETS[:1]),
+        "docker_socket_present": _default_docker_socket_present(root),
     }
 
 
@@ -215,6 +223,10 @@ def run_doctor(runner=default_run, system=None, machine=None, binfmt_path=hostmo
                                       detail=detail,
                                       remediation=DAEMON_HELP if env["sudo_may_work"] else PERMISSION_HELP_NO_SUDO,
                                       command=r.record(output=False)))
+            elif env["docker_socket_present"] is None and not os.environ.get("DOCKER_HOST"):
+                checks.append(o.check("docker.daemon", o.UNKNOWN,
+                                      "Docker daemon reachability is unknown: default socket presence "
+                                      "could not be established.", detail=detail, command=r.record(output=False)))
             elif not env["docker_socket_present"] and not os.environ.get("DOCKER_HOST"):
                 checks.append(o.check("docker.daemon", o.UNKNOWN,
                                       "No Docker daemon is reachable from this process (no daemon socket): "
