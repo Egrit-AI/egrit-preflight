@@ -845,14 +845,14 @@ class ContextTests(unittest.TestCase):
                                        if kind == "escape_relative" else target)
                     listed, inspected = [], []
                     original_list = Path.iterdir
-                    original_exists = Path.exists
+                    original_stat = Path.stat
                     def listing(path):
                         listed.append(path.resolve())
                         return original_list(path)
-                    def exists(path):
-                        inspected.append(path.resolve())
-                        return original_exists(path)
-                    with patch.object(Path, "iterdir", listing), patch.object(Path, "exists", exists):
+                    def metadata(path, *args, **kwargs):
+                        inspected.append(Path(os.path.realpath(path)))
+                        return original_stat(path, *args, **kwargs)
+                    with patch.object(Path, "iterdir", listing), patch.object(Path, "stat", metadata):
                         cameras = context._cameras(root)
                         usb_count = context._usb_devices(root)
                     expected_cameras = None if source == "dev" and kind != "contained" else ["/dev/video0", "/dev/video2"]
@@ -870,6 +870,35 @@ class ContextTests(unittest.TestCase):
             (root / "dev/video7").symlink_to(base / "unreadable")
             with patch.object(Path, "exists", side_effect=AssertionError("camera target inspected")):
                 self.assertEqual(context._cameras(root), ["/dev/video7"])
+
+    def test_usb_count_requires_a_regular_observed_vendor_attribute(self):
+        for kind, expected in (("file", 2), ("directory", 1), ("absent", 1), ("denied", None), ("io", None)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                usb = "sys/bus/usb/devices"
+                plant(root, {usb + "/1-1/idVendor": "secret fixture", usb + "/1-2/other": ""})
+                other = root / usb / "1-2/idVendor"
+                if kind == "file":
+                    other.touch()
+                elif kind == "directory":
+                    other.mkdir()
+                calls = []
+
+                original_stat = Path.stat
+
+                def metadata(path, *args, **kwargs):
+                    if path.name == "idVendor":
+                        calls.append(path)
+                    if path == other and kind in ("denied", "io"):
+                        error = PermissionError if kind == "denied" else OSError
+                        raise error("private fixture diagnostic")
+                    return original_stat(path, *args, **kwargs)
+
+                with patch.object(Path, "read_text", side_effect=AssertionError("vendor ID content read")), \
+                        patch.object(Path, "stat", metadata):
+                    value = context._usb_devices(root)
+                self.assertEqual(value, expected)
+                self.assertIn(other, calls)
 
     def test_inventory_peripheral_refusal_is_unknown_not_zero(self):
         with tempfile.TemporaryDirectory() as directory:

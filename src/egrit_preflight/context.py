@@ -360,10 +360,17 @@ def _cameras(root):
 
 
 def _usb_devices(root):
-    """How many USB devices sysfs lists (entries with a vendor id). Counts only; no ids or names are kept."""
+    """Count regular vendor-id attributes in sysfs from metadata alone."""
     try:
-        return sum(1 for p in _sys_entries(root, _under(root, "/sys/bus/usb/devices"))
-                   if _rooted_observation_path(root, p / "idVendor").exists())
+        count = 0
+        for entry in _sys_entries(root, _under(root, "/sys/bus/usb/devices")):
+            attribute = _rooted_observation_path(root, entry / "idVendor")
+            try:
+                metadata = attribute.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            count += stat.S_ISREG(metadata.st_mode)
+        return count
     except OSError:
         return None
 
