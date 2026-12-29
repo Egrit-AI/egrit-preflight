@@ -174,15 +174,19 @@ def _python_environments(root, find_spec):
     return {"venv": venv, "ensurepip": ensurepip, "pip": pip}, gaps
 
 
-def _stat_observation(path, stat_path):
+def _stat_mode_observation(path, stat_path):
     try:
-        return stat_path(path), None
+        metadata = stat_path(path)
     except (FileNotFoundError, NotADirectoryError):
         return None, "absent"
     except PermissionError:
         return None, "metadata unreadable: permission denied"
     except OSError as exc:
         return None, "metadata unreadable: " + safe.as_str(exc.strerror or type(exc).__name__)
+    mode = getattr(metadata, "st_mode", None)
+    if type(mode) is not int or mode < 0 or mode > 0xFFFF:
+        return None, "metadata unreadable: invalid file mode"
+    return mode, None
 
 
 def _container_runtime(root, path_env, connect, stat_path):
@@ -199,13 +203,13 @@ def _container_runtime(root, path_env, connect, stat_path):
             sockets[path] = "metadata unreadable: OutsideRootError"
             socket_metadata_complete = False
             continue
-        meta, reason = _stat_observation(target, stat_path)
+        mode, reason = _stat_mode_observation(target, stat_path)
         if reason is not None:
             sockets[path] = reason
             if reason != "absent":
                 socket_metadata_complete = False
             continue
-        if not stat.S_ISSOCK(meta.st_mode):
+        if not stat.S_ISSOCK(mode):
             sockets[path] = "not a socket"
             continue
         try:
@@ -229,11 +233,11 @@ def _gpu_device_nodes(root, opener, stat_path):
         except safe.OutsideRootError:
             nodes[path] = "metadata unreadable: OutsideRootError"
             continue
-        meta, reason = _stat_observation(target, stat_path)
+        mode, reason = _stat_mode_observation(target, stat_path)
         if reason is not None:
             nodes[path] = reason
             continue
-        if not stat.S_ISCHR(meta.st_mode):
+        if not stat.S_ISCHR(mode):
             nodes[path] = "not a character device"
             continue
         try:

@@ -795,6 +795,39 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(report["daemon_reachable"])
         self.assertEqual(attempted, [root / "run/containerd/containerd.sock"])
 
+    def test_incomplete_or_invalid_stat_metadata_is_unknown_for_sockets_and_devices(self):
+        for observation in (None, SimpleNamespace(), SimpleNamespace(st_mode=True),
+                            SimpleNamespace(st_mode=-1), SimpleNamespace(st_mode=1 << 80),
+                            SimpleNamespace(st_mode="socket")):
+            with self.subTest(observation=observation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                connected, opened = [], []
+
+                def metadata(path):
+                    if path.name in {"docker.sock", "nvidia0"}:
+                        return observation
+                    if path.name == "containerd.sock":
+                        return SimpleNamespace(st_mode=stat.S_IFREG)
+                    if path.name == "nvmap":
+                        return SimpleNamespace(st_mode=stat.S_IFCHR)
+                    raise FileNotFoundError()
+
+                facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(
+                    stat_path=metadata, connect=connected.append, opener=opened.append,
+                    list_fds=fds({}), own_pid=1))
+                runtime = facts["container_runtime"]
+                self.assertEqual(runtime["status"], "unknown")
+                self.assertIsNone(runtime["value"]["daemon_reachable"])
+                self.assertEqual(runtime["value"]["sockets"], {
+                    "/var/run/docker.sock": "metadata unreadable: invalid file mode",
+                    "/run/containerd/containerd.sock": "not a socket",
+                })
+                nodes = facts["gpu_device_nodes"]["value"]
+                self.assertEqual(nodes["/dev/nvidia0"], "metadata unreadable: invalid file mode")
+                self.assertEqual(nodes["/dev/nvmap"], "openable")
+                self.assertEqual(connected, [])
+                self.assertEqual(opened, [root / "dev/nvmap"])
+
     def test_socket_metadata_gaps_keep_aggregate_unknown_unless_a_peer_connects(self):
         for peer, expected in (("absent", None), ("reachable", True)):
             with self.subTest(peer=peer), tempfile.TemporaryDirectory() as directory:
