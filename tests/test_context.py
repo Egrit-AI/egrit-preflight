@@ -900,6 +900,18 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(value, expected)
                 self.assertIn(other, calls)
 
+    def test_usb_count_does_not_repeat_aliases_to_one_vendor_attribute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            usb = root / "sys/bus/usb/devices"
+            plant(root, {"sys/devices/usb/first/idVendor": "0955", "sys/devices/usb/second/idVendor": "0955"})
+            usb.mkdir(parents=True)
+            (usb / "1-1").symlink_to(root / "sys/devices/usb/first", target_is_directory=True)
+            (usb / "1-2").symlink_to(root / "sys/devices/usb/second", target_is_directory=True)
+            (usb / "alias-of-1-1").symlink_to("1-1", target_is_directory=True)
+            with patch.object(Path, "read_text", side_effect=AssertionError("vendor ID content read")):
+                self.assertEqual(context._usb_devices(root), 2)
+
     def test_inventory_peripheral_refusal_is_unknown_not_zero(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
