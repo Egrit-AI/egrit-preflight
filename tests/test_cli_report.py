@@ -9,6 +9,7 @@ from unittest import mock
 
 from egrit_preflight import cli, report
 from tests.jsonschema_lite import validate
+from tests.test_doctor_environment import RELEASE, Root, doctor_in
 from tests.fakes import DIGEST, INFO_ARM, FakeRunner, bad, docker_ok, image_inspect, inspect_rule, ok
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +37,32 @@ class Cli(unittest.TestCase):
         code, out, _ = run_cli(["doctor", "--json"], FakeRunner(docker_ok(INFO_ARM)))
         self.assertEqual(code, 0)
         self.assertEqual(validate(json.loads(out), SCHEMA), [])
+
+    def test_unknown_environment_identity_keeps_check_scope_in_current_report_contract(self):
+        for kind in ("host", "container", "unknown"):
+            with self.subTest(kind=kind), Root({"etc/nv_tegra_release": RELEASE}) as root, Root() as outside:
+                if kind == "container":
+                    (root / ".dockerenv").touch()
+                elif kind == "unknown":
+                    marker = outside / "marker"
+                    marker.touch()
+                    (root / ".dockerenv").symlink_to(marker)
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch("egrit_preflight.cli.run_doctor", side_effect=lambda **_: doctor_in(root, docker_ok(INFO_ARM))):
+                    code = cli.main(["doctor", "--json"], out=out, err=err, root=root)
+                self.assertEqual(code, 0, err.getvalue())
+                result = json.loads(out.getvalue())
+                self.assertEqual(validate(result, SCHEMA), [])
+                if kind == "unknown":
+                    self.assertNotIn("environment", result)
+                else:
+                    self.assertEqual(result["environment"]["kind"], kind)
+                release = next(c for c in result["checks"] if c["id"] == "board.jetson_linux")
+                self.assertEqual(release["scope"], {"host": "device", "container": "environment",
+                                                    "unknown": "unknown"}[kind])
+                if kind == "unknown":
+                    self.assertIn("container status is unknown", release["summary"])
+                self.assertFalse(result["hardware_verified"])
 
     def test_smoke_without_consent_refuses_and_runs_nothing(self):
         fake = arm_rules()

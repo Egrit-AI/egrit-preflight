@@ -154,8 +154,8 @@ def _board_checks(doctor, image):
 
 
 def build_report(doctor, image=None, smoke=None, target_path=None, env=os.environ, now=None, environment=None):
-    """`environment` (#131), when given, adds the optional environment block and a scope on every check. A live run
-    gives it; stored fixtures and examples are built without it and stay unchanged."""
+    """`environment` (#131) adds check scopes and, for known contexts, the optional report identity block.
+    Live runs supply it. Stored fixtures and examples are built without it and stay unchanged."""
     sections = {"doctor": list(doctor["checks"]) + _board_checks(doctor, image)}
     if image:
         sections["image"] = image["checks"]
@@ -201,7 +201,10 @@ def build_report(doctor, image=None, smoke=None, target_path=None, env=os.enviro
         },
     }
     if environment is not None:
-        report["environment"] = environment
+        # Report v1 can identify a container or host. An incomplete marker lookup
+        # has neither identity, but its per-check scope can still be reported.
+        if isinstance(environment, dict) and environment.get("kind") in ("host", "container"):
+            report["environment"] = environment
         for c in report["checks"]:
             if c["id"] == "board.module":
                 c["scope"] = "device"

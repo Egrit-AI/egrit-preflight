@@ -95,8 +95,9 @@ validate the JSON shape, not the reported machine or Docker installation.
 A report from a live run may also carry a top-level `environment` block (#131): `kind` (`container` or `host`),
 `started_at`, `id` and `id_inputs`. `id` is a SHA-256 of the inputs named in `id_inputs` (host name, boot id, start
 time) and includes none of them. Two reports with the same `id` came from one environment; the id does not
-authenticate a host. Both additions are optional: the committed fixtures and the example carry neither, and a reader
-that does not know them is unaffected.
+authenticate a host. When the environment kind is unknown, the report omits the identity block and retains the
+per-check scopes, including `unknown` for observations whose scope was not established. Both additions are
+optional: the committed fixtures and the example carry neither, and a reader that does not know them is unaffected.
 
 `runtime.cuda` and `runtime.tensorrt` carry, in `detail`, where the image's version came from. `image_source` is
 `declared` (an environment variable: `declared.variable` and `declared.value`), `observed_in_image` (installed packages

@@ -5,6 +5,9 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- Report v1 omits the optional environment identity when the context kind is unknown, while keeping the
+  per-check observation scopes.
+
 ## 0.8.1 (2026-12-24)
 
 Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted
