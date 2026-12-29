@@ -381,11 +381,25 @@ def _pairs_state(pairs, read):
     return None, gaps
 
 
+def _rooted_clock_path(root, path):
+    """Validate resolved paths before clock reads or enumeration; keep normal live sysfs links."""
+    if Path(root) == Path("/"):
+        return path
+    return Path(safe.resolve_inside(root, str(Path(path).relative_to(root))))
+
+
+def _clock_entries(root, directory):
+    # Enumerate only after validating the directory's resolved target; retain lexical entry paths
+    # (relative to the inspected root) for validation of each subsequent receipt.
+    _rooted_clock_path(root, directory)
+    return directory.iterdir()
+
+
 def _cpu_pairs(root, read):
     """One pair per online core. A core is offline only when its `online` file says 0; a missing cpufreq directory on
     an online core is a gap, not an offline core."""
     pairs, gaps = [], []
-    cores = sorted((p for p in _under(root, CPU_SYSFS).iterdir() if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
+    cores = sorted((p for p in _clock_entries(root, _under(root, CPU_SYSFS)) if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
                    key=lambda p: int(p.name[3:]))
     for core in cores:
         try:
@@ -409,6 +423,11 @@ def _cpu_pairs(root, read):
 def _clocks_locked(root, read):
     """Per domain: True (locked), False (not locked) or a reason it is not established; and every gap found."""
     out, gaps = {}, []
+    original_read = read
+
+    def read(path):
+        return original_read(_rooted_clock_path(root, path))
+
     try:
         pairs, core_gaps = _cpu_pairs(root, read)
     except OSError as exc:
@@ -419,7 +438,7 @@ def _clocks_locked(root, read):
                                                "; ".join(cpu_gaps) or "no online core")
     gaps += [g if g.startswith("cpu") else f"cpu {g}" for g in cpu_gaps]  # core gaps already name their core
     try:
-        gpus = sorted(p for p in _under(root, DEVFREQ_SYSFS).iterdir() if GPU_DEVFREQ.fullmatch(p.name))
+        gpus = sorted(p for p in _clock_entries(root, _under(root, DEVFREQ_SYSFS)) if GPU_DEVFREQ.fullmatch(p.name))
     except OSError as exc:
         gpus, out["gpu"] = None, _why(exc)
         gaps.append(f"gpu {out['gpu']}")

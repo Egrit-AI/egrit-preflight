@@ -545,6 +545,69 @@ class BoardStateTests(unittest.TestCase):
         self.assertIn("[ok] Thermal trip points: none crossed (2 zones compared); other throttling causes not checked",
                       text)
 
+    def test_clocks_receipts_stay_inside_alternate_root(self):
+        candidates = (
+            ("cpu", "sys/devices/system/cpu"),
+            ("cpu", "sys/devices/system/cpu/cpu0"),
+            ("cpu", "sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"),
+            ("cpu", "sys/devices/system/cpu/cpu6/online"),
+            ("gpu", "sys/class/devfreq"),
+            ("gpu", "sys/class/devfreq/17000000.ga10b"),
+            ("gpu", "sys/class/devfreq/17000000.ga10b/min_freq"),
+            ("emc", "sys/kernel/debug/bpmp/debug/clk/emc/mrq_rate_locked"),
+        )
+        for domain, source in candidates:
+            for kind in ("contained", "escape_absolute", "escape_relative", "escape_dangling"):
+                with self.subTest(domain=domain, source=source, kind=kind), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "inside"
+                    plant(root, board_sysfs())
+                    receipt = root / source
+                    target = (root if kind == "contained" else base) / "receipt"
+                    receipt.rename(base / "unused" if kind == "escape_dangling" else target)
+                    receipt.symlink_to(os.path.relpath(target, receipt.parent)
+                                       if kind == "escape_relative" else target)
+                    accesses = []
+                    read = context._read_sys
+                    list_dir = Path.iterdir
+                    def trace_read(path):
+                        accesses.append(Path(path).resolve())
+                        return read(path)
+                    def trace_dir(path):
+                        accesses.append(path.resolve())
+                        return list_dir(path)
+                    with patch.object(Path, "iterdir", trace_dir):
+                        fact = context._clocks_fact(root, trace_read)
+                    if kind == "contained":
+                        self.assertEqual(fact["status"], "observed")
+                        self.assertEqual(fact["value"], {"cpu": True, "gpu": True, "emc": True})
+                    else:
+                        self.assertEqual(fact["status"], "unknown")
+                        self.assertIsInstance(fact["value"][domain], str)
+                        self.assertIn("OutsideRootError", fact["reason"])
+                        self.assertFalse(any(path == target or target in path.parents for path in accesses))
+                        for other in ("cpu", "gpu", "emc"):
+                            if other != domain:
+                                self.assertIs(fact["value"][other], True)
+
+    def test_clock_refusal_keeps_independent_unlocked_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "inside"
+            plant(root, board_sysfs(cpu_min="729600"))
+            target = base / "foreign"
+            receipt = root / "sys/devices/system/cpu/cpu1/cpufreq/scaling_min_freq"
+            receipt.rename(target)
+            receipt.symlink_to(target)
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(list_fds=fds({}), own_pid=1))
+            fact = facts["clocks_locked"]
+            self.assertEqual(fact["status"], "unknown")
+            self.assertIs(fact["value"]["cpu"], False)
+            self.assertIn("cpu1", fact["reason"])
+            self.assertIn("OutsideRootError", fact["reason"])
+            self.assertIs(fact["value"]["gpu"], True)
+            self.assertIs(fact["value"]["emc"], True)
+
     def test_unlocked_clocks_say_what_would_change_it(self):
         for kwargs, domain in (({"cpu_min": "729600"}, "CPU"), ({"gpu_min": "306000"}, "GPU"),
                                ({"emc": "0"}, "EMC")):
