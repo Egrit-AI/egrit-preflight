@@ -195,6 +195,28 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(facts["shm_total_bytes"]["value"], 0)
             self.assertEqual(facts["shm_total_bytes"]["status"], "observed")
 
+    def test_shared_memory_requires_valid_filesystem_geometry(self):
+        cases = (
+            (SimpleNamespace(f_frsize=True, f_blocks=20), None),
+            (SimpleNamespace(f_frsize=4096, f_blocks=False), None),
+            (SimpleNamespace(f_frsize=-1, f_blocks=20), None),
+            (SimpleNamespace(f_frsize=4096, f_blocks=-1), None),
+            (SimpleNamespace(f_frsize=0, f_blocks=20), None),
+            (SimpleNamespace(f_frsize=4096, f_blocks=2.5), None),
+            (SimpleNamespace(f_frsize=4096), None),
+            (SimpleNamespace(f_frsize=4096, f_blocks=0), 0),
+            (SimpleNamespace(f_frsize=4096, f_blocks=16), 65536),
+        )
+        for receipt, expected in cases:
+            with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as directory:
+                facts = collect_context(RecordingRunner([]), Path(directory), **hooks_2026_12_04(
+                    statvfs=lambda path: receipt))
+                fact = facts["shm_total_bytes"]
+                self.assertEqual(fact["value"], expected)
+                self.assertEqual(fact["status"], "unknown" if expected is None else "observed")
+                if expected is None:
+                    self.assertIn("Shared memory: /dev/shm could not be read", "\n".join(summary(facts)))
+
     def test_container_case_of_2026_12_04(self):
         runner = RecordingRunner([])
         with ContainerCase() as root:

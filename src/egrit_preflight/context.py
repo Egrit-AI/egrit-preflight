@@ -737,11 +737,15 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     except (OSError, ValueError, OverflowError):
         clock = None
     facts["clock"] = _fact(clock, "system local time zone")
+    shm = None
     try:
         vfs = statvfs(_rooted_observation_path(root, _under(root, "/dev/shm")))
-        shm = vfs.f_frsize * vfs.f_blocks
+        fragment = getattr(vfs, "f_frsize", None)
+        blocks = getattr(vfs, "f_blocks", None)
+        if type(fragment) is int and fragment > 0 and type(blocks) is int and blocks >= 0:
+            shm = fragment * blocks
     except OSError:
-        shm = None
+        pass
     facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
     facts["cameras"] = _fact(_cameras(root), "/dev/video* (names only; nothing opened)")
     facts["usb_devices"] = _fact(_usb_devices(root), "/sys/bus/usb/devices (count only)")
