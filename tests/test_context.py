@@ -87,6 +87,37 @@ class ContainerCase:
 
 
 class ContextTests(unittest.TestCase):
+    def test_binary_lookup_refuses_external_leaf_and_directory(self):
+        with tempfile.TemporaryDirectory() as scratch, tempfile.TemporaryDirectory() as outside:
+            root, external = Path(scratch), Path(outside)
+            plant(external, {}, executables=("docker", "sudo", "tegrastats"))
+            (root / "usr/bin").mkdir(parents=True)
+            (root / "usr/bin/docker").symlink_to(external / "docker")
+            (root / "bin").symlink_to(external, target_is_directory=True)
+            (root / "usr/bin/tegrastats").symlink_to(external / "tegrastats")
+            for tool, path in (("docker", "/usr/bin"), ("sudo", "/bin")):
+                with self.subTest(tool=tool):
+                    self.assertIsNone(context._find_binary(root, tool, path))
+            with self.subTest(tool="tegrastats"):
+                self.assertIsNone(context._tegrastats_binary(root, "/usr/local/bin"))
+            with self.subTest(tool="telemetry runner"):
+                runner = RecordingRunner([])
+                context._telemetry(runner, root, "/usr/local/bin")
+                self.assertEqual(runner.calls, [])
+
+    def test_binary_lookup_keeps_contained_alias_and_later_path_candidate(self):
+        with tempfile.TemporaryDirectory() as scratch, tempfile.TemporaryDirectory() as outside:
+            root, external = Path(scratch), Path(outside)
+            plant(root, {}, executables=("tools/docker", "tools/tegrastats"))
+            plant(external, {}, executables=("docker",))
+            (root / "usr/local/bin").mkdir(parents=True)
+            (root / "usr/bin").mkdir(parents=True)
+            (root / "usr/local/bin/docker").symlink_to(external / "docker")
+            (root / "usr/bin/docker").symlink_to(root / "tools/docker")
+            (root / "usr/bin/tegrastats").symlink_to(root / "tools/tegrastats")
+            self.assertEqual(context._find_binary(root, "docker", "/usr/local/bin:/usr/bin"), "/usr/bin/docker")
+            self.assertEqual(context._tegrastats_binary(root, "/bin"), "/usr/bin/tegrastats")
+
     def test_shared_memory_refuses_paths_outside_inspected_root(self):
         for scenario in ("absolute leaf", "relative leaf", "dangling leaf", "parent"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:

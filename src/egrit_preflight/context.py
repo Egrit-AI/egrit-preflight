@@ -65,8 +65,8 @@ def _find_binary(root, name, path_env):
     for directory in (path_env or DEFAULT_PATH).split(os.pathsep):
         if not directory.startswith("/"):
             continue
-        candidate = _under(root, directory) / name
         try:
+            candidate = _rooted_observation_path(root, _under(root, directory) / name)
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return "/" + str(Path(directory.lstrip("/")) / name)
         except OSError:
@@ -242,8 +242,8 @@ def _tegrastats_binary(root, path_env):
     if found:
         return found
     for location in TELEMETRY_LOCATIONS:
-        candidate = _under(root, location)
         try:
+            candidate = _rooted_observation_path(root, _under(root, location))
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return location
         except OSError:
