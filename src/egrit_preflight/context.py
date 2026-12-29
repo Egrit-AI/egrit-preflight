@@ -683,7 +683,7 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
         clock = None
     facts["clock"] = _fact(clock, "system local time zone")
     try:
-        vfs = statvfs(_under(root, "/dev/shm"))
+        vfs = statvfs(_rooted_observation_path(root, _under(root, "/dev/shm")))
         shm = vfs.f_frsize * vfs.f_blocks
     except OSError:
         shm = None

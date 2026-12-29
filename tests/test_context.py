@@ -87,6 +87,48 @@ class ContainerCase:
 
 
 class ContextTests(unittest.TestCase):
+    def test_shared_memory_refuses_paths_outside_inspected_root(self):
+        for scenario in ("absolute leaf", "relative leaf", "dangling leaf", "parent"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                root = work / "root"
+                foreign = work / "foreign"
+                root.mkdir()
+                foreign.mkdir()
+                (foreign / "shm").mkdir()
+                if scenario == "parent":
+                    (root / "dev").symlink_to(foreign, target_is_directory=True)
+                else:
+                    (root / "dev").mkdir()
+                    target = {
+                        "absolute leaf": foreign / "shm",
+                        "relative leaf": "../../foreign/shm",
+                        "dangling leaf": foreign / "missing",
+                    }[scenario]
+                    (root / "dev/shm").symlink_to(target, target_is_directory=True)
+                statvfs = lambda path: self.fail("foreign shared-memory path reached statvfs")
+                facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(statvfs=statvfs))
+                self.assertIsNone(facts["shm_total_bytes"]["value"])
+                self.assertEqual(facts["shm_total_bytes"]["status"], "unknown")
+                self.assertFalse(facts["container"]["value"])
+
+    def test_shared_memory_preserves_contained_link_and_zero_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dev").mkdir()
+            (root / "shared").mkdir()
+            (root / "dev/shm").symlink_to("../shared", target_is_directory=True)
+            observed = []
+
+            def statvfs(path):
+                observed.append(path.resolve())
+                return SimpleNamespace(f_frsize=4096, f_blocks=0)
+
+            facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(statvfs=statvfs))
+            self.assertEqual(observed, [root / "shared"])
+            self.assertEqual(facts["shm_total_bytes"]["value"], 0)
+            self.assertEqual(facts["shm_total_bytes"]["status"], "observed")
+
     def test_container_case_of_2026_12_04(self):
         runner = RecordingRunner([])
         with ContainerCase() as root:
