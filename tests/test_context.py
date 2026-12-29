@@ -99,7 +99,7 @@ class ContextTests(unittest.TestCase):
                 with self.subTest(tool=tool):
                     self.assertIsNone(context._find_binary(root, tool, path))
             with self.subTest(tool="tegrastats"):
-                self.assertIsNone(context._tegrastats_binary(root, "/usr/local/bin"))
+                self.assertEqual(context._tegrastats_binary(root, "/usr/local/bin"), (None, False))
             with self.subTest(tool="telemetry runner"):
                 runner = RecordingRunner([])
                 context._telemetry(runner, root, "/usr/local/bin")
@@ -116,7 +116,42 @@ class ContextTests(unittest.TestCase):
             (root / "usr/bin/docker").symlink_to(root / "tools/docker")
             (root / "usr/bin/tegrastats").symlink_to(root / "tools/tegrastats")
             self.assertEqual(context._find_binary(root, "docker", "/usr/local/bin:/usr/bin"), "/usr/bin/docker")
-            self.assertEqual(context._tegrastats_binary(root, "/bin"), "/usr/bin/tegrastats")
+            self.assertEqual(context._tegrastats_binary(root, "/bin"), ("/usr/bin/tegrastats", True))
+
+    def test_inventory_distinguishes_refused_runtime_tools_from_absent_tools(self):
+        with tempfile.TemporaryDirectory() as local, tempfile.TemporaryDirectory() as outside:
+            root = Path(local)
+            external = Path(outside)
+            plant(external, {}, executables=("docker", "sudo", "tegrastats"))
+            absent_runner = RecordingRunner([])
+            absent = collect_inventory(absent_runner, root, check_sudo=True,
+                                       context_hooks=hooks_2026_12_04())["inventory"]["facts"]
+            self.assertEqual(absent["container_runtime"]["status"], "observed")
+            self.assertIs(absent["container_runtime"]["value"]["docker"], False)
+            self.assertIs(absent["admin_without_password"]["value"], False)
+            self.assertIn("not found", absent["telemetry"]["reason"])
+
+            for tool in ("docker", "sudo", "tegrastats"):
+                path = root / "usr/bin" / tool
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(external / tool)
+
+            runner = RecordingRunner([])
+            refused = collect_inventory(runner, root, check_sudo=True,
+                                        context_hooks=hooks_2026_12_04())["inventory"]["facts"]
+            for fact in ("container_runtime", "admin_without_password", "telemetry"):
+                with self.subTest(fact=fact):
+                    self.assertEqual(refused[fact]["status"], "unknown")
+                    self.assertNotIn("scope", refused[fact])
+                    self.assertIn("lookup incomplete", refused[fact]["reason"])
+            self.assertIsNone(refused["container_runtime"]["value"]["docker"])
+            self.assertIs(refused["container_runtime"]["value"]["containerd"], False)
+            self.assertIsNone(refused["admin_without_password"]["value"])
+            text = "\n".join(summary(refused))
+            self.assertIn("[!] Run containers: runtime presence not established", text)
+            self.assertNotIn("no Docker or containerd found", text)
+            self.assertFalse([call for call in runner.calls + absent_runner.calls
+                              if call[0] in ("sudo", "/usr/bin/tegrastats")])
 
     def test_shared_memory_refuses_paths_outside_inspected_root(self):
         for scenario in ("absolute leaf", "relative leaf", "dangling leaf", "parent"):
@@ -189,7 +224,7 @@ class ContextTests(unittest.TestCase):
     def test_telemetry_scratch_failure_retains_inventory_context(self):
         root = Path("/__synthetic_egrit_context_115__")
         runner = RecordingRunner([])
-        with patch.object(context, "_tegrastats_binary", return_value="/synthetic/tegrastats"), \
+        with patch.object(context, "_tegrastats_binary", return_value=("/synthetic/tegrastats", True)), \
                 patch.object(context.tempfile, "TemporaryDirectory",
                              side_effect=OSError(errno.ENOSPC, "private scratch location")):
             facts = collect_context(runner, root, **hooks_2026_12_04())
@@ -229,7 +264,7 @@ class ContextTests(unittest.TestCase):
             result = SimpleNamespace(returncode=124, stdout=stdout, stderr=stderr, timed_out=True, not_found=False)
             runner = RecordingRunner([(("/synthetic/tegrastats",), result)])
             with self.subTest(label=label), \
-                    patch.object(context, "_tegrastats_binary", return_value="/synthetic/tegrastats"), \
+                    patch.object(context, "_tegrastats_binary", return_value=("/synthetic/tegrastats", True)), \
                     patch.object(context.tempfile, "TemporaryDirectory", return_value=nullcontext("/synthetic/scratch")), \
                     patch.object(context.safe, "read_small_file", side_effect=read):
                 facts = collect_context(runner, root, **hooks_2026_12_04())
@@ -372,7 +407,7 @@ class ContextTests(unittest.TestCase):
                     elif variant == "timeout":
                         receipt = CmdResult(list(argv), 124, timed_out=True)
                     return receipt
-                with patch.object(context, "_find_binary", return_value="/fixture/bin/sudo"):
+                with patch.object(context, "_binary_lookup", return_value=("/fixture/bin/sudo", True)):
                     fact = context._sudo(runner, Path("/fixture"), "/fixture/bin")
                 expected = True if variant in ("list", "tuple") else False if variant in ("denied", "missing") else None
                 self.assertEqual(fact["value"], expected)
@@ -400,7 +435,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(cli.main(["device", "--check-sudo"], out=io.StringIO(), err=err), 2)
         self.assertEqual(cli.main(["device", "--observe", "--check-sudo"], out=io.StringIO(), err=err), 2)
         runner = RecordingRunner([(("sudo",), bad("a password is required"))])
-        with patch.object(context, "_find_binary", return_value="/usr/bin/sudo"):
+        with patch.object(context, "_binary_lookup", return_value=("/usr/bin/sudo", True)):
             self.assertEqual(cli.main(["device", "--inventory", "--check-sudo", "--json"], out=io.StringIO(),
                                       runner=runner), 0)
         self.assertEqual([c for c in runner.calls if c[0] == "sudo"], [["sudo", "-n", "true"]])
@@ -571,7 +606,7 @@ class ContextTests(unittest.TestCase):
                 raise PermissionError(13, "Permission denied")
             raise OSError(5, "Input/output error")
 
-        with patch.object(context, "_find_binary", return_value="/usr/bin/runtime"):
+        with patch.object(context, "_binary_lookup", return_value=("/usr/bin/runtime", True)):
             report = context._container_runtime(root, "/usr/bin", attempted.append, unknown)
             self.assertEqual(report["sockets"], {
                 "/var/run/docker.sock": "metadata unreadable: permission denied",

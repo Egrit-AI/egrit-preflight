@@ -61,17 +61,28 @@ def _under(root, path):
     return Path(root) / path.lstrip("/")
 
 
-def _find_binary(root, name, path_env):
+def _binary_candidates(name, path_env):
     for directory in (path_env or DEFAULT_PATH).split(os.pathsep):
-        if not directory.startswith("/"):
-            continue
+        if directory.startswith("/"):
+            yield "/" + str(Path(directory.lstrip("/")) / name)
+
+
+def _binary_lookup(root, candidates):
+    complete = True
+    for path in candidates:
         try:
-            candidate = _rooted_observation_path(root, _under(root, directory) / name)
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return "/" + str(Path(directory.lstrip("/")) / name)
-        except OSError:
+            candidate = _rooted_observation_path(root, _under(root, path))
+            if stat.S_ISREG(candidate.stat().st_mode) and os.access(candidate, os.X_OK):
+                return path, True
+        except (FileNotFoundError, NotADirectoryError):
             continue
-    return None
+        except OSError:
+            complete = False
+    return None, complete
+
+
+def _find_binary(root, name, path_env):
+    return _binary_lookup(root, _binary_candidates(name, path_env))[0]
 
 
 def decode_capabilities(text):
@@ -141,7 +152,10 @@ def _stat_observation(path, stat_path):
 
 
 def _container_runtime(root, path_env, connect, stat_path):
-    value = {name: _find_binary(root, name, path_env) is not None for name in RUNTIME_BINARIES}
+    value = {}
+    for name in RUNTIME_BINARIES:
+        found, complete = _binary_lookup(root, _binary_candidates(name, path_env))
+        value[name] = found is not None if complete else None
     sockets = {}
     for path in RUNTIME_SOCKETS:
         try:
@@ -209,7 +223,10 @@ def _clock(now):
 
 
 def _sudo(runner, root, path_env):
-    if _find_binary(root, "sudo", path_env) is None:
+    sudo, complete = _binary_lookup(root, _binary_candidates("sudo", path_env))
+    if not complete:
+        return _fact(None, "sudo -n true (not run)", "sudo PATH lookup incomplete")
+    if sudo is None:
         return _fact(False, "sudo -n true (not run: no sudo on PATH)")
     requested = ("sudo", "-n", "true")
     result = runner(list(requested), timeout=SUDO_TIMEOUT)
@@ -238,22 +255,15 @@ def _sudo(runner, root, path_env):
 
 
 def _tegrastats_binary(root, path_env):
-    found = _find_binary(root, "tegrastats", path_env)
-    if found:
-        return found
-    for location in TELEMETRY_LOCATIONS:
-        try:
-            candidate = _rooted_observation_path(root, _under(root, location))
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return location
-        except OSError:
-            continue
-    return None
+    candidates = dict.fromkeys((*_binary_candidates("tegrastats", path_env), *TELEMETRY_LOCATIONS))
+    return _binary_lookup(root, candidates)
 
 
 def _telemetry(runner, root, path_env):
     """Whether one bounded tegrastats sample yields a record. Only readability is kept: the sample is discarded."""
-    binary = _tegrastats_binary(root, path_env)
+    binary, complete = _tegrastats_binary(root, path_env)
+    if not complete:
+        return _fact(None, "tegrastats (not run)", "tegrastats lookup incomplete")
     source = f"tegrastats --interval {TELEMETRY_INTERVAL_MS}, one sample, stopped after {TELEMETRY_SECONDS} seconds"
     if binary is None:
         return _fact(None, "tegrastats (not run)", "tegrastats not found: not a Jetson, or not installed here")
@@ -656,8 +666,11 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
 
     facts["python_environments"] = _fact(_python_environments(root, find_spec),
                                          "this Python's module search path (venv, ensurepip, pip); nothing run")
-    facts["container_runtime"] = _fact(_container_runtime(root, path_env, connect, stat_path),
-                                       "PATH lookup; daemon sockets connected to and closed, nothing sent")
+    runtime = _container_runtime(root, path_env, connect, stat_path)
+    gaps = [f"{name} PATH lookup incomplete" for name in RUNTIME_BINARIES if runtime[name] is None]
+    facts["container_runtime"] = _partial_fact(runtime, gaps,
+                                               "PATH lookup; daemon sockets connected to and closed, nothing sent",
+                                               "runtime presence not established")
     facts["gpu_device_nodes"] = _fact(_gpu_device_nodes(root, opener, stat_path),
                                       "device nodes opened read-only and closed; no GPU work")
     try:
@@ -760,6 +773,8 @@ def summary(facts):
         add("ok", "Run containers: a container daemon is reachable from this process")
     elif unreadable:
         add("!", "Run containers: daemon reachability not established (" + "; ".join(unreadable) + ")")
+    elif any(name in rt and rt[name] is None for name in RUNTIME_BINARIES):
+        add("!", "Run containers: runtime presence not established (PATH lookup incomplete)")
     elif installed:
         why = "no daemon socket" if all(v == "absent" for v in sockets.values()) else \
             "; ".join(f"{k}: {v}" for k, v in sockets.items() if v != "absent")
