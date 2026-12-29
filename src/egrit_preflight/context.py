@@ -137,40 +137,40 @@ def _pip_wheel_observation(root, directory):
 
 
 def _python_environments(root, find_spec):
-    def present(name):
-        try:
-            return find_spec(name) is not None
-        except (ImportError, ValueError):
-            return False
-
-    venv, pip = present("venv"), present("pip")
-    ensurepip = False
     gaps = []
-    try:
-        spec = find_spec("ensurepip")
-    except (ImportError, ValueError, OSError):
-        spec = None
-        ensurepip = None
-        gaps.append("ensurepip module lookup unavailable")
+
+    def observe_spec(name):
+        try:
+            spec = find_spec(name)
+        except (ImportError, ValueError, OSError):
+            gaps.append(f"{name} module lookup unavailable")
+            return None, None
+        return spec, spec is not None
+
+    _, venv = observe_spec("venv")
+    _, pip = observe_spec("pip")
+    spec, module_present = observe_spec("ensurepip")
+    ensurepip = None if module_present is None else False
     if spec is not None:
         # Debian and Ubuntu ship the module but remove the wheels it installs from, unless python3-venv is present.
+        wheel_gaps = []
         origin = getattr(spec, "origin", None)
         if isinstance(origin, str) and "\0" not in origin and Path(origin).is_absolute():
             bundled_root = Path(origin).parent
             ensurepip, gap = _pip_wheel_observation(bundled_root, bundled_root / "_bundled")
             if gap:
-                gaps.append(f"interpreter bundled wheels {gap}")
+                wheel_gaps.append(f"interpreter bundled wheels {gap}")
         else:
-            gaps.append("interpreter bundled wheel origin unavailable")
+            wheel_gaps.append("interpreter bundled wheel origin unavailable")
         if not ensurepip:
             wheel_path = "/usr/share/python-wheels"
             ensurepip, gap = _pip_wheel_observation(root, _under(root, wheel_path))
-            if ensurepip:
-                gaps.clear()
-            elif gap:
-                gaps.append(f"{wheel_path} {gap}")
-            if gaps:
-                ensurepip = None
+            if not ensurepip:
+                if gap:
+                    wheel_gaps.append(f"{wheel_path} {gap}")
+                if wheel_gaps:
+                    ensurepip = None
+                    gaps.extend(wheel_gaps)
     return {"venv": venv, "ensurepip": ensurepip, "pip": pip}, gaps
 
 
@@ -790,7 +790,19 @@ def summary(facts):
 
     py = facts.get("python_environments", {}).get("value") or {}
     can_venv = py.get("venv") and py.get("ensurepip")
-    if can_venv and py.get("pip"):
+    if py and (py.get("pip") is None or py.get("venv") is None):
+        pip_status = ("pip availability is unknown" if py.get("pip") is None else
+                      "pip is available" if py.get("pip") else "pip is unavailable")
+        if py.get("venv") is None:
+            venv_status = "venv availability is unknown"
+        elif can_venv:
+            venv_status = "venv with ensurepip is available"
+        elif py.get("venv") and py.get("ensurepip") is None:
+            venv_status = "venv with ensurepip availability is unknown"
+        else:
+            venv_status = "venv with ensurepip is unavailable"
+        add("ok" if can_venv or py.get("pip") else "!", f"Install Python packages: {pip_status}, {venv_status}")
+    elif can_venv and py.get("pip"):
         add("ok", "Install Python packages: venv and pip are available in this Python")
     elif can_venv:
         add("ok", "Install Python packages: venv with ensurepip is available (pip only inside a new venv)")

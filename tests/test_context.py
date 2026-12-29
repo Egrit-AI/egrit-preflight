@@ -608,6 +608,26 @@ class ContextTests(unittest.TestCase):
                     self.assertNotIn("private fixture path", fact["reason"])
                     self.assertIn("venv with ensurepip availability is unknown", "\n".join(summary(facts)))
 
+    def test_venv_and_pip_keep_specification_refusal_unknown_with_a_confirmed_wheel(self):
+        for name in ("venv", "pip"):
+            for refused in (ImportError, ValueError, PermissionError):
+                with self.subTest(name=name, refused=refused.__name__), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    plant(root, {"usr/share/python-wheels/pip-1-py3-none-any.whl": ""})
+
+                    def find_spec(checked):
+                        if checked == name:
+                            raise refused("private fixture lookup")
+                        return SimpleNamespace(origin="frozen")
+
+                    facts = collect_context(RecordingRunner([]), root, **hooks_2026_12_04(find_spec=find_spec))
+                    fact = facts["python_environments"]
+                    self.assertEqual(fact["value"], {**dict.fromkeys(("venv", "pip", "ensurepip"), True), name: None})
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertIn(f"{name} module lookup unavailable", fact["reason"])
+                    self.assertNotIn("private fixture lookup", fact["reason"])
+                    self.assertIn("availability is unknown", "\n".join(summary(facts)))
+
     def test_host_like_case(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
