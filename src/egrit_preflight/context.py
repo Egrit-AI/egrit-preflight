@@ -378,17 +378,24 @@ def _usb_devices(root):
 
 def _limits(getrlimit):
     if getrlimit is None:
-        return None
+        return None, []
     import resource
-    out = {}
+    out, gaps = {}, []
     for key, name in (("open_files", "RLIMIT_NOFILE"), ("processes", "RLIMIT_NPROC")):
         number = getattr(resource, name, None)
         if number is None:
-            out[key] = None
+            gaps.append(f"{key} limit unsupported")
             continue
-        soft, _hard = getrlimit(number)
+        try:
+            soft, _hard = getrlimit(number)
+        except (OSError, TypeError, ValueError):
+            gaps.append(f"{key} limit unavailable")
+            continue
+        if type(soft) is not int or (soft < 0 and soft != resource.RLIM_INFINITY):
+            gaps.append(f"{key} limit invalid")
+            continue
         out[key] = None if soft == resource.RLIM_INFINITY else soft
-    return out
+    return out or None, gaps
 
 
 # Clock lock and thermal state (#229). Only comparisons and counts are kept; no frequency or temperature is.
@@ -738,11 +745,10 @@ def collect_context(runner=run, root=Path("/"), check_sudo=False, path_env=None,
     facts["shm_total_bytes"] = _fact(shm, "/dev/shm statvfs")
     facts["cameras"] = _fact(_cameras(root), "/dev/video* (names only; nothing opened)")
     facts["usb_devices"] = _fact(_usb_devices(root), "/sys/bus/usb/devices (count only)")
-    try:
-        limits = _limits(getrlimit)
-    except (OSError, ValueError):
-        limits = None
-    facts["limits"] = _fact(limits, "getrlimit RLIMIT_NOFILE, RLIMIT_NPROC (soft; null means unlimited)")
+    limits, limit_gaps = _limits(getrlimit)
+    facts["limits"] = _partial_fact(limits, limit_gaps,
+                                    "getrlimit RLIMIT_NOFILE, RLIMIT_NPROC (soft; null means unlimited)",
+                                    "resource limits unavailable")
     evidence = mount_evidence(root)
     facts["host_file_mounts"] = _fact(evidence, "/proc/self/mountinfo (counts only; no path but the release file)",
                                       "/proc/self/mountinfo could not be read")

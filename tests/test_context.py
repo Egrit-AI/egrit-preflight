@@ -912,6 +912,32 @@ class ContextTests(unittest.TestCase):
             with patch.object(Path, "read_text", side_effect=AssertionError("vendor ID content read")):
                 self.assertEqual(context._usb_devices(root), 2)
 
+    def test_resource_limits_keep_observed_soft_limit_when_peer_is_unknown(self):
+        for state in ("unsupported", "denied", "invalid", "unlimited"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                constants = SimpleNamespace(RLIMIT_NOFILE=1, RLIM_INFINITY=-1)
+                if state != "unsupported":
+                    constants.RLIMIT_NPROC = 2
+
+                def soft_limit(number):
+                    if number == constants.RLIMIT_NOFILE:
+                        return 256, 512
+                    if state == "denied":
+                        raise PermissionError("private fixture")
+                    return (True, 512) if state == "invalid" else (-1, -1)
+
+                with patch.dict("sys.modules", {"resource": constants}):
+                    fact = collect_context(RecordingRunner([]), Path(directory), **hooks_2026_12_04(
+                        getrlimit=soft_limit, list_fds=fds({}), own_pid=1))["limits"]
+                if state == "unlimited":
+                    self.assertEqual(fact["value"], {"open_files": 256, "processes": None})
+                    self.assertEqual(fact["status"], "observed")
+                else:
+                    self.assertEqual(fact["value"], {"open_files": 256})
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertIn("processes", fact["reason"])
+                    self.assertNotIn("private fixture", fact["reason"])
+
     def test_inventory_peripheral_refusal_is_unknown_not_zero(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
