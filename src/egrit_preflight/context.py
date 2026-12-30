@@ -718,13 +718,20 @@ def _is_gpu_holder_target(target):
 
 def _gpu_other_users(root, own_pid, list_fds):
     """Other processes visible to this user that hold a GPU device node open. Counts only; no pid or name kept."""
+    proc = _under(root, "/proc")
+    pids = []
     try:
-        pids = [entry for entry in _sys_entries(root, _under(root, "/proc"))
-                if PROC_PID_NAME.fullmatch(entry.name) and int(entry.name) <= MAX_LINUX_PID]
+        _rooted_observation_path(root, proc)
+        with os.scandir(proc) as entries:
+            for entry in entries:
+                name = entry.name
+                if not PROC_PID_NAME.fullmatch(name) or int(name) > MAX_LINUX_PID:
+                    continue
+                if len(pids) == MAX_PROCESSES:
+                    return None, f"more than {MAX_PROCESSES} processes"
+                pids.append(proc / name)
     except OSError as exc:
         return None, _why(exc)
-    if len(pids) > MAX_PROCESSES:
-        return None, f"more than {MAX_PROCESSES} processes"
     holding = not_inspected = 0
     for pid_dir in pids:
         if pid_dir.name == str(own_pid):

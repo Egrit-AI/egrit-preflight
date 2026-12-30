@@ -1692,6 +1692,41 @@ class BoardStateTests(unittest.TestCase):
             value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
 
+    def test_gpu_holder_process_limit_stops_enumeration_before_descriptor_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / "proc"
+            proc.mkdir()
+            seen = []
+
+            def names():
+                for name in ("self", "100", "101", "102", "103"):
+                    seen.append(name)
+                    yield name
+
+            # Both directory APIs see the same roster. Only the streaming path should
+            # stop after detecting the first process beyond the existing bound.
+            with patch.object(context, "MAX_PROCESSES", 2), \
+                    patch.object(Path, "iterdir", lambda path: (path / name for name in names())), \
+                    patch.object(os, "scandir", lambda _: nullcontext(SimpleNamespace(name=name) for name in names())):
+                def no_descriptor(_):
+                    raise AssertionError("over-limit process roster was inspected")
+                value, reason = context._gpu_other_users(root, 1, no_descriptor)
+            self.assertEqual((value, reason), (None, "more than 2 processes"))
+            self.assertEqual(seen, ["self", "100", "101", "102"])
+
+            scanned = []
+            with patch.object(context, "MAX_PROCESSES", 2), patch.object(
+                os, "scandir",
+                lambda _: nullcontext(iter([SimpleNamespace(name=name) for name in ("self", "100", "101")])),
+            ):
+                def descriptor(path):
+                    scanned.append(path.name)
+                    return ["/dev/nvidia0"] if path.name == "100" else []
+                value, reason = context._gpu_other_users(root, 1, descriptor)
+            self.assertEqual(scanned, ["100", "101"])
+            self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
+
     def test_gpu_holders_ignore_noncanonical_descriptor_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
