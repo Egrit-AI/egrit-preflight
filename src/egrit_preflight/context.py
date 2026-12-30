@@ -743,8 +743,15 @@ def _gpu_other_users(root, own_pid, list_fds):
         return None, _why(exc)
     holding = not_inspected = 0
     fd_directories = set()
+    own_pid_name = str(own_pid)
+    if Path(root) != Path("/"):
+        # An alternate PID path can alias the collector even though its numeric name is different.
+        try:
+            fd_directories.add(_rooted_observation_path(root, proc / own_pid_name / "fd"))
+        except OSError:
+            pass  # no contained collector descriptor path was established
     for pid_dir in pids:
-        if pid_dir.name == str(own_pid):
+        if pid_dir.name == own_pid_name:
             continue
         try:
             # Validate the directory, not the fd link targets: their raw spelling is
