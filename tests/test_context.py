@@ -1617,7 +1617,7 @@ class BoardStateTests(unittest.TestCase):
     def test_other_gpu_users_counts_visible_holders_only(self):
         table = {"100": ["/dev/nvhost-ctrl-gpu", "/dev/null"], "101": ["/dev/nvmap", "/dev/video0"],
                  "102": PermissionError(errno.EACCES, "Permission denied"), "103": ["/dev/nvgpu/igpu0/ctrl"],
-                 "104": FileNotFoundError(), "1": ["/dev/nvidia0"]}
+                 "104": ProcessLookupError(), "1": ["/dev/nvidia0"]}
         facts = self.collect({}, pids=("1", "100", "101", "102", "103", "104", "self"), list_fds=fds(table))
         self.assertEqual(facts["gpu_other_users"]["value"], {"holding_gpu_nodes": 2, "processes_not_inspected": 1})
         self.assertIn("[!] Other GPU users: 2 other visible processes hold the GPU open; 1 process could not be "
@@ -1688,9 +1688,25 @@ class BoardStateTests(unittest.TestCase):
             fd.mkdir(parents=True)
             os.symlink("/dev/nvidia0", fd / "3")
             os.symlink("/dev/null", fd / "4")
-            (root / "proc/201").mkdir()  # no fd directory: the process has gone
             value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
+
+    def test_missing_fd_directory_requires_a_second_look_at_the_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fd = root / "proc/200/fd"
+            fd.mkdir(parents=True)
+            (fd / "3").symlink_to("/dev/nvidia0")
+            (root / "proc/201").mkdir()  # PID remains visible, but its fd directory is unavailable
+            (root / "proc/202").mkdir()
+
+            def list_fds(pid):
+                if pid.name == "202":
+                    pid.rmdir()  # PID disappeared since roster enumeration
+                return context._list_fds(pid)
+
+            value, reason = context._gpu_other_users(root, 1, list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 1}, None))
 
     def test_gpu_holder_process_limit_stops_enumeration_before_descriptor_reads(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -750,8 +750,18 @@ def _gpu_other_users(root, own_pid, list_fds):
             # the observation, and must never be dereferenced as an input file.
             _rooted_observation_path(root, pid_dir / "fd")
             targets = list_fds(pid_dir)
-        except (FileNotFoundError, ProcessLookupError):
+        except ProcessLookupError:
             continue  # the process ended while being read
+        except FileNotFoundError:
+            # A missing fd directory alone does not establish that the PID went away.
+            try:
+                _rooted_observation_path(root, pid_dir).stat()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                pass  # the PID observation is incomplete
+            not_inspected += 1
+            continue
         except OSError:
             not_inspected += 1
             continue
