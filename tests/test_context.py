@@ -1316,7 +1316,7 @@ class BoardStateTests(unittest.TestCase):
 
     def test_unrecognised_trip_indices_preserve_uncertainty_and_independent_crossings(self):
         zone = "sys/class/thermal/thermal_zone1"
-        for trip in ("01", "1000"):
+        for trip in ("01", "1000", "-1", "٠", ""):
             for at_trip in (False, True):
                 with self.subTest(trip=trip, at_trip=at_trip):
                     files = board_sysfs(temp=TRIP if at_trip else "1000")

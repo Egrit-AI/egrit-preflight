@@ -582,11 +582,11 @@ def _zone(root, zone, read):
         return kind, None, False
     complete, indices = not type_refused, set()
     for name in names:
-        match = re.fullmatch(r"trip_point_([0-9]+)_(?:type|temp)", name)
+        match = re.fullmatch(r"trip_point_(.*)_(?:type|temp)", name, flags=re.DOTALL)
         if match is None:
             continue
         index = match.group(1)
-        if len(index) > 3 or (len(index) > 1 and index.startswith("0")):
+        if re.fullmatch(r"0|[1-9][0-9]{0,2}", index) is None:
             complete = False
             continue
         indices.add(int(index))
