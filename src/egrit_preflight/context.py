@@ -742,13 +742,19 @@ def _gpu_other_users(root, own_pid, list_fds):
     except OSError as exc:
         return None, _why(exc)
     holding = not_inspected = 0
+    fd_directories = set()
     for pid_dir in pids:
         if pid_dir.name == str(own_pid):
             continue
         try:
             # Validate the directory, not the fd link targets: their raw spelling is
             # the observation, and must never be dereferenced as an input file.
-            _rooted_observation_path(root, pid_dir / "fd")
+            fd_directory = _rooted_observation_path(root, pid_dir / "fd")
+            if fd_directory in fd_directories:
+                # One resolved descriptor directory can substantiate at most one holder.
+                not_inspected += 1
+                continue
+            fd_directories.add(fd_directory)
             targets = list_fds(pid_dir)
         except ProcessLookupError:
             continue  # the process ended while being read

@@ -1681,6 +1681,29 @@ class BoardStateTests(unittest.TestCase):
                     if kind.startswith("escape"):
                         self.assertFalse(any(path == target or target in path.parents for path in accesses))
 
+    def test_aliased_fd_directory_does_not_confirm_a_second_gpu_holder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fd = root / "proc/200/fd"
+            fd.mkdir(parents=True)
+            (fd / "3").symlink_to("/dev/nvidia0")
+            alias = root / "proc/201/fd"
+            alias.parent.mkdir()
+            alias.symlink_to(fd)
+            peer = root / "proc/202/fd"
+            peer.mkdir(parents=True)
+            (peer / "4").symlink_to("/dev/nvhost-ctrl-gpu")
+            inspected = []
+
+            def list_fds(pid):
+                inspected.append((pid / "fd").resolve())
+                return context._list_fds(pid)
+
+            value, reason = context._gpu_other_users(root, 1, list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 1}, None))
+        self.assertEqual(inspected.count(fd), 1)
+        self.assertIn(peer, inspected)
+
     def test_default_fd_reader_follows_planted_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
