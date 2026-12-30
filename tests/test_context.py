@@ -1623,6 +1623,21 @@ class BoardStateTests(unittest.TestCase):
         self.assertIn("[!] Other GPU users: 2 other visible processes hold the GPU open; 1 process could not be "
                       "inspected", "\n".join(summary(facts)))
 
+    def test_gpu_holders_count_only_native_proc_pid_names(self):
+        malformed = ("0", "0001", "0100", "١٠٠", "²", "4194304", "99999999")
+        ordinary = ("cpu", "self", "thread-self")
+        inspected = []
+
+        def list_fds(pid_dir):
+            inspected.append(pid_dir.name)
+            return ["/dev/nvidia0"]
+
+        facts = self.collect({}, pids=("1", "100", "4194303", *malformed, *ordinary), list_fds=list_fds)
+        fact = facts["gpu_other_users"]
+        self.assertEqual(set(inspected), {"100", "4194303"})
+        self.assertEqual(fact["value"], {"holding_gpu_nodes": 2, "processes_not_inspected": 0})
+        self.assertEqual(fact["status"], "observed")
+
     def test_none_visible_never_claims_exclusive_access(self):
         for table, mark in (({"100": ["/dev/nvmap"]}, "ok"), ({"100": PermissionError()}, "!")):
             facts = self.collect({}, pids=("100",), list_fds=fds(table))

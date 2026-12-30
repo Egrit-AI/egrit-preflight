@@ -417,6 +417,8 @@ THROTTLE_TRIP_TYPES = ("passive", "hot", "critical")
 GPU_HOLDER_NODES = re.compile(r"/dev/(nvhost-ctrl-gpu|nvhost-gpu|nvhost-as-gpu|nvhost-prof-gpu|nvgpu/.+|nvidia[0-9]+"
                               r"|nvidiactl|nvidia-uvm)")
 MAX_PROCESSES = 10000
+MAX_LINUX_PID = (1 << 22) - 1  # the highest PID below Linux's pid_max ceiling
+PROC_PID_NAME = re.compile(r"[1-9][0-9]{0,6}")
 
 
 def _read_sys(path):
@@ -699,7 +701,8 @@ def _list_fds(pid_dir):
 def _gpu_other_users(root, own_pid, list_fds):
     """Other processes visible to this user that hold a GPU device node open. Counts only; no pid or name kept."""
     try:
-        pids = [p for p in _sys_entries(root, _under(root, "/proc")) if p.name.isdigit()]
+        pids = [entry for entry in _sys_entries(root, _under(root, "/proc"))
+                if PROC_PID_NAME.fullmatch(entry.name) and int(entry.name) <= MAX_LINUX_PID]
     except OSError as exc:
         return None, _why(exc)
     if len(pids) > MAX_PROCESSES:
