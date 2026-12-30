@@ -1665,11 +1665,11 @@ class BoardStateTests(unittest.TestCase):
                     receipt.symlink_to(os.path.relpath(target, receipt.parent)
                                        if kind == "escape_relative" else target)
                     accesses = []
-                    native = os.listdir
+                    native = os.scandir
                     def list_dir(path):
                         accesses.append(Path(path).resolve())
                         return native(path)
-                    with patch.object(os, "listdir", list_dir):
+                    with patch.object(os, "scandir", list_dir):
                         value, reason = context._gpu_other_users(root, 1, context._list_fds)
                     if kind == "contained":
                         self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 0}, None))
@@ -1712,6 +1712,33 @@ class BoardStateTests(unittest.TestCase):
                         (fd / name).symlink_to(target)
             value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 0}, None))
+
+    def test_gpu_holder_descriptor_limit_preserves_positive_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for pid, targets in (
+                ("200", ["/dev/null"] * 3),
+                ("201", ["/dev/nvidia0"] * 3),
+                ("202", ["/dev/null"] * 2),
+                ("203", ["/dev/null", "/dev/nvidia0"]),
+            ):
+                fd = root / "proc" / pid / "fd"
+                fd.mkdir(parents=True)
+                for index, target in enumerate(targets):
+                    (fd / str(index)).symlink_to(target)
+            native = os.readlink
+            scanned = {}
+
+            def readlink(path, *args, **kwargs):
+                if Path(path).parent.name == "fd":
+                    pid = Path(path).parent.parent.name
+                    scanned[pid] = scanned.get(pid, 0) + 1
+                return native(path, *args, **kwargs)
+
+            with patch.object(context, "MAX_FD_ENTRIES", 2), patch.object(os, "readlink", readlink):
+                value, reason = context._gpu_other_users(root, 1, context._list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 1}, None))
+        self.assertEqual(scanned, {"200": 2, "201": 2, "202": 2, "203": 2})
 
     def test_vanished_or_unreadable_fd_does_not_hide_a_confirmed_gpu_holder(self):
         for failure in (FileNotFoundError, PermissionError):

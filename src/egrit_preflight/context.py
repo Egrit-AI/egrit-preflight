@@ -420,6 +420,7 @@ MAX_PROCESSES = 10000
 MAX_LINUX_PID = (1 << 22) - 1  # the highest PID below Linux's pid_max ceiling
 PROC_PID_NAME = re.compile(r"[1-9][0-9]{0,6}")
 MAX_FD = (1 << 31) - 1  # descriptors are nonnegative signed ints
+MAX_FD_ENTRIES = 4096
 PROC_FD_NAME = re.compile(r"0|[1-9][0-9]{0,9}")
 
 
@@ -691,14 +692,20 @@ def _throttling(root, read):
 def _list_fds(pid_dir):
     fd_dir = pid_dir / "fd"
     targets = []
-    for name in os.listdir(fd_dir):
-        if not PROC_FD_NAME.fullmatch(name) or int(name) > MAX_FD:
-            continue
-        try:
-            targets.append(os.readlink(fd_dir / name))
-        except OSError:
-            # Losing one descriptor's observation does not discard valid peers.
-            targets.append(None)
+    with os.scandir(fd_dir) as entries:
+        for index, entry in enumerate(entries):
+            if index == MAX_FD_ENTRIES:
+                # A partial scan cannot establish that this process has no GPU descriptor.
+                targets.append(None)
+                break
+            name = entry.name
+            if not PROC_FD_NAME.fullmatch(name) or int(name) > MAX_FD:
+                continue
+            try:
+                targets.append(os.readlink(fd_dir / name))
+            except OSError:
+                # Losing one descriptor's observation does not discard valid peers.
+                targets.append(None)
     return targets
 
 
