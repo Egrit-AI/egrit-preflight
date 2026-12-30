@@ -1283,6 +1283,30 @@ class BoardStateTests(unittest.TestCase):
             self.assertNotIn(str(foreign), json.dumps(fact))
             self.assertIn("thermal_zone1 at or above", "\n".join(summary(facts)))
 
+    def test_unusable_zone_type_keeps_observation_incomplete(self):
+        for label in (PermissionError("fixture"), "bad\nlabel", "bad\tlabel", "gpu-é", "", "x" * 201):
+            for at_trip in (False, True):
+                with self.subTest(label=label, at_trip=at_trip):
+                    def read(path):
+                        if path.name == "type" and path.parent.name == "thermal_zone1":
+                            if isinstance(label, OSError):
+                                raise label
+                            return label
+                        return context._read_sys(path)
+
+                    files = board_sysfs(temp=TRIP if at_trip else "1000")
+                    fact = self.collect(files, read_sys=read)["throttling"]
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertEqual(fact["value"], {"zones_compared": 2 if at_trip else 1,
+                                                     "zones_not_comparable": 1,
+                                                     "zones_without_relevant_trip": 0,
+                                                     "zones_at_or_above_trip": ["thermal_zone1"] if at_trip else []})
+        files = board_sysfs(temp=TRIP)
+        del files["sys/class/thermal/thermal_zone1/type"]
+        fact = self.collect(files)["throttling"]
+        self.assertEqual(fact["status"], "observed")
+        self.assertEqual(fact["value"]["zones_at_or_above_trip"], ["thermal_zone1"])
+
     def test_refused_trip_keeps_independent_same_zone_crossing(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

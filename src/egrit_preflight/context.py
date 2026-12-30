@@ -568,15 +568,18 @@ def _thermal_integer(value):
 
 def _zone(root, zone, read):
     """One zone: (kind, state, complete). state is "crossed", "below", "no relevant trip" or None (not comparable);
-    complete is False when any listed trip point or the temperature could not be read or recognised."""
+    complete is False when a present label, a listed trip point or the temperature could not be read or recognised."""
     type_refused = False
     try:
-        kind = safe.as_str(read(zone / "type")) or zone.name
-    except safe.OutsideRootError:
-        kind = zone.name
-        type_refused = True
+        kind = read(zone / "type")
+        if not isinstance(kind, str) or re.fullmatch(r"[ -~]{1,200}", kind) is None:
+            kind = zone.name
+            type_refused = True
+    except (FileNotFoundError, NotADirectoryError):
+        kind = zone.name  # older captures can omit the optional label
     except OSError:
         kind = zone.name
+        type_refused = True
     try:
         names = [p.name for p in _sys_entries(root, zone)]
     except OSError:
