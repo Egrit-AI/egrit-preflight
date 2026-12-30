@@ -1747,6 +1747,31 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 1}, None))
         self.assertEqual({pid.name for pid in inspected}, {"200", "201"})
 
+    def test_incomplete_fd_enumeration_does_not_hide_a_readable_alias(self):
+        for first, holders, scan_count in (
+            ([None, "/dev/null"], 1, 2),
+            (["/dev/nvidia0 (deleted)"], 1, 2),
+            ([None, "/dev/nvidia0"], 1, 1),
+            (["/dev/null"], 0, 1),
+        ):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fd = root / "proc/200/fd"
+                fd.mkdir(parents=True)
+                (fd / "3").symlink_to("/dev/nvidia0")
+                alias = root / "proc/201/fd"
+                alias.parent.mkdir()
+                alias.symlink_to(fd)
+                scanned = []
+
+                def list_fds(pid):
+                    scanned.append(pid)
+                    return first if len(scanned) == 1 else context._list_fds(pid)
+
+                value, reason = context._gpu_other_users(root, 1, list_fds)
+                self.assertEqual((value, reason), ({"holding_gpu_nodes": holders, "processes_not_inspected": 1}, None))
+                self.assertEqual(len(scanned), scan_count)
+
     def test_default_fd_reader_follows_planted_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

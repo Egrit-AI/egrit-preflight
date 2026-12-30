@@ -762,8 +762,6 @@ def _gpu_other_users(root, own_pid, list_fds):
                 not_inspected += 1
                 continue
             targets = list_fds(pid_dir)
-            # A failed enumeration does not make a later alias redundant.
-            fd_directories.add(fd_directory)
         except ProcessLookupError:
             continue  # the process ended while being read
         except FileNotFoundError:
@@ -784,6 +782,8 @@ def _gpu_other_users(root, own_pid, list_fds):
             holding += 1
         elif None in holders:
             not_inspected += 1
+            continue  # an incomplete scan without a holder leaves a later alias eligible
+        fd_directories.add(fd_directory)
     return {"holding_gpu_nodes": holding, "processes_not_inspected": not_inspected}, None
 
 
