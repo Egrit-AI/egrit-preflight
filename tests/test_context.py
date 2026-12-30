@@ -1503,6 +1503,30 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual(fact["status"], "observed")
         self.assertIs(fact["value"]["gpu"], True)
 
+    def test_noncanonical_cpu_indices_do_not_establish_clock_state(self):
+        for index in ("01", "+1", "-1", "١", "10000"):
+            for reading in (FREQ, "1000"):
+                with self.subTest(index=index, reading=reading):
+                    files = board_sysfs()
+                    prefix = f"sys/devices/system/cpu/cpu{index}/cpufreq/"
+                    files[prefix + "scaling_min_freq"] = reading + "\n"
+                    files[prefix + "scaling_max_freq"] = FREQ + "\n"
+                    fact = self.collect(files)["clocks_locked"]
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertIn("unrecognised core index", fact["value"]["cpu"])
+                    self.assertIs(fact["value"]["gpu"], True)
+                    self.assertIs(fact["value"]["emc"], True)
+        files = board_sysfs(cpu_min="1000")
+        files["sys/devices/system/cpu/cpu01/online"] = "1\n"
+        files["sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq"] = "500\n"
+        fact = self.collect(files)["clocks_locked"]
+        self.assertEqual(fact["status"], "unknown")
+        self.assertIs(fact["value"]["cpu"], False)
+        self.assertIn("unrecognised core index", fact["reason"])
+        files = board_sysfs()
+        files["sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq"] = "500\n"
+        self.assertEqual(self.collect(files)["clocks_locked"]["status"], "observed")
+
     def test_partial_evidence_is_unknown_but_keeps_its_counts(self):
         """Re-review of #230: incomplete evidence keeps its values but is never `observed`."""
         files = board_sysfs()

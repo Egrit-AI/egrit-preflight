@@ -482,9 +482,19 @@ def _cpu_pairs(root, read):
     """One pair per online core. A core is offline only when its `online` file says 0; a missing cpufreq directory on
     an online core is a gap, not an offline core."""
     pairs, gaps = [], []
-    cores = sorted((p for p in _sys_entries(root, _under(root, CPU_SYSFS)) if re.fullmatch(r"cpu[0-9]{1,4}", p.name)),
-                   key=lambda p: int(p.name[3:]))
-    for core in cores:
+    cores, bad_index = [], False
+    for entry in _sys_entries(root, _under(root, CPU_SYSFS)):
+        match = re.fullmatch(r"cpu([+-]?\d+)", entry.name)
+        if match is None:  # cpufreq, cpuidle and other ordinary siblings are not core entries
+            continue
+        index = match.group(1)
+        if re.fullmatch(r"0|[1-9][0-9]{0,3}", index) is None:
+            bad_index = True
+            continue
+        cores.append((int(index), entry))
+    if bad_index:
+        gaps.append("unrecognised core index")
+    for _, core in sorted(cores):
         try:
             online = read(core / "online")
         except (FileNotFoundError, NotADirectoryError):
