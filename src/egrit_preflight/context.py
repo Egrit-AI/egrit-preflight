@@ -556,6 +556,7 @@ def _clocks_fact(root, read):
 
 
 KNOWN_TRIP_TYPES = ("active",) + THROTTLE_TRIP_TYPES
+THERMAL_INDEX = re.compile(r"0|[1-9][0-9]{0,2}")
 
 
 def _thermal_integer(value):
@@ -586,7 +587,7 @@ def _zone(root, zone, read):
         if match is None:
             continue
         index = match.group(1)
-        if re.fullmatch(r"0|[1-9][0-9]{0,2}", index) is None:
+        if THERMAL_INDEX.fullmatch(index) is None:
             complete = False
             continue
         indices.add(int(index))
@@ -632,7 +633,7 @@ def _throttling(root, read):
 
     try:
         zones = sorted(p for p in _sys_entries(root, _under(root, THERMAL_SYSFS))
-                       if re.fullmatch(r"thermal_zone[0-9]{1,3}", p.name))
+                       if p.name.startswith("thermal_zone"))
     except OSError as exc:
         return None, [_why(exc)]
     if not zones:
@@ -640,6 +641,9 @@ def _throttling(root, read):
     value = {"zones_compared": 0, "zones_not_comparable": 0, "zones_without_relevant_trip": 0,
              "zones_at_or_above_trip": []}
     for zone in zones:
+        if THERMAL_INDEX.fullmatch(zone.name.removeprefix("thermal_zone")) is None:
+            value["zones_not_comparable"] += 1
+            continue
         kind, state, complete = _zone(root, zone, read)
         if state == "crossed":
             value["zones_at_or_above_trip"].append(kind)
@@ -653,7 +657,7 @@ def _throttling(root, read):
     gaps = []
     if value["zones_not_comparable"]:
         gaps.append(f"{value['zones_not_comparable']} zone(s) with an unreadable, incomplete or unrecognised "
-                    "temperature or trip point")
+                    "zone name, temperature or trip point")
     if not value["zones_compared"]:
         gaps.append("no zone could be compared with a passive, hot or critical trip point")
         if not value["zones_at_or_above_trip"]:

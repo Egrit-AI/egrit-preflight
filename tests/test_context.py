@@ -1329,6 +1329,30 @@ class BoardStateTests(unittest.TestCase):
                                                     "zones_without_relevant_trip": 0,
                                                     "zones_at_or_above_trip": ["gpu-thermal"] if at_trip else []})
 
+    def test_unrecognised_thermal_zone_indices_do_not_establish_observation(self):
+        directory = "sys/class/thermal/"
+        source = directory + "thermal_zone1/"
+        for index in ("01", "1000", "-1", "٠", ""):
+            for at_trip in (False, True):
+                with self.subTest(index=index, at_trip=at_trip):
+                    files = board_sysfs(temp=TRIP if at_trip else "1000")
+                    bogus = directory + "thermal_zone" + index + "/"
+                    for path, content in tuple(files.items()):
+                        if path.startswith(source):
+                            files[bogus + path.removeprefix(source)] = content
+                    files[bogus + "type"] = "fixture-private-name\n"
+
+                    def read(path):
+                        self.assertNotIn("thermal_zone" + index, path.parts)
+                        return context._read_sys(path)
+
+                    fact = self.collect(files, read_sys=read)["throttling"]
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertEqual(fact["value"], {"zones_compared": 2, "zones_not_comparable": 1,
+                                                     "zones_without_relevant_trip": 0,
+                                                     "zones_at_or_above_trip": ["gpu-thermal"] if at_trip else []})
+                    self.assertNotIn("fixture-private-name", json.dumps(fact))
+
     def test_signed_decimal_temperature_and_valid_sibling_crossing_remain_observed(self):
         files = board_sysfs(temp="-1000")
         files["sys/class/thermal/thermal_zone0/temp"] = TRIP + "\n"
