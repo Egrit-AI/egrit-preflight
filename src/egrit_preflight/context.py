@@ -580,14 +580,22 @@ def _zone(root, zone, read):
         names = [p.name for p in _sys_entries(root, zone)]
     except OSError:
         return kind, None, False
-    indices = sorted({int(m.group(1)) for m in (re.fullmatch(r"trip_point_([0-9]{1,3})_(?:type|temp)", n)
-                                                 for n in names) if m})
+    complete, indices = not type_refused, set()
+    for name in names:
+        match = re.fullmatch(r"trip_point_([0-9]+)_(?:type|temp)", name)
+        if match is None:
+            continue
+        index = match.group(1)
+        if len(index) > 3 or (len(index) > 1 and index.startswith("0")):
+            complete = False
+            continue
+        indices.add(int(index))
     try:
         temp = _thermal_integer(read(zone / "temp"))
     except (OSError, ValueError):
         return kind, None, False
-    complete, relevant = not type_refused, []
-    for n in indices:
+    relevant = []
+    for n in sorted(indices):
         try:
             trip_kind = read(zone / f"trip_point_{n}_type")
         except OSError:

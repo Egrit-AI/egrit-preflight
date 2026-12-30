@@ -1314,6 +1314,21 @@ class BoardStateTests(unittest.TestCase):
                     self.assertEqual(fact["value"], {"zones_compared": 1, "zones_not_comparable": 1,
                                                     "zones_without_relevant_trip": 0, "zones_at_or_above_trip": []})
 
+    def test_unrecognised_trip_indices_preserve_uncertainty_and_independent_crossings(self):
+        zone = "sys/class/thermal/thermal_zone1"
+        for trip in ("01", "1000"):
+            for at_trip in (False, True):
+                with self.subTest(trip=trip, at_trip=at_trip):
+                    files = board_sysfs(temp=TRIP if at_trip else "1000")
+                    files[f"{zone}/trip_point_{trip}_type"] = "passive\n"
+                    files[f"{zone}/trip_point_{trip}_temp"] = "1\n"
+                    fact = self.collect(files)["throttling"]
+                    self.assertEqual(fact["status"], "unknown")
+                    self.assertEqual(fact["value"], {"zones_compared": 2 if at_trip else 1,
+                                                    "zones_not_comparable": 1,
+                                                    "zones_without_relevant_trip": 0,
+                                                    "zones_at_or_above_trip": ["gpu-thermal"] if at_trip else []})
+
     def test_signed_decimal_temperature_and_valid_sibling_crossing_remain_observed(self):
         files = board_sysfs(temp="-1000")
         files["sys/class/thermal/thermal_zone0/temp"] = TRIP + "\n"
