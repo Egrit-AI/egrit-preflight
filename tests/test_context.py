@@ -1478,6 +1478,31 @@ class BoardStateTests(unittest.TestCase):
                 self.assertEqual(facts["clocks_locked"]["status"], "unknown")
                 self.assertIn("not established for GPU 17000000.ga10b invalid frequency pair", "\n".join(summary(facts)))
 
+    def test_oversized_frequency_receipts_are_unknown_and_keep_independent_values(self):
+        cpu = "sys/devices/system/cpu/cpu0/cpufreq/"
+        gpu = "sys/class/devfreq/17000000.ga10b/"
+        for outside in ("18446744073709551616", "9" * 21):
+            for domain, prefix, minimum, maximum in (
+                ("cpu", cpu, "scaling_min_freq", "scaling_max_freq"),
+                ("gpu", gpu, "min_freq", "max_freq"),
+            ):
+                for equal in (False, True):
+                    with self.subTest(value=outside, domain=domain, equal=equal):
+                        files = board_sysfs()
+                        files[prefix + maximum] = outside + "\n"
+                        if equal:
+                            files[prefix + minimum] = outside + "\n"
+                        fact = self.collect(files)["clocks_locked"]
+                        self.assertEqual(fact["status"], "unknown")
+                        self.assertIn("invalid frequency pair", fact["value"][domain])
+                        self.assertIs(fact["value"]["gpu" if domain == "cpu" else "cpu"], True)
+                        self.assertNotIn(outside, json.dumps(fact))
+        files = board_sysfs(gpu_min="18446744073709551615")
+        files[gpu + "max_freq"] = "18446744073709551615\n"
+        fact = self.collect(files)["clocks_locked"]
+        self.assertEqual(fact["status"], "observed")
+        self.assertIs(fact["value"]["gpu"], True)
+
     def test_partial_evidence_is_unknown_but_keeps_its_counts(self):
         """Re-review of #230: incomplete evidence keeps its values but is never `observed`."""
         files = board_sysfs()

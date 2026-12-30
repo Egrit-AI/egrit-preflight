@@ -434,13 +434,16 @@ def _why(exc):
 def _min_equals_max(read, low, high):
     """True when the minimum frequency equals the maximum, as jetson_clocks sets them. The values are discarded.
 
-    Both must be positive whole numbers with the minimum no higher than the maximum; anything else is not an observed
-    frequency pair and raises ValueError.
+    Both must be bounded positive decimal values with the minimum no higher than the maximum; anything else is not an
+    observed frequency pair and raises ValueError.
     """
-    a, b = read(low), read(high)
-    if not (a.isdigit() and b.isdigit()) or int(a) <= 0 or int(b) <= 0 or int(a) > int(b):
+    readings = (read(low), read(high))
+    if not all(re.fullmatch(r"[0-9]{1,20}", value) for value in readings):
         raise ValueError("not a valid frequency pair")
-    return int(a) == int(b)
+    minimum, maximum = map(int, readings)
+    if not 0 < minimum <= maximum < (1 << 64):
+        raise ValueError("not a valid frequency pair")
+    return minimum == maximum
 
 
 def _pairs_state(pairs, read):
