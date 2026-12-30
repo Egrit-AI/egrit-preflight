@@ -1692,6 +1692,27 @@ class BoardStateTests(unittest.TestCase):
             value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
 
+    def test_gpu_holders_ignore_noncanonical_descriptor_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = {
+                "200": {"00": "/dev/nvidia0", "+1": "/dev/nvidia0", "-1": "/dev/nvidia0",
+                        "１２": "/dev/nvidia0", "2147483648": "/dev/nvidia0"},
+                "201": {"not-a-descriptor": None},
+                "202": {"0": "/dev/nvidia0"},
+                "203": {"2147483647": "/dev/nvhost-ctrl-gpu"},
+            }
+            for pid, descriptors in entries.items():
+                fd = root / "proc" / pid / "fd"
+                fd.mkdir(parents=True)
+                for name, target in descriptors.items():
+                    if target is None:
+                        (fd / name).touch()
+                    else:
+                        (fd / name).symlink_to(target)
+            value, reason = context._gpu_other_users(root, 1, context._list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 0}, None))
+
     def test_vanished_or_unreadable_fd_does_not_hide_a_confirmed_gpu_holder(self):
         for failure in (FileNotFoundError, PermissionError):
             for valid_target, expected in (("/dev/nvidia0", (1, 0)), ("/dev/null", (0, 1))):

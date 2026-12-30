@@ -419,6 +419,8 @@ GPU_HOLDER_NODES = re.compile(r"/dev/(nvhost-ctrl-gpu|nvhost-gpu|nvhost-as-gpu|n
 MAX_PROCESSES = 10000
 MAX_LINUX_PID = (1 << 22) - 1  # the highest PID below Linux's pid_max ceiling
 PROC_PID_NAME = re.compile(r"[1-9][0-9]{0,6}")
+MAX_FD = (1 << 31) - 1  # descriptors are nonnegative signed ints
+PROC_FD_NAME = re.compile(r"0|[1-9][0-9]{0,9}")
 
 
 def _read_sys(path):
@@ -690,6 +692,8 @@ def _list_fds(pid_dir):
     fd_dir = pid_dir / "fd"
     targets = []
     for name in os.listdir(fd_dir):
+        if not PROC_FD_NAME.fullmatch(name) or int(name) > MAX_FD:
+            continue
         try:
             targets.append(os.readlink(fd_dir / name))
         except OSError:
