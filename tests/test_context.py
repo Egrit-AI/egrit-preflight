@@ -297,6 +297,26 @@ class ContextTests(unittest.TestCase):
                 self.assertNotIn("private sample path", json.dumps(facts))
                 self.assertNotIn("private-sample", json.dumps(facts))
 
+    def test_telemetry_does_not_treat_a_damaged_sample_as_a_readable_record(self):
+        sample = "RAM 123/456MB CPU [10%@100,off] GPU 78%\n"
+        damaged = sample.replace(" CPU", " \ufffd CPU")
+        for logged, stdout, expected in (
+            (damaged.encode().replace(b"\xef\xbf\xbd", b"\xff"), "", False),
+            (b"", damaged, False),
+            ((damaged + sample).encode(), "", True),
+            (damaged.encode(), sample, True),
+        ):
+            result = SimpleNamespace(returncode=124, stdout=stdout, stderr="", timed_out=True, not_found=False)
+            runner = RecordingRunner([(("/synthetic/tegrastats",), result)])
+            with self.subTest(expected=expected, stdout=bool(stdout)), \
+                    patch.object(context, "_tegrastats_binary", return_value=("/synthetic/tegrastats", True)), \
+                    patch.object(context.tempfile, "TemporaryDirectory", return_value=nullcontext("/synthetic/scratch")), \
+                    patch.object(context.safe, "read_small_file", return_value=logged):
+                fact = context._telemetry(runner, Path("/synthetic"), "")
+                self.assertIs(fact["value"], expected)
+                self.assertEqual(fact["status"], "observed")
+                self.assertNotIn("123/456MB", json.dumps(fact))
+
     def test_summary_of_2026_12_04(self):
         with ContainerCase() as root:
             lines = summary(collect_context(RecordingRunner([]), root, **hooks_2026_12_04()))

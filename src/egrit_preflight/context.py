@@ -342,7 +342,8 @@ def _telemetry(runner, root, path_env):
         except OSError:
             logged = None
     text = (logged or "") + "\n" + (result.stdout or "")
-    if any(TEGRASTATS_LINE.search(line) for line in text.splitlines()):
+    # The log and bounded runner may replace invalid UTF-8. A damaged line is not a sample.
+    if any("\ufffd" not in line and TEGRASTATS_LINE.search(line) for line in text.splitlines()):
         return _fact(True, source)
     if "permission denied" in (result.stderr or "").lower():
         reason = "permission denied"
