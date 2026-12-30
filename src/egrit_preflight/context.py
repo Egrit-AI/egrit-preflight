@@ -43,12 +43,13 @@ NOT_CHECKED_SUDO = "not checked (use --check-sudo)"
 TELEMETRY_INTERVAL_MS = 1000
 TELEMETRY_SECONDS = 3
 TELEMETRY_LOCATIONS = ("/usr/bin/tegrastats",)
-# Recognise RAM and a complete CPU field without keeping the values. NVIDIA uses per-core
-# frequencies in newer output and a single frequency after the group in older output.
+# Recognise sample rows with or without the timestamp in the Jetson Linux 36 fixture.
+# Accept both CPU frequency layouts without retaining the sampled values.
 _TEGRASTATS_PER_CORE = r"(?:[0-9]+%@[0-9]+|off)"
 _TEGRASTATS_SHARED = r"(?:[0-9]+%|off)"
 TEGRASTATS_LINE = re.compile(
-    r"\bRAM [0-9]+/[0-9]+MB\b.*\bCPU (?:"
+    r"[ \t]*(?:[0-9]{2}-[0-9]{2}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]+)?"
+    r"RAM [0-9]+/[0-9]+MB\b.*\bCPU (?:"
     rf"\[[ \t]*{_TEGRASTATS_PER_CORE}(?:[ \t]*,[ \t]*{_TEGRASTATS_PER_CORE})*[ \t]*\]"
     rf"|\[[ \t]*{_TEGRASTATS_SHARED}(?:[ \t]*,[ \t]*{_TEGRASTATS_SHARED})*[ \t]*\]@[0-9]+"
     r")(?=\s|$)"
@@ -345,7 +346,7 @@ def _telemetry(runner, root, path_env):
     # markers within a record make that record unreadable.
     for stream in (logged or "", result.stdout):
         for line in stream.replace("\r\n", "\n").split("\n"):
-            if "\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.search(line):
+            if "\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.match(line):
                 return _fact(True, source)
     text = (logged or "") + "\n" + result.stdout
     if "permission denied" in (result.stderr or "").lower():

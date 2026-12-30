@@ -76,6 +76,25 @@ class TelemetryTests(unittest.TestCase):
         facts, _ = telemetry(tegrastats(stdout=SAMPLE))
         self.assertIs(facts["telemetry"]["value"], True)
 
+    def test_only_a_sample_row_can_establish_readability(self):
+        plain = "RAM 123/456MB CPU [1%@102,off]"
+        diagnostics = (
+            "tegrastats: could not decode last sample " + plain,
+            "error output from " + SAMPLE,
+            "12-04-2026 18:10:01 tegrastats: invalid row: " + plain,
+        )
+        for diagnostic in diagnostics:
+            for stdout, log in ((diagnostic, ""), ("", diagnostic)):
+                with self.subTest(stdout=bool(stdout), diagnostic=diagnostic[:32]):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    fact = facts["telemetry"]
+                    self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
+        for sample in (plain, " \t" + plain, SAMPLE, diagnostics[0] + "\n" + SAMPLE):
+            with self.subTest(sample=sample[:32]):
+                facts, _ = telemetry(tegrastats(stdout=sample))
+                self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["status"]), (True, "observed"))
+                self.assertNotIn("123/456MB", json.dumps(facts["telemetry"]))
+
     def test_buffered_pipe_and_empty_readable_log_are_observed_false(self):
         facts, _ = telemetry(tegrastats(log=""))
         fact = facts["telemetry"]
