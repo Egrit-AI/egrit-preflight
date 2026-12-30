@@ -1726,6 +1726,27 @@ class BoardStateTests(unittest.TestCase):
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 1}, None))
         self.assertEqual(inspected, ["202"])
 
+    def test_failed_fd_enumeration_does_not_hide_a_readable_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fd = root / "proc/200/fd"
+            fd.mkdir(parents=True)
+            (fd / "3").symlink_to("/dev/nvidia0")
+            alias = root / "proc/201/fd"
+            alias.parent.mkdir()
+            alias.symlink_to(fd)
+            inspected = []
+
+            def list_fds(pid):
+                inspected.append(pid)
+                if len(inspected) == 1:
+                    raise PermissionError(errno.EACCES, "fixture descriptor enumeration denied")
+                return context._list_fds(pid)
+
+            value, reason = context._gpu_other_users(root, 1, list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 1, "processes_not_inspected": 1}, None))
+        self.assertEqual({pid.name for pid in inspected}, {"200", "201"})
+
     def test_default_fd_reader_follows_planted_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

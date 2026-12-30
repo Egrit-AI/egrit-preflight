@@ -761,8 +761,9 @@ def _gpu_other_users(root, own_pid, list_fds):
                 # One resolved descriptor directory can substantiate at most one holder.
                 not_inspected += 1
                 continue
-            fd_directories.add(fd_directory)
             targets = list_fds(pid_dir)
+            # A failed enumeration does not make a later alias redundant.
+            fd_directories.add(fd_directory)
         except ProcessLookupError:
             continue  # the process ended while being read
         except FileNotFoundError:
