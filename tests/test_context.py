@@ -1802,6 +1802,20 @@ class BoardStateTests(unittest.TestCase):
                 result = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual(result, ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
 
+    def test_deleted_gpu_target_remains_unresolved_without_a_confirmed_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for pid in ("200", "201", "202", "203"):
+                (root / "proc" / pid / "fd").mkdir(parents=True)
+            targets = {
+                "200": ["/dev/nvidia0 (deleted)"],
+                "201": ["/dev/nvgpu/gpu0 (deleted)"],
+                "202": ["/dev/nvidia0 (deleted)", "/dev/nvidia1"],
+                "203": ["/tmp/file (deleted)"],
+            }
+            result = context._gpu_other_users(root, 1, lambda pid: targets[pid.name])
+        self.assertEqual(result, ({"holding_gpu_nodes": 1, "processes_not_inspected": 2}, None))
+
     def test_vanished_or_unreadable_fd_does_not_hide_a_confirmed_gpu_holder(self):
         for failure in (FileNotFoundError, PermissionError):
             for valid_target, expected in (("/dev/nvidia0", (1, 0)), ("/dev/null", (0, 1))):

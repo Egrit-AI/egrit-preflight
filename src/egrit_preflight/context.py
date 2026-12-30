@@ -707,17 +707,22 @@ def _list_fds(pid_dir):
                 # Losing one descriptor's observation does not discard valid peers.
                 target = None
             targets.append(target)
-            if _is_gpu_holder_target(target):
+            if _gpu_holder_target(target) is True:
                 # Later descriptors cannot change this process's holder classification.
                 break
     return targets
 
 
-def _is_gpu_holder_target(target):
-    """Recognize the procfs target as written, without opening or normalizing it."""
-    if target is None or GPU_HOLDER_NODES.fullmatch(target) is None:
+def _gpu_holder_target(target):
+    """Classify a raw procfs target, returning None for an unresolved observation."""
+    if target is None:
+        return None
+    path = target.removesuffix(" (deleted)")
+    if GPU_HOLDER_NODES.fullmatch(path) is None:
         return False
-    return all(part not in ("", ".", "..") for part in target.split("/")[1:])
+    if any(part in ("", ".", "..") for part in path.split("/")[1:]):
+        return False
+    return True if path == target else None
 
 
 def _gpu_other_users(root, own_pid, list_fds):
@@ -750,9 +755,10 @@ def _gpu_other_users(root, own_pid, list_fds):
         except OSError:
             not_inspected += 1
             continue
-        if any(_is_gpu_holder_target(target) for target in targets):
+        holders = [_gpu_holder_target(target) for target in targets]
+        if any(holders):
             holding += 1
-        elif None in targets:
+        elif None in holders:
             not_inspected += 1
     return {"holding_gpu_nodes": holding, "processes_not_inspected": not_inspected}, None
 
