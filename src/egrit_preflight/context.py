@@ -341,10 +341,13 @@ def _telemetry(runner, root, path_env):
             logged = safe.read_small_file(Path(logfile), limit=65536).decode("utf-8", "replace")
         except OSError:
             logged = None
-    text = (logged or "") + "\n" + (result.stdout or "")
-    # The log and bounded runner may replace invalid UTF-8. A damaged line is not a sample.
-    if any("\ufffd" not in line and TEGRASTATS_LINE.search(line) for line in text.splitlines()):
-        return _fact(True, source)
+    # Only LF or CRLF can separate samples. Control characters and replacement
+    # markers within a record make that record unreadable.
+    for stream in (logged or "", result.stdout):
+        for line in stream.replace("\r\n", "\n").split("\n"):
+            if "\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.search(line):
+                return _fact(True, source)
+    text = (logged or "") + "\n" + result.stdout
     if "permission denied" in (result.stderr or "").lower():
         reason = "permission denied"
     elif logged is None:

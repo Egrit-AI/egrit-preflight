@@ -317,6 +317,28 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(fact["status"], "observed")
                 self.assertNotIn("123/456MB", json.dumps(fact))
 
+    def test_telemetry_requires_native_line_boundaries(self):
+        sample = "RAM 123/456MB CPU [10%@100,off] GPU 78%"
+        cases = [
+            ("\ufffd" + separator + sample + "\n", "", False)
+            for separator in ("\r", "\v", "\x1e", "\x85", "\u2028")
+        ] + [
+            ("", sample.replace(" CPU", " \x00 CPU"), False),
+            ("\ufffd\u2028" + sample + "\n" + sample + "\r\n", "", True),
+            ("", sample.replace("100,off", "100,\toff"), True),
+        ]
+        for logged, stdout, expected in cases:
+            result = SimpleNamespace(returncode=124, stdout=stdout, stderr="", timed_out=True, not_found=False)
+            runner = RecordingRunner([(("/synthetic/tegrastats",), result)])
+            with self.subTest(logged=logged, stdout=stdout), \
+                    patch.object(context, "_tegrastats_binary", return_value=("/synthetic/tegrastats", True)), \
+                    patch.object(context.tempfile, "TemporaryDirectory", return_value=nullcontext("/synthetic/scratch")), \
+                    patch.object(context.safe, "read_small_file", return_value=logged.encode()):
+                fact = context._telemetry(runner, Path("/synthetic"), "")
+                self.assertIs(fact["value"], expected)
+                self.assertEqual(fact["status"], "observed")
+                self.assertNotIn("123/456MB", json.dumps(fact))
+
     def test_summary_of_2026_12_04(self):
         with ContainerCase() as root:
             lines = summary(collect_context(RecordingRunner([]), root, **hooks_2026_12_04()))
