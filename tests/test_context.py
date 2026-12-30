@@ -1734,6 +1734,19 @@ class BoardStateTests(unittest.TestCase):
                     self.assertIsNone(reason)
                     self.assertEqual((value["holding_gpu_nodes"], value["processes_not_inspected"]), expected)
 
+    def test_gpu_holder_device_path_components_must_be_canonical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            targets = ("/dev/nvgpu/igpu0/ctrl", "/dev/nvidia0", "/dev/nvgpu/../null",
+                       "/dev/nvgpu/./ctrl", "/dev/nvgpu//igpu0/ctrl", "/dev/nvgpu/igpu0/",
+                       "/dev/nvgpu/igpu0/../ctrl")
+            for pid, target in enumerate(targets, 100):
+                fd = root / "proc" / str(pid) / "fd"
+                fd.mkdir(parents=True)
+                (fd / "3").symlink_to(target)
+            value, reason = context._gpu_other_users(root, 1, context._list_fds)
+        self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 0}, None))
+
     def test_no_frequency_or_temperature_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

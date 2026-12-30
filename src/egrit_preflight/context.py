@@ -702,6 +702,13 @@ def _list_fds(pid_dir):
     return targets
 
 
+def _is_gpu_holder_target(target):
+    """Recognize the procfs target as written, without opening or normalizing it."""
+    if target is None or GPU_HOLDER_NODES.fullmatch(target) is None:
+        return False
+    return all(part not in ("", ".", "..") for part in target.split("/")[1:])
+
+
 def _gpu_other_users(root, own_pid, list_fds):
     """Other processes visible to this user that hold a GPU device node open. Counts only; no pid or name kept."""
     try:
@@ -725,7 +732,7 @@ def _gpu_other_users(root, own_pid, list_fds):
         except OSError:
             not_inspected += 1
             continue
-        if any(t is not None and GPU_HOLDER_NODES.fullmatch(t) for t in targets):
+        if any(_is_gpu_holder_target(target) for target in targets):
             holding += 1
         elif None in targets:
             not_inspected += 1
