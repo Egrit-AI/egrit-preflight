@@ -1773,7 +1773,34 @@ class BoardStateTests(unittest.TestCase):
             with patch.object(context, "MAX_FD_ENTRIES", 2), patch.object(os, "readlink", readlink):
                 value, reason = context._gpu_other_users(root, 1, context._list_fds)
         self.assertEqual((value, reason), ({"holding_gpu_nodes": 2, "processes_not_inspected": 1}, None))
-        self.assertEqual(scanned, {"200": 2, "201": 2, "202": 2, "203": 2})
+        self.assertEqual({pid: scanned[pid] for pid in ("200", "201", "202")},
+                         {"200": 2, "201": 1, "202": 2})
+        self.assertIn(scanned["203"], (1, 2))
+
+    def test_gpu_holder_stops_inspecting_after_positive_descriptor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fd = root / "proc/200/fd"
+            fd.mkdir(parents=True)
+            actual_scandir = os.scandir
+
+            def descriptor_entries():
+                yield SimpleNamespace(name="3")
+                yield SimpleNamespace(name="4")
+                self.fail("a confirmed holder enumerated another descriptor")
+
+            def scandir(path):
+                return nullcontext(descriptor_entries()) if Path(path) == fd else actual_scandir(path)
+
+            def readlink(path):
+                if Path(path).name == "3":
+                    raise PermissionError()
+                self.assertEqual(Path(path).name, "4")
+                return "/dev/nvidia0"
+
+            with patch.object(os, "scandir", scandir), patch.object(os, "readlink", readlink):
+                result = context._gpu_other_users(root, 1, context._list_fds)
+        self.assertEqual(result, ({"holding_gpu_nodes": 1, "processes_not_inspected": 0}, None))
 
     def test_vanished_or_unreadable_fd_does_not_hide_a_confirmed_gpu_holder(self):
         for failure in (FileNotFoundError, PermissionError):

@@ -702,10 +702,14 @@ def _list_fds(pid_dir):
             if not PROC_FD_NAME.fullmatch(name) or int(name) > MAX_FD:
                 continue
             try:
-                targets.append(os.readlink(fd_dir / name))
+                target = os.readlink(fd_dir / name)
             except OSError:
                 # Losing one descriptor's observation does not discard valid peers.
-                targets.append(None)
+                target = None
+            targets.append(target)
+            if _is_gpu_holder_target(target):
+                # Later descriptors cannot change this process's holder classification.
+                break
     return targets
 
 
