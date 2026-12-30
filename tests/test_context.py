@@ -1338,6 +1338,27 @@ class BoardStateTests(unittest.TestCase):
                     self.assertEqual(fact["value"], {"zones_compared": 1, "zones_not_comparable": 1,
                                                     "zones_without_relevant_trip": 0, "zones_at_or_above_trip": []})
 
+    def test_thermal_values_must_fit_the_bounded_decimal_receipt(self):
+        zone = "sys/class/thermal/thermal_zone1"
+        cases = (("temp", "9223372036854775808"), ("temp", "-9223372036854775809"),
+                 ("temp", "9" * 256), ("trip_point_1_temp", "9223372036854775808"),
+                 ("trip_point_1_temp", "9" * 256))
+        for leaf, malformed in cases:
+            with self.subTest(leaf=leaf, width=len(malformed)):
+                files = board_sysfs(temp=TRIP)
+                files[f"{zone}/{leaf}"] = malformed + "\n"
+                facts = self.collect(files)["throttling"]
+                self.assertEqual(facts["status"], "unknown")
+                self.assertEqual(facts["value"], {"zones_compared": 1, "zones_not_comparable": 1,
+                                                  "zones_without_relevant_trip": 0,
+                                                  "zones_at_or_above_trip": []})
+        files = board_sysfs(temp=TRIP)
+        files[f"{zone}/trip_point_2_type"] = "critical\n"
+        files[f"{zone}/trip_point_2_temp"] = "9223372036854775808\n"
+        facts = self.collect(files)["throttling"]
+        self.assertEqual(facts["status"], "unknown")
+        self.assertEqual(facts["value"]["zones_at_or_above_trip"], ["gpu-thermal"])
+
     def test_unrecognised_trip_indices_preserve_uncertainty_and_independent_crossings(self):
         zone = "sys/class/thermal/thermal_zone1"
         for trip in ("01", "1000", "-1", "٠", ""):

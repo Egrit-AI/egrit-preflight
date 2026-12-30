@@ -560,10 +560,13 @@ THERMAL_INDEX = re.compile(r"0|[1-9][0-9]{0,2}")
 
 
 def _thermal_integer(value):
-    """A signed decimal sysfs reading, not Python's permissive integer syntax."""
-    if not re.fullmatch(r"-?[0-9]+", value):
+    """A bounded signed decimal sysfs reading."""
+    if not re.fullmatch(r"-?[0-9]{1,19}", value):
         raise ValueError("not a thermal integer")
-    return int(value)
+    reading = int(value)
+    if not -(1 << 63) <= reading < (1 << 63):
+        raise ValueError("thermal integer outside signed 64-bit range")
+    return reading
 
 
 def _zone(root, zone, read):
