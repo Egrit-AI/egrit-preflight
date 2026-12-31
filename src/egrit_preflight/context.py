@@ -44,12 +44,12 @@ TELEMETRY_INTERVAL_MS = 1000
 TELEMETRY_SECONDS = 3
 TELEMETRY_LOCATIONS = ("/usr/bin/tegrastats",)
 # Recognise sample rows with or without the timestamp in the Jetson Linux 36 fixture.
-# Accept both CPU frequency layouts without retaining the sampled values.
+# Require separate RAM and CPU fields, and keep neither sampled value.
 _TEGRASTATS_PER_CORE = r"(?:[0-9]+%@[0-9]+|off)"
 _TEGRASTATS_SHARED = r"(?:[0-9]+%|off)"
 TEGRASTATS_LINE = re.compile(
     r"[ \t]*(?:[0-9]{2}-[0-9]{2}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}[ \t]+)?"
-    r"RAM [0-9]+/[0-9]+MB\b.*\bCPU (?:"
+    r"RAM [0-9]+/[0-9]+MB(?=[ \t]).*[ \t]CPU (?:"
     rf"\[[ \t]*{_TEGRASTATS_PER_CORE}(?:[ \t]*,[ \t]*{_TEGRASTATS_PER_CORE})*[ \t]*\]"
     rf"|\[[ \t]*{_TEGRASTATS_SHARED}(?:[ \t]*,[ \t]*{_TEGRASTATS_SHARED})*[ \t]*\]@[0-9]+"
     r")(?=\s|$)"

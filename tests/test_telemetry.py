@@ -95,6 +95,29 @@ class TelemetryTests(unittest.TestCase):
                 self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["status"]), (True, "observed"))
                 self.assertNotIn("123/456MB", json.dumps(facts["telemetry"]))
 
+    def test_ram_and_cpu_are_separate_sample_fields(self):
+        malformed = (
+            "RAM 123/456MB-extra CPU [1%@102,off]",
+            "RAM 123/456MB/extra CPU [1%@102,off]",
+            "RAM 123/456MB GPU-CPU [1%@102,off]",
+            "RAM 123/456MB label:CPU [1%@102,off]",
+        )
+        for row in malformed:
+            for stdout, log in ((row, ""), ("", row)):
+                with self.subTest(row=row, stdout=bool(stdout)):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    fact = facts["telemetry"]
+                    self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
+        for row in (
+            "RAM 123/456MB CPU [1%@102,off]",
+            "RAM 123/456MB\tCPU [1%,off]@102",
+            "RAM 123/456MB (lfb 3x4MB)\tCPU [1%@102,off]",
+            malformed[0] + "\n" + SAMPLE,
+        ):
+            with self.subTest(row=row):
+                facts, _ = telemetry(tegrastats(stdout=row))
+                self.assertIs(facts["telemetry"]["value"], True)
+
     def test_buffered_pipe_and_empty_readable_log_are_observed_false(self):
         facts, _ = telemetry(tegrastats(log=""))
         fact = facts["telemetry"]
