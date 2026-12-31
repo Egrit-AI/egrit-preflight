@@ -54,6 +54,8 @@ TEGRASTATS_LINE = re.compile(
     rf"|\[[ \t]*{_TEGRASTATS_SHARED}(?:[ \t]*,[ \t]*{_TEGRASTATS_SHARED})*[ \t]*\]@[0-9]+"
     r")(?=\s|$)"
 )
+_TEGRASTATS_CPU_FIELD = re.compile(r"(?:^|[ \t])(CPU)(?=[ \t]|$)")
+_TEGRASTATS_CPU_RAIL = re.compile(r"CPU[ \t]+[0-9]+/[0-9]+(?=[ \t]|$)")
 
 
 def _fact(value, source, reason="unavailable or unreadable"):
@@ -307,6 +309,19 @@ def _tegrastats_binary(root, path_env):
     return _binary_lookup(root, candidates)
 
 
+def _tegrastats_sample_row(line):
+    if "\ufffd" in line or not line.replace("\t", "").isprintable() or line.split().count("RAM") != 1:
+        return False
+    cpu_fields = list(_TEGRASTATS_CPU_FIELD.finditer(line))
+    if len(cpu_fields) == 1:
+        return TEGRASTATS_LINE.match(line) is not None
+    if len(cpu_fields) != 2:
+        return False
+    # Older Jetson output can put a numeric CPU power rail after CPU utilization.
+    rail = cpu_fields[1].start(1)
+    return TEGRASTATS_LINE.match(line[:rail]) is not None and _TEGRASTATS_CPU_RAIL.match(line, rail) is not None
+
+
 def _telemetry(runner, root, path_env):
     """Whether one bounded tegrastats sample yields a record. Only readability is kept: the sample is discarded."""
     binary, complete = _tegrastats_binary(root, path_env)
@@ -342,13 +357,10 @@ def _telemetry(runner, root, path_env):
             logged = safe.read_small_file(Path(logfile), limit=65536).decode("utf-8", "replace")
         except OSError:
             logged = None
-    # Only LF or CRLF can separate samples. Control characters and replacement
-    # markers within a record make that record unreadable. A repeated CPU field
-    # leaves the sample ambiguous even if one of the fields parses.
+    # Only LF or CRLF can separate samples.
     for stream in (logged or "", result.stdout):
         for line in stream.replace("\r\n", "\n").split("\n"):
-            if ("\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.match(line)
-                    and line.split().count("CPU") == 1):
+            if _tegrastats_sample_row(line):
                 return _fact(True, source)
     text = (logged or "") + "\n" + result.stdout
     if "permission denied" in (result.stderr or "").lower():

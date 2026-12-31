@@ -139,6 +139,42 @@ class TelemetryTests(unittest.TestCase):
                     facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
                     self.assertIs(facts["telemetry"]["value"], True)
 
+    def test_legacy_cpu_power_rail_is_distinct_from_cpu_utilization(self):
+        utilization = "RAM 123/456MB (lfb 3x4MB) CPU [1%@102,off]"
+        legacy = utilization + " GR3D_FREQ 4%@102 CPU@39.5C GPU 0/0 CPU 468/469 SOC 937/938"
+        cases = (
+            (legacy, True),
+            ("RAM 123/456MB CPU [1%,off]@102\tCPU\t468/469", True),
+            ("RAM 123/456MB CPU 468/469 CPU [1%@102,off]", False),
+            (utilization + " CPU 468/469mW", False),
+            (utilization + " CPU 468/469 CPU 470/471", False),
+            (utilization + " CPU 468/469 CPU [off]", False),
+            (utilization + " CPU [off] CPU 468/469", False),
+            (utilization + " CPU 468/469mW\n" + legacy, True),
+        )
+        for row, expected in cases:
+            for stdout, log in ((row, ""), ("", row)):
+                with self.subTest(row=row, stdout=bool(stdout)):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    fact = facts["telemetry"]
+                    self.assertEqual((fact["value"], fact["status"]), (expected, "observed"))
+                    self.assertNotIn("468/469", json.dumps(fact))
+
+    def test_repeated_ram_fields_do_not_establish_readability(self):
+        ambiguous = (
+            "RAM 123/456MB RAM 223/456MB CPU [1%@102,off]",
+            "RAM 123/456MB CPU [1%@102,off] RAM 223/456MB",
+            "RAM 123/456MB RAM 223/456MB CPU [1%@102,off] CPU 468/469",
+        )
+        single = "RAM 123/456MB IRAM 0/256kB SWAP 0/512MB CPU [1%@102,off]"
+        cases = tuple((row, False) for row in ambiguous) + ((single, True), (ambiguous[0] + "\n" + single, True))
+        for row, expected in cases:
+            for stdout, log in ((row, ""), ("", row)):
+                with self.subTest(row=row, stdout=bool(stdout)):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    self.assertEqual((facts["telemetry"]["value"], facts["telemetry"]["status"]),
+                                     (expected, "observed"))
+
     def test_buffered_pipe_and_empty_readable_log_are_observed_false(self):
         facts, _ = telemetry(tegrastats(log=""))
         fact = facts["telemetry"]
