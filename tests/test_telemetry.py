@@ -118,6 +118,27 @@ class TelemetryTests(unittest.TestCase):
                 facts, _ = telemetry(tegrastats(stdout=row))
                 self.assertIs(facts["telemetry"]["value"], True)
 
+    def test_repeated_cpu_fields_do_not_establish_readability(self):
+        malformed = (
+            "RAM 123/456MB CPU [invalid] CPU [1%@102,off]",
+            "RAM 123/456MB CPU [1%@102,off] CPU [invalid]",
+            "RAM 123/456MB CPU [1%@102,off]\tCPU [1%,off]@102",
+            "12-04-2026 18:10:01 RAM 123/456MB CPU [off] CPU",
+        )
+        for row in malformed:
+            for stdout, log in ((row, ""), ("", row)):
+                with self.subTest(row=row, stdout=bool(stdout)):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    fact = facts["telemetry"]
+                    self.assertEqual((fact["value"], fact["status"]), (False, "observed"))
+                    self.assertNotIn("123/456MB", json.dumps(fact))
+        for row in (SAMPLE, "RAM 123/456MB CPU [off] FOO_CPU 2% cpu@50C",
+                    "RAM 123/456MB CPU [1%,off]@102", malformed[0] + "\n" + SAMPLE):
+            for stdout, log in ((row, ""), ("", row)):
+                with self.subTest(row=row, stdout=bool(stdout)):
+                    facts, _ = telemetry(tegrastats(stdout=stdout, log=log))
+                    self.assertIs(facts["telemetry"]["value"], True)
+
     def test_buffered_pipe_and_empty_readable_log_are_observed_false(self):
         facts, _ = telemetry(tegrastats(log=""))
         fact = facts["telemetry"]

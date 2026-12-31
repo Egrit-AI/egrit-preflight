@@ -343,10 +343,12 @@ def _telemetry(runner, root, path_env):
         except OSError:
             logged = None
     # Only LF or CRLF can separate samples. Control characters and replacement
-    # markers within a record make that record unreadable.
+    # markers within a record make that record unreadable. A repeated CPU field
+    # leaves the sample ambiguous even if one of the fields parses.
     for stream in (logged or "", result.stdout):
         for line in stream.replace("\r\n", "\n").split("\n"):
-            if "\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.match(line):
+            if ("\ufffd" not in line and line.replace("\t", "").isprintable() and TEGRASTATS_LINE.match(line)
+                    and line.split().count("CPU") == 1):
                 return _fact(True, source)
     text = (logged or "") + "\n" + result.stdout
     if "permission denied" in (result.stderr or "").lower():
