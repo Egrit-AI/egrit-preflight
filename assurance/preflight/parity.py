@@ -17,10 +17,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hypothesis import given, settings  # noqa: E402
-
-import assurance.preflight  # noqa: E402,F401
-from assurance.preflight import generators as gen  # noqa: E402
 from egrit_preflight import contract  # noqa: E402
 
 # Sibling checkouts, by default next to this repository; override with EGRIT_ELEVATOR_DIR and EGRIT_DIR.
@@ -40,6 +36,10 @@ def load_by_path(name, path):
 
 
 def generate(count):
+    from hypothesis import given, settings
+
+    from assurance.preflight import generators as gen
+
     items = []
 
     @settings(max_examples=count, database=None, derandomize=True, deadline=None)
@@ -79,6 +79,10 @@ def main():
     parser.add_argument("--count", type=int, default=500)
     parser.add_argument("--show", type=int, default=5)
     args = parser.parse_args()
+    if args.count < 1:
+        parser.error("--count must be at least 1")
+    if args.show < 0:
+        parser.error("--show must be non-negative")
     readers = {}
     for name, (path, func, error) in OTHER_READERS.items():
         if path.exists():
