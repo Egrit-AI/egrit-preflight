@@ -15,6 +15,18 @@ Thanks for helping. Keep the tool small, honest and free of required services.
 - New to the repository? [docs/first-pull-request.md](docs/first-pull-request.md) is the short route from fork to merge.
 - Open an issue before large changes. Be kind: see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
+## How we write
+
+For the README, the pages in `docs/`, and everything the command prints:
+
+- **Say the answer or the next step first.** "Update JetPack to 6.2, then run Preflight again", not "The report
+  contains a recommended action". (The version is an example.)
+- **Use fewer words.** Plain British English, short sentences, no slogans and no em dashes.
+- **Keep the detail, one step away.** The README says what the tool does and how to start; the rest goes in a page
+  under `docs/` with a link named for what is there.
+- **Say a thing once.** If two pages say it, one links to the other.
+- **Do not overstate.** "Verified" means observed or attested; "declared" means somebody said so.
+
 By contributing you agree your contribution is licensed under Apache-2.0.
 
 ## Releasing
@@ -52,7 +64,7 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
    the `- Wheel SHA-256:` line (on macOS, `shasum -a 256` is the equivalent of `sha256sum`); the last two are the
    route for a machine with no `pip` or `venv`, where the wheel runs unpacked because Preflight has no
    dependencies. Mark that route "run once on hardware (2026-12-04)" and claim nothing stronger until a later run
-   is recorded in `docs/verification.md`. The README's install section shows the same block. The workflow runs
+   is recorded in `docs/verification.md`. `docs/install.md` shows the same block. The workflow runs
    `python scripts/check_release_notes.py docs/releases/vX.Y.Z.md` and fails if any of this is missing; run it
    yourself first.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the

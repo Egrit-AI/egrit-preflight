@@ -1,7 +1,7 @@
 # Egrit-Preflight contributor guide
 
 Preflight is a standalone Python 3.9+ CLI. It needs no Egrit account, API or
-other hosted service. Use the [README](README.md) for commands and
+other hosted service. Use the [README](README.md) for a short start, [docs/commands.md](docs/commands.md) for every command and
 [CONTRIBUTING.md](CONTRIBUTING.md) for repository and test conventions.
 
 ## Find and check a release
@@ -22,8 +22,8 @@ other hosted service. Use the [README](README.md) for commands and
 ## Work locally and preserve evidence
 
 Start with `egrit-preflight --help` and `egrit-preflight target --list --json`.
-The target list is a catalogue, not observed hardware. Read the README before
-using command paths that contact registries, pull images, run containers, or
+The target list is a catalogue, not observed hardware. Read
+[docs/commands.md](docs/commands.md) before using command paths that contact registries, pull images, run containers, or
 check privileges; do not run those actions without explicit operator consent.
 Do not add hidden network calls, automatic privilege changes, telemetry
 upload, or account requirements.

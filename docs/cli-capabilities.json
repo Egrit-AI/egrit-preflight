@@ -794,6 +794,7 @@
         {
           "members": [
             "--jetpack",
+            "--board",
             "--list",
             "--nearest",
             "--from-profile"
@@ -814,6 +815,13 @@
           "arity": 1,
           "flags": [
             "--jetpack"
+          ],
+          "required_by_parser": false
+        },
+        {
+          "arity": 1,
+          "flags": [
+            "--board"
           ],
           "required_by_parser": false
         },
