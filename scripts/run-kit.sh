@@ -182,13 +182,17 @@ block() {
     echo "=== $name (limit ${limit}s) $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "\$ $*"
   } >> "$RESULTS"
-  local IFS=,
-  for need in $needs; do
-    why="$(missing "$need")"
-    [ -z "$why" ] || break
-  done
-  unset IFS
-  case ",${KIT_SKIP:-}," in *",$name,"*) why="left out by KIT_SKIP" ;; esac
+  case ",${KIT_SKIP:-}," in
+    *",$name,"*) why="left out by KIT_SKIP" ;;
+    *)
+      local IFS=,
+      for need in $needs; do
+        why="$(missing "$need")"
+        [ -z "$why" ] || break
+      done
+      unset IFS
+      ;;
+  esac
   if [ -n "$why" ]; then
     echo "SKIPPED: $why" >> "$RESULTS"
   else
