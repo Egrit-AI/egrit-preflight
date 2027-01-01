@@ -62,6 +62,12 @@ def main(argv=None):
     parser.add_argument("--prefix", default="egrit-preflight-kit")
     parser.add_argument("-o", "--output", required=True, type=Path)
     args = parser.parse_args(argv)
+    try:
+        aliases_wheel = args.output.samefile(args.wheel)
+    except FileNotFoundError:
+        aliases_wheel = False
+    if aliases_wheel:
+        parser.error("--output must not refer to the input wheel")
     data = build(args.wheel, args.epoch, args.prefix, compress=args.output.suffix != ".tar")
     args.output.write_bytes(data)
     print(f"{hashlib.sha256(data).hexdigest()}  {args.output.name}")
