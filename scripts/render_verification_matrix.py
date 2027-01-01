@@ -40,7 +40,8 @@ def render(document):
             raise ValueError("missing observation date")
         if entry["date"] is not None:
             try:
-                datetime.date.fromisoformat(entry["date"])
+                if datetime.date.fromisoformat(entry["date"]).isoformat() != entry["date"]:
+                    raise ValueError("expected YYYY-MM-DD")
             except (TypeError, ValueError):
                 raise ValueError("invalid observation date") from None
         if entry["observation_scope"] == "measured-gpu" and entry["provenance"] not in {
