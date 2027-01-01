@@ -15,6 +15,18 @@ Thanks for helping. Keep the tool small, honest and free of required services.
 - New to the repository? [docs/first-pull-request.md](docs/first-pull-request.md) is the short route from fork to merge.
 - Open an issue before large changes. Be kind: see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
+## How we write
+
+For the README, the pages in `docs/`, and everything the command prints:
+
+- **Say the answer or the next step first.** "Update JetPack to 6.2, then run Preflight again", not "The report
+  contains a recommended action". (The version is an example.)
+- **Use fewer words.** Plain British English, short sentences, no slogans and no em dashes.
+- **Keep the detail, one step away.** The README says what the tool does and how to start; the rest goes in a page
+  under `docs/` with a link named for what is there.
+- **Say a thing once.** If two pages say it, one links to the other.
+- **Do not overstate.** "Verified" means observed or attested; "declared" means somebody said so.
+
 By contributing you agree your contribution is licensed under Apache-2.0.
 
 ## Releasing
