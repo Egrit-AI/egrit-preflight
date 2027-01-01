@@ -37,10 +37,12 @@ def main():
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     repo = Path(__file__).resolve().parent.parent
-    tree = subprocess.check_output(["git", "rev-parse", args.commit + "^{tree}"], cwd=repo, text=True).strip()
+    # Use the recorded objects, independent of the checkout's local replace refs.
+    git = ["git", "--no-replace-objects"]
+    tree = subprocess.check_output([*git, "rev-parse", args.commit + "^{tree}"], cwd=repo, text=True).strip()
     if tree != args.tree:
         parser.error(f"source tree is {tree}, not the recorded {args.tree}")
-    archive = subprocess.check_output(["git", "archive", args.commit], cwd=repo)
+    archive = subprocess.check_output([*git, "archive", args.commit], cwd=repo)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         wheels = []
