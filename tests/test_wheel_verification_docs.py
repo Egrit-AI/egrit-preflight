@@ -1,4 +1,4 @@
-"""How to verify the wheel (#136): the README's install section says it, release notes after 0.4.0 must, and the
+"""How to verify the wheel (#136): docs/install.md says it and the README links there, release notes after 0.4.0 must, and the
 Release workflow runs the check this test runs."""
 
 import re
@@ -96,7 +96,8 @@ class CommittedDocuments(unittest.TestCase):
 
     def test_the_readme_install_section_has_both_routes(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        install = readme[readme.index("\n## Install\n"):readme.index("\n## Quickstart\n")]
+        self.assertIn("](https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/install.md)", readme)
+        install = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
         self.assertIn("### Verify the wheel", install)
         block = install[install.index("### Verify the wheel"):]
         for needle in (
@@ -110,7 +111,7 @@ class CommittedDocuments(unittest.TestCase):
         self.assertNotRegex(block, r"egrit_preflight-\d+\.\d+\.\d+-py3-none-any\.whl")
 
     def test_readme_examples_use_the_same_selected_version(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
         verify = readme[readme.index("\n### Verify the wheel\n"):readme.index("To install from the current source:")]
         blocks = re.findall(r"```sh\n(.*?)```", verify, re.DOTALL)
         version = "99.8.7"
@@ -149,7 +150,7 @@ class CommittedDocuments(unittest.TestCase):
         ])
 
     def test_readme_refuses_existing_install_and_unpack_destinations(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
         verify = readme[readme.index("\n### Verify the wheel\n"):readme.index("To install from the current source:")]
         blocks = re.findall(r"```sh\n(.*?)```", verify, re.DOTALL)
         setup, = (block for block in blocks if "VERSION='X.Y.Z'" in block)

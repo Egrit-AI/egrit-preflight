@@ -52,7 +52,7 @@ A release is a tag; the `Release` workflow does the rest and refuses anything ha
    the `- Wheel SHA-256:` line (on macOS, `shasum -a 256` is the equivalent of `sha256sum`); the last two are the
    route for a machine with no `pip` or `venv`, where the wheel runs unpacked because Preflight has no
    dependencies. Mark that route "run once on hardware (2026-12-04)" and claim nothing stronger until a later run
-   is recorded in `docs/verification.md`. The README's install section shows the same block. The workflow runs
+   is recorded in `docs/verification.md`. `docs/install.md` shows the same block. The workflow runs
    `python scripts/check_release_notes.py docs/releases/vX.Y.Z.md` and fails if any of this is missing; run it
    yourself first.
 3. Set `__version__` in `src/egrit_preflight/__init__.py` to `X.Y.Z` if it is not already. The workflow fails if the
