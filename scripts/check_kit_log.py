@@ -20,7 +20,9 @@ def check(path):
     end = next((i for i in range(start, len(lines) - 1) if lines[i].startswith(b"=== ")), len(lines) - 1)
     block = lines[start:end]
     expected = b"exit 1\n" if any(line.startswith(b"  [FAIL] ") for line in block) else b"exit 0\n"
-    if b"Environment (read from this process):\n" not in block or block[-1] != expected:
+    exit_lines = [line for line in block if line.startswith(b"exit ")]
+    if (block.count(b"Environment (read from this process):\n") != 1
+            or exit_lines != [expected] or block[-1] != expected):
         raise ValueError("doctor output or exit status does not match its diagnostics")
 
 
