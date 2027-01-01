@@ -60,6 +60,8 @@ def main():
     a.add_argument("--fixture-source", type=lambda p: Path(p).resolve(), required=True)
     a.add_argument("--crypto-version", required=True)
     args = a.parse_args()
+    if not __debug__:
+        raise SystemExit("Run the installed verifier smoke without Python optimisation.")
     assert Path(sys.prefix).resolve() == args.crypto
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
