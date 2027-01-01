@@ -49,7 +49,7 @@ sha256sum "egrit_preflight-${VERSION}-py3-none-any.whl"   # macOS: shasum -a 256
 Stop if the digest differs from the release notes. Install the checked wheel
 into a fresh virtual environment with `pip install --no-index --no-deps`, or,
 on a board with no `pip`, unpack it and run `python3 -m egrit_preflight` with
-`PYTHONPATH` set (the README shows both). Record the version and digest.
+`PYTHONPATH` set (`docs/install.md` shows both). Record the version and digest.
 
 ## 2. Start with what needs nothing
 
