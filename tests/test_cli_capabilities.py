@@ -1,6 +1,9 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from egrit_preflight.cli import main
@@ -11,6 +14,43 @@ class CliCapabilitiesTests(unittest.TestCase):
     def test_checked_in_reference_matches_parser(self):
         path = Path(__file__).resolve().parents[1] / "docs" / "cli-capabilities.json"
         self.assertEqual(path.read_bytes(), render().encode("utf-8"))
+
+    def test_check_reports_unreadable_references_without_a_traceback(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "render_cli_capabilities.py"
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for path in (folder / "missing.json", folder):
+                with self.subTest(path=path.name):
+                    result = subprocess.run(
+                        [sys.executable, script, "--check", path],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr, "Cannot read the CLI capability reference.\n")
+            self.assertEqual(list(folder.iterdir()), [])
+
+    def test_check_accepts_exact_bytes_and_refuses_stale_bytes(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "render_cli_capabilities.py"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.json"
+            content = render().encode("utf-8")
+            for supplied, status, message in (
+                (content, 0, ""),
+                (content + b" ", 1, "CLI capability reference is stale"),
+            ):
+                with self.subTest(status=status):
+                    path.write_bytes(supplied)
+                    result = subprocess.run(
+                        [sys.executable, script, "--check", path],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, status)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith(message))
+                    if status == 0:
+                        self.assertEqual(result.stderr, "")
+                    self.assertEqual(path.read_bytes(), supplied)
 
     def test_report_capture_validate_match_real_help(self):
         commands = describe()["commands"]

@@ -82,7 +82,12 @@ def main():
     content = render()
     if args.check is None:
         print(content, end="")
-    elif args.check.read_bytes() != content.encode("utf-8"):
+        return
+    try:
+        reference = args.check.read_bytes()
+    except OSError:
+        parser.exit(1, "Cannot read the CLI capability reference.\n")
+    if reference != content.encode("utf-8"):
         parser.exit(1, "CLI capability reference is stale; regenerate it from the current source.\n")
 
 
