@@ -170,7 +170,9 @@ def receive(path, into, expected):
     for name, digest in listed.items():
         if sha256(files[name]) != digest:
             raise SystemExit(f"REFUSED: {name} does not match SHA256SUMS")
-    log = files.get("results.txt", b"")
+    if "results.txt" not in files:
+        raise SystemExit("REFUSED: results.txt is missing from the kit bundle")
+    log = files["results.txt"]
     lines = log.splitlines(keepends=True)
     seal = SEAL.fullmatch(lines[-1]) if lines else None
     if seal:

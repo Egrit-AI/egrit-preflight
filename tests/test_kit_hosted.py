@@ -247,6 +247,23 @@ class Transfer(unittest.TestCase):
             state, _, _ = transfer.receive(path, os.path.join(d, "got"), digest)
             self.assertIn("NOT SEALED", state)
 
+    def test_a_capture_without_its_results_log_is_refused_before_writing(self):
+        with tempfile.TemporaryDirectory() as d:
+            name, capture = "capture/manifest.json", b'{"fixture":"capture only"}'
+            sums = f"{transfer.sha256(capture)}  {name}\n".encode()
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as archive:
+                for member, content in (("SHA256SUMS", sums), (name, capture)):
+                    entry = tarfile.TarInfo(member)
+                    entry.size = len(content)
+                    archive.addfile(entry, io.BytesIO(content))
+            data = raw.getvalue()
+            path, destination = Path(d) / "capture.tar", Path(d) / "got"
+            path.write_bytes(data)
+            with self.assertRaisesRegex(SystemExit, "results.txt is missing"):
+                transfer.receive(path, destination, transfer.sha256(data))
+            self.assertFalse(destination.exists())
+
     def tampered(self, path, change):
         raw = io.BytesIO()
         with tarfile.open(path) as source, tarfile.open(fileobj=raw, mode="w") as out:
