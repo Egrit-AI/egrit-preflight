@@ -50,6 +50,24 @@ class ReleaseNotesCheck(unittest.TestCase):
         self.assertTrue(check.problems(text.replace(check.HEADING, "## Other").replace(
             "## What this release cannot verify", check.HEADING), (0, 5, 0)))
 
+    def test_headings_in_examples_do_not_count_as_release_sections(self):
+        text = good_notes()
+        for fence in ("````", "~~~~"):
+            with self.subTest(fence=fence):
+                fenced = f"{fence}markdown\n{text}\n{fence}\n"
+                self.assertTrue(any("exactly one" in problem for problem in check.problems(fenced, (0, 5, 0))))
+                self.assertEqual(check.problems(text + fenced, (0, 5, 0)), [])
+
+    def test_shell_examples_cannot_end_a_real_section(self):
+        text = good_notes().replace("```sh\n", "```sh\n## Print the hash for the downloaded wheel\n", 1)
+        self.assertEqual(check.problems(text, (0, 5, 0)), [])
+
+    def test_short_or_different_fences_cannot_expose_example_headings(self):
+        for inner in ("~~~", "```"):
+            with self.subTest(inner=inner):
+                example = f"````markdown\n{inner}\n{good_notes()}\n````\n"
+                self.assertIsNone(check.section(example))
+
     def test_another_versions_commands_do_not_satisfy_this_version(self):
         self.assertTrue(check.problems(good_notes("0.5.0"), (0, 5, 1)))
 

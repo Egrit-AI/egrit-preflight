@@ -40,15 +40,23 @@ def required(version):
 def section(text):
     """The text under the heading, up to the next heading of the same level; None when the heading is absent."""
     lines = text.splitlines()
-    starts = [i for i, line in enumerate(lines) if line.rstrip() == HEADING]
-    if len(starts) != 1:
-        return None
-    body = []
-    for line in lines[starts[0] + 1:]:
-        if line.startswith("## "):
-            break
-        body.append(line)
-    return "\n".join(body)
+    start, end, fence = None, None, None
+    for i, line in enumerate(lines):
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            continue
+        if line.rstrip() == HEADING:
+            if start is not None:
+                return None
+            start = i + 1
+        elif start is not None and end is None and line.startswith("## "):
+            end = i
+    return None if start is None else "\n".join(lines[start:end])
 
 
 def problems(text, version):
