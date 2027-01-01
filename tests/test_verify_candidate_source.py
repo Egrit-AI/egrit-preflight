@@ -14,7 +14,7 @@ replay = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(replay)
 
 
-class BuildReached(Exception):
+class ArchiveReached(Exception):
     pass
 
 
@@ -46,31 +46,29 @@ class WheelReplaySource(unittest.TestCase):
     def run_replay(self, tree, status):
         command = ["verify_candidate_wheel.py", "--commit", self.original, "--tree", tree, "--epoch", "123",
                    "--sha256", "a" * 64, "--out", str(self.repo / "result")]
-        run = subprocess.run
-
-        def observe(args, **kwargs):
-            if args[1:3] == ["-m", "build"]:
-                self.assertEqual((kwargs["cwd"] / "payload.txt").read_text(), "original\n")
-                raise BuildReached
-            return run(args, **kwargs)
+        def observe(archive, destination, *, filter):
+            self.assertEqual(filter, "data")
+            with archive.extractfile("payload.txt") as stream:
+                self.assertEqual(stream.read(), b"original\n")
+            raise ArchiveReached
 
         stderr = io.StringIO()
         with patch.object(replay, "__file__", str(self.repo / "scripts/verify_candidate_wheel.py")), \
                 patch.object(replay.sys, "argv", command), patch.object(replay.sys, "version_info", (3, 12)), \
                 patch.object(replay.importlib.metadata, "version",
                              side_effect=lambda name: {"build": "1.2.2", "setuptools": "synthetic"}[name]), \
-                patch.object(replay.subprocess, "run", side_effect=observe), contextlib.redirect_stderr(stderr):
+                patch.object(replay.tarfile.TarFile, "extractall", observe), contextlib.redirect_stderr(stderr):
             if status == 2:
                 with self.assertRaises(SystemExit) as refused:
                     replay.main()
                 self.assertEqual(refused.exception.code, 2)
                 self.assertIn("not the recorded", stderr.getvalue())
             else:
-                with self.assertRaises(BuildReached):
+                with self.assertRaises(ArchiveReached):
                     replay.main()
         self.assertFalse((self.repo / "result").exists())
 
-    def test_pristine_archive_reaches_build(self):
+    def test_pristine_archive_reaches_extraction(self):
         self.run_replay(self.tree, 0)
 
     def test_replacement_ref_does_not_change_exact_commit(self):
