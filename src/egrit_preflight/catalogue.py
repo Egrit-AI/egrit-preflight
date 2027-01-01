@@ -1,21 +1,51 @@
-"""The bundled JetPack target records as a list, and the nearest ones to a Jetson Linux release (#130).
+"""The bundled JetPack target records as a list, the nearest ones to a Jetson Linux release (#130), and the vendor
+boards that can be a report's target.
 
 A neighbour is never this device's release. Nothing here fills a device's JetPack, changes an exit status or hands a
 neighbour to another command: a user who wants one as a target names it with `target --jetpack VERSION`, and that
 record is graded `declared` like every bundled record.
+
+A board record names one vendor board and is written from the reference `assess` uses, so there is one copy of each
+fact. Its versions stay "not established": the vendor's page does not give the installed ones.
 """
 
 import json
 import re
 from importlib.resources import files
 
+from . import assessment_v2
+
 JETPACK_TEMPLATES = ("5.1.8", "6.1", "6.2", "6.2.1", "6.2.3", "7.2")
+BOARD_NAMES = {"edgx-morus": "EDGX Morus", "edgx-sterna": "EDGX Sterna"}
 FIELDS = ("jetpack", "jetson_linux", "cuda", "tensorrt")
 L4T_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}")
 
 
 def record_bytes(jetpack):
     return files("egrit_preflight").joinpath("targets").joinpath(f"jetpack-{jetpack}.json").read_bytes()
+
+
+def board_record(board):
+    """A declared target record for one vendor board, for image and report --target."""
+    reference, _ = assessment_v2.load_reference(board)
+    source, open_fact = reference["source"], "not established"
+    return {
+        "name": f"{BOARD_NAMES[board]} (declared from {source['publisher']}'s published page, not read from a device)",
+        "module_id": board,
+        "software": {"jetpack": open_fact, "jetson_linux": open_fact},
+        "runtimes": {"cuda": open_fact, "tensorrt": open_fact},
+        "status": reference["grade"],
+        "sources": [{"what": "; ".join(f"{k}: {v}" for k, v in reference["vendor_facts"].items()),
+                     "url": source["url"], "retrieved": source["retrieved"]}],
+        "to_confirm": reference["unknown"],
+    }
+
+
+def boards():
+    """Every board that `target --board` exports, by id."""
+    records = ((board, board_record(board)) for board in sorted(BOARD_NAMES))
+    return [{"id": board, "name": BOARD_NAMES[board], "status": r["status"], "sources": r["sources"]}
+            for board, r in records]
 
 
 def parse_l4t(text):
@@ -91,6 +121,12 @@ def listing_text():
                      f"TensorRT {r['tensorrt']}")
         lines.append(f"      source: {sources}")
     lines.append("Export one with: egrit-preflight target --jetpack VERSION")
+    lines.append("Boards (declared from the vendor's published page; installed versions not established):")
+    for b in boards():
+        lines.append(f"  {b['id']}: {b['name']}")
+        for s in b["sources"]:
+            lines.append(f"      source: {s['what']}, {s['url']} (retrieved {s['retrieved']})")
+    lines.append("Export one with: egrit-preflight target --board BOARD")
     return lines
 
 

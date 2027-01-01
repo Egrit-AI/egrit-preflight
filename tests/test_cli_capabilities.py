@@ -38,7 +38,7 @@ class CliCapabilitiesTests(unittest.TestCase):
         self.assertTrue(reference["subcommand_required_by_parser"])
         self.assertIn("assess", reference["commands"])
         self.assertEqual(reference["commands"]["target"]["mutually_exclusive"], [{
-            "members": ["--jetpack", "--list", "--nearest", "--from-profile"], "required_by_parser": True,
+            "members": ["--jetpack", "--board", "--list", "--nearest", "--from-profile"], "required_by_parser": True,
         }])
         options = reference["commands"]["report"]["options"]
         by_flag = {flag: item for item in options for flag in item["flags"]}

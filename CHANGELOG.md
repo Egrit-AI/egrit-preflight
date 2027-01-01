@@ -5,6 +5,12 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- `target --board edgx-sterna` and `target --board edgx-morus` print a declared target record for that EDGX board, for
+  `image` and `report --target`; before, only `assess` and `capture` knew them. The record repeats the bundled vendor
+  reference, names the board in `module_id` and states no installed version, so JetPack, Jetson Linux, CUDA and TensorRT
+  stay `UNKNOWN`. `target --list` shows the boards, in JSON under a new `boards` key; `records` is unchanged. Report
+  version 1 is unchanged. Synthetic Docker answers only; no board.
+
 ## 0.8.1 (2026-12-24)
 
 Corrections to 0.8.0, found after it was tagged. Most are inputs that were damaged, incomplete or contradicted

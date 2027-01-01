@@ -271,11 +271,20 @@ interrupted, `141` the output was closed early (for example piped into `head`), 
   can use here" and "Not available here", naming the commands that can work in this context. It never installs,
   starts or changes anything.
 - `target --jetpack VERSION`: prints a bundled, declared target record to standard output without Docker or network access.
+- `target --board edgx-sterna` or `target --board edgx-morus` (not yet in a release): the same for one EDGX board, from
+  EDGX's published page as read on 2026-12-02. The page does not give the installed JetPack, Jetson Linux, CUDA or
+  TensorRT, so each comparison with them stays `UNKNOWN` until you write the installed versions into the saved file;
+  the record lists what to confirm. Naming a board is not a compatibility result, and nothing here ran on one:
+
+  ```bash
+  egrit-preflight target --board edgx-sterna > edgx-sterna.json
+  egrit-preflight report --target edgx-sterna.json --image REPO/NAME:TAG@sha256:DIGEST -o report.json
+  ```
 - `target --from-profile PROFILE`: reads a vendor target profile, refuses it whole with every reason if anything is
   wrong, and otherwise prints the target record it supports for `image --target`, graded `declared`, naming the profile
   and every source used. What the profile does and does not establish goes to standard error.
 - `target --list [--json]`: every bundled record, with JetPack, Jetson Linux, CUDA, TensorRT and the source and
-  retrieval date of each. `target --nearest [--l4t X.Y.Z] [--json]`: the bundled records either side of this device's
+  retrieval date of each, then the boards `--board` takes. `target --nearest [--l4t X.Y.Z] [--json]`: the bundled records either side of this device's
   Jetson Linux (or the version given), with each field set against the device's. A neighbour is never this device's
   release: JetPack stays `UNKNOWN`, and no command uses a neighbour unless you export it with `--jetpack`, as a
   declared record. For a board on Jetson Linux 36.4.7, which no bundled record covers:
@@ -639,7 +648,7 @@ Jetson Linux 36.4.7 has no bundled record. NVIDIA's Jetson Linux and JetPack arc
 is not established here. A board on 36.4.7 can still use its own `device --json` record, whose `jetpack` is whatever
 its `nvidia-jetpack` package says, or null.
 
-An optional `module_id` names the Jetson module the record is for, such as `jetson-orin-nano-8gb-devkit`: lowercase
+An optional `module_id` names the Jetson module or board the record is for, such as `jetson-orin-nano-8gb-devkit`: lowercase
 letters and digits joined by hyphens, at most 64 characters. It adds no check. The report carries it in
 `target.record.module_id` so that a program comparing a later device result with this report can tell one module from
 another; a missing or malformed value is `null`, never read from the record's `name`.
