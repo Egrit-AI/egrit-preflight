@@ -13,6 +13,7 @@ the record says whether sharing is known. It is not a benchmark and not a hardwa
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -27,9 +28,10 @@ RAIL = re.compile(r"\b([A-Z][A-Z0-9_]*) (\d+)mW/(\d+)mW")
 RAM = re.compile(r"\bRAM (\d+)/(\d+)MB")
 SWAP = re.compile(r"\bSWAP (\d+)/(\d+)MB")
 GPU_LOAD = re.compile(r"\bGR3D_FREQ (\d+)%")
-THROUGHPUT = re.compile(r"Throughput: ([0-9.]+) qps")
-LATENCY = re.compile(r"Latency: min = ([0-9.]+) ms, max = ([0-9.]+) ms, mean = ([0-9.]+) ms, "
-                     r"median = ([0-9.]+) ms, percentile\((\d+)%\) = ([0-9.]+) ms")
+DECIMAL = r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+THROUGHPUT = re.compile(rf"Throughput: {DECIMAL} qps")
+LATENCY = re.compile(rf"Latency: min = {DECIMAL} ms, max = {DECIMAL} ms, mean = {DECIMAL} ms, "
+                     rf"median = {DECIMAL} ms, percentile\((\d+)%\) = {DECIMAL} ms")
 
 
 def tree(pid, proc="/proc"):
@@ -150,12 +152,16 @@ def parse_trtexec(text):
     found = {}
     match = THROUGHPUT.search(text)
     if match:
-        found["throughput_qps"] = float(match.group(1))
+        throughput = float(match.group(1))
+        if math.isfinite(throughput):
+            found["throughput_qps"] = throughput
     match = LATENCY.search(text)
     if match:
         keys = ("min", "max", "mean", "median")
-        found["latency_milliseconds"] = {k: float(match.group(i + 1)) for i, k in enumerate(keys)}
-        found["latency_milliseconds"][f"p{match.group(5)}"] = float(match.group(6))
+        latency = {key: float(value) for key, value in zip(keys, match.group(1, 2, 3, 4))}
+        latency[f"p{match.group(5)}"] = float(match.group(6))
+        if all(math.isfinite(value) for value in latency.values()):
+            found["latency_milliseconds"] = latency
     return found
 
 
