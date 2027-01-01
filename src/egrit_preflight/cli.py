@@ -187,10 +187,13 @@ def build_parser():
     gpu.add_argument("--yes", action="store_true", help="consent to GPU access and image execution")
     gpu.add_argument("--json", action="store_true")
 
-    target = sub.add_parser("target", help="print a bundled declared JetPack target record as JSON, list them, "
-                                           "or show the nearest ones to a Jetson Linux release")
+    target = sub.add_parser("target", help="print a bundled declared JetPack or board target record as JSON, "
+                                           "list them, or show the nearest ones to a Jetson Linux release")
     which = target.add_mutually_exclusive_group(required=True)
     which.add_argument("--jetpack", choices=JETPACK_TEMPLATES, help="JetPack release to export")
+    which.add_argument("--board", choices=sorted(catalogue.BOARD_NAMES),
+                       help="vendor board to export, for image or report --target; its installed versions are not "
+                            "established")
     which.add_argument("--list", action="store_true", help="list every bundled record with its source and date")
     which.add_argument("--nearest", action="store_true",
                        help="the bundled records either side of this device's Jetson Linux (or --l4t); neighbours, "
@@ -245,7 +248,8 @@ def build_parser():
     r.add_argument("--dry-run", action="store_true", help="preview report steps without running or writing anything")
     r.add_argument("--local-only", action="store_true",
                    help="inspect metadata using only the Linux system Docker socket; no registry lookup or image save")
-    r.add_argument("--target")
+    r.add_argument("--target", help="target record JSON, such as one saved from target --jetpack or target --board; "
+                                    "recorded only with --image")
     target_options(r)
     r.add_argument("--require-digest", action="store_true")
     r.add_argument("--smoke", action="store_true", help="also run the smoke test (needs --image and --yes)")
@@ -285,8 +289,9 @@ BARE_USAGE = {
     "image": lambda: ("usage: egrit-preflight image --image REFERENCE [--target FILE]\n"
                       "Inspects an image without pulling or running it, for example:\n"
                       "  egrit-preflight image --image ubuntu:24.04@sha256:<digest>"),
-    "target": lambda: ("usage: egrit-preflight target (--jetpack VERSION | --list | --nearest [--l4t X.Y.Z]) [--json]\n"
-                       "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)),
+    "target": lambda: ("usage: egrit-preflight target (--jetpack VERSION | --board BOARD | --list | --nearest [--l4t X.Y.Z]) [--json]\n"
+                       "Prints a bundled, declared target record. Releases: " + ", ".join(JETPACK_TEMPLATES)
+                       + ". Boards: " + ", ".join(sorted(catalogue.BOARD_NAMES))),
     "pack": lambda: ("usage: egrit-preflight pack PACK_FILE [--sha256 HEX] [--record ID] [--json]\n"
                      "Checks a target-record pack offline: format, digest and validity dates."),
 }
@@ -985,8 +990,8 @@ def _run(args, out, err, hooks):
             return _target_from_profile(args.from_profile, out, err)
         if args.list:
             if args.json:
-                out.write(json.dumps({"format": "egrit-preflight.target-list/1", "records": catalogue.listing()},
-                                     indent=2) + "\n")
+                out.write(json.dumps({"format": "egrit-preflight.target-list/1", "records": catalogue.listing(),
+                                      "boards": catalogue.boards()}, indent=2) + "\n")
             else:
                 for line in catalogue.listing_text():
                     print(line, file=out)
@@ -1009,6 +1014,9 @@ def _run(args, out, err, hooks):
             else:
                 for line in catalogue.nearest_text(result):
                     print(safe.clean(line), file=out)
+            return 0
+        if args.board:
+            out.write(json.dumps(catalogue.board_record(args.board), indent=2) + "\n")
             return 0
         record = catalogue.record_bytes(args.jetpack)
         if hasattr(out, "buffer"):

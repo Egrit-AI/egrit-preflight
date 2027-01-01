@@ -5,6 +5,15 @@ repository; entries after it refer to this repository.
 
 ## Unreleased
 
+- README: opens with what the tool does and how to start, and is about 140 lines instead of 798. The command reference,
+  install steps, board kit and the list of what the tool adds are now `docs/commands.md`, `docs/install.md`,
+  `docs/board-kit.md` and `docs/what-it-adds.md`, with their wording kept. The install pin is 0.8.0, the newest version
+  on PyPI; the 0.8.1 pin could not be installed.
+- `target --board edgx-sterna` and `target --board edgx-morus` print a declared target record for that EDGX board, for
+  `image` and `report --target`; before, only `assess` and `capture` knew them. The record repeats the bundled vendor
+  reference, names the board in `module_id` and states no installed version, so JetPack, Jetson Linux, CUDA and TensorRT
+  stay `UNKNOWN`. `target --list` shows the boards, in JSON under a new `boards` key; `records` is unchanged. Report
+  version 1 is unchanged. Synthetic Docker answers only; no board.
 - `update`: `--execution-receipt FILE` reads a network-denied execution receipt for the candidate file, in a new
   format `egrit-preflight.execution-receipt/1`, with `--execution-receipt-pin` for its expected SHA-256 (#293). The
   receipt is a declaration: `execution_verified` stays `false`, an off-target run is `REQUIRES_HARDWARE`, and a
