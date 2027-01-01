@@ -86,6 +86,24 @@ class BoardOffers(unittest.TestCase):
             raise ValueError(name)
         self.assertIn("module numpy: no", offers.offers(find_spec=broken))
 
+    def test_memory_lines_require_unique_well_formed_kib_observations(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root) / "proc"
+            proc.mkdir()
+            for unusable in (
+                "MemTotal: 7000000 kB\nMemTotal: 8000000 kB\n",
+                "MemTotal: unavailable\nMemTotal: 8000000 kB\n",
+                "MemTotal: 8000000 MB\n",
+                "MemTotal: -8000000 kB\n",
+                "MemTotal: ８００００００ kB\n",
+            ):
+                with self.subTest(unusable=unusable):
+                    (proc / "meminfo").write_text(unusable + "MemAvailable:   100 kB\nSwapTotal:\t0 kB\n",
+                                                  encoding="utf-8")
+                    lines = offers.offers(root=root, which=lambda name: None, find_spec=lambda name: None)
+                    self.assertEqual([line for line in lines if line.startswith("meminfo ")],
+                                     ["meminfo MemAvailable: 100 kB", "meminfo SwapTotal: 0 kB"])
+
 
 class MeasureParsing(unittest.TestCase):
     TEGRA = ("12-23-2026 16:00:00 RAM 2511/7620MB (lfb 4x4MB) SWAP 12/3810MB (cached 0MB) CPU [1%@1510,0%@1510] "

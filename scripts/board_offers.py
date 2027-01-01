@@ -17,6 +17,7 @@ MODULES = ("numpy", "tensorrt", "pycuda", "cv2", "onnxruntime", "torch", "venv",
 FILES = ("/etc/nv_tegra_release", "/proc/device-tree/model", "/sys/kernel/debug/nvmap/iovmm/clients",
          "/dev/nvhost-gpu", "/dev/nvidia0", "/etc/cdi", "/usr/src/tensorrt/bin/trtexec", "/usr/src/tensorrt/samples",
          "/usr/local/cuda/samples", "/.dockerenv", "/run/.containerenv")
+MEMINFO_FIELDS = {"MemTotal", "MemAvailable", "SwapTotal"}
 
 
 def offers(root="/", which=shutil.which, find_spec=importlib.util.find_spec):
@@ -41,9 +42,18 @@ def offers(root="/", which=shutil.which, find_spec=importlib.util.find_spec):
         lines.append(f"path {name}: {state}")
     try:
         with open(os.path.join(root, "proc/meminfo"), encoding="ascii", errors="replace") as handle:
+            observed = {}
             for line in handle:
-                if line.startswith(("MemTotal:", "MemAvailable:", "SwapTotal:")):
-                    lines.append("meminfo " + " ".join(line.split()))
+                name, separator, value = line.partition(":")
+                if not separator or name not in MEMINFO_FIELDS:
+                    continue
+                fields = value.split()
+                if (name in observed or len(fields) != 2 or fields[1] != "kB"
+                        or not fields[0].isascii() or not fields[0].isdecimal()):
+                    observed[name] = None
+                else:
+                    observed[name] = fields[0]
+        lines.extend(f"meminfo {name}: {value} kB" for name, value in observed.items() if value is not None)
     except OSError as error:
         lines.append(f"meminfo: not readable ({type(error).__name__})")
     try:
