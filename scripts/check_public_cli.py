@@ -42,14 +42,14 @@ def _finite_float(value):
 def baseline(expected, installed, invoke):
     if installed != expected:
         raise BaselineError("installed distribution does not match the expected release")
-    if invoke("--version").strip() != f"egrit-preflight {expected}":
+    if invoke("--version").decode("utf-8").strip() != f"egrit-preflight {expected}":
         raise BaselineError("console version does not match the expected release")
-    help_text = invoke("--help")
+    help_text = invoke("--help").decode("utf-8")
     if "usage: egrit-preflight " not in help_text or "target" not in help_text:
         raise BaselineError("help does not describe the Preflight target command")
     first = invoke("target", "--list", "--json")
     try:
-        target_list = json.loads(first, object_pairs_hook=_catalogue_object,
+        target_list = json.loads(first.decode("utf-8"), object_pairs_hook=_catalogue_object,
                                  parse_constant=_reject_constant, parse_float=_finite_float)
         if not isinstance(target_list, dict) or target_list.get("format") != "egrit-preflight.target-list/1":
             raise BaselineError("unexpected target catalogue format")
@@ -64,7 +64,7 @@ def baseline(expected, installed, invoke):
             ids.append(row["id"])
         if len(set(ids)) != len(ids):
             raise BaselineError("duplicate catalogue IDs")
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise BaselineError("catalogue output is not JSON") from exc
     if first != invoke("target", "--list", "--json"):
         raise BaselineError("catalogue output changed between identical invocations")
@@ -73,7 +73,7 @@ def baseline(expected, installed, invoke):
         "installed_version": installed,
         "catalogue_format": target_list["format"],
         "catalogue_records": len(ids),
-        "catalogue_sha256": hashlib.sha256(first.encode("utf-8")).hexdigest(),
+        "catalogue_sha256": hashlib.sha256(first).hexdigest(),
     }
 
 
@@ -101,7 +101,7 @@ def check_installed(expected):
         def invoke(*args):
             result = subprocess.run(
                 (str(cli), *args), cwd=cwd, env=env, timeout=15,
-                capture_output=True, text=True, encoding="utf-8", check=False,
+                capture_output=True, check=False,
             )
             if result.returncode:
                 raise BaselineError(f"console command exited {result.returncode}: {' '.join(args)}")
