@@ -38,6 +38,16 @@ class VerificationMatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             renderer.render(self.document)
 
+    def test_observation_date_has_one_portable_calendar_spelling(self):
+        entry = next(e for e in self.document["entries"] if e["date"])
+        for invalid in ("20261208", "2026-W50-2", "2024-W09-4"):
+            with self.subTest(date=invalid):
+                entry["date"] = invalid
+                with self.assertRaisesRegex(ValueError, "invalid observation date"):
+                    renderer.render(self.document)
+        entry["date"] = "2024-02-29"
+        self.assertIn("| 2024-02-29 |", renderer.render(self.document))
+
     def test_cpu_observation_on_jetson_is_not_a_gpu_claim(self):
         entry = next(e for e in self.document["entries"] if e["provenance"] == "rehearsed")
         entry.update(hardware="Orin Nano", provenance="observed", observation_scope="cpu",
