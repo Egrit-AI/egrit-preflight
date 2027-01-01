@@ -1,6 +1,12 @@
+import hashlib
 import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from scripts import check_public_cli as checker
 from scripts.check_public_cli import BaselineError, baseline
 
 
@@ -14,7 +20,7 @@ class PublicCliBaselineTests(unittest.TestCase):
             ("--version",): "egrit-preflight 0.8.1\n",
             ("--help",): "usage: egrit-preflight [-h] {target}\n",
             ("target", "--list", "--json"): self.catalogue,
-        }[args]
+        }[args].encode("utf-8")
 
     def setUp(self):
         self.catalogue = json.dumps(CATALOGUE)
@@ -77,11 +83,59 @@ class PublicCliBaselineTests(unittest.TestCase):
         self.catalogue = json.dumps({**CATALOGUE, "hardware_verified": False})
         self.assertEqual(baseline(VERSION, VERSION, self.invoke)["catalogue_records"], 1)
 
+    def test_catalogue_requires_utf8_bytes(self):
+        def invalid(*args):
+            return b"\xff" if args == ("target", "--list", "--json") else self.invoke(*args)
+
+        with self.assertRaisesRegex(BaselineError, "catalogue output is not JSON"):
+            baseline(VERSION, VERSION, invalid)
+
     def test_different_bytes_on_repeat_are_rejected(self):
-        responses = iter((self.catalogue, self.catalogue + "\n"))
+        responses = iter((self.catalogue.encode("utf-8"), (self.catalogue + "\n").encode("utf-8")))
 
         def changing(*args):
             return next(responses) if args == ("target", "--list", "--json") else self.invoke(*args)
 
         with self.assertRaisesRegex(BaselineError, "changed"):
             baseline(VERSION, VERSION, changing)
+
+
+class InstalledCatalogueBytesTests(unittest.TestCase):
+    def run_fixture(self, *, change_on_repeat=False):
+        raw = json.dumps(CATALOGUE)
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            scripts = prefix / "bin"
+            scripts.mkdir()
+            cli = scripts / "egrit-preflight"
+            lines = [
+                "#!/bin/sh",
+                'case "$1" in',
+                "  --version) printf 'egrit-preflight 0.8.1\\n';;",
+                "  --help) printf 'usage: egrit-preflight target\\n';;",
+                "  target)",
+            ]
+            if change_on_repeat:
+                lines.extend([
+                    '    if [ -e "$HOME/listed" ]; then',
+                    "      printf '%s\\n' '" + raw + "'",
+                    "      exit 0",
+                    "    fi",
+                    '    : > "$HOME/listed"',
+                ])
+            lines.extend(["    printf '%s\\r\\n' '" + raw + "';;", "esac"])
+            cli.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            cli.chmod(0o755)
+            dist = SimpleNamespace(version=VERSION, locate_file=lambda _path: prefix)
+            with patch.object(checker.sys, "prefix", str(prefix)), \
+                    patch.object(checker.sysconfig, "get_path", return_value=str(scripts)), \
+                    patch.object(checker.metadata, "distribution", return_value=dist):
+                return checker.check_installed(VERSION), raw.encode("utf-8")
+
+    def test_catalogue_digest_hashes_actual_crlf_stdout(self):
+        result, raw = self.run_fixture()
+        self.assertEqual(result["catalogue_sha256"], hashlib.sha256(raw + b"\r\n").hexdigest())
+
+    def test_alternating_crlf_and_lf_are_distinct_output(self):
+        with self.assertRaisesRegex(BaselineError, "changed"):
+            self.run_fixture(change_on_repeat=True)
