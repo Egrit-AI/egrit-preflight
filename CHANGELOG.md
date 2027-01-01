@@ -14,6 +14,16 @@ repository; entries after it refer to this repository.
   reference, names the board in `module_id` and states no installed version, so JetPack, Jetson Linux, CUDA and TensorRT
   stay `UNKNOWN`. `target --list` shows the boards, in JSON under a new `boards` key; `records` is unchanged. Report
   version 1 is unchanged. Synthetic Docker answers only; no board.
+- `pipeline --result-format 4`, and `result_format=pipeline.RESULT_4` in `pipeline.assess` (#282): an opt-in
+  `pipeline-assessment/4` result with its own schema. Additive: without the flag the output is
+  `pipeline-assessment/3`, unchanged. Version 4 grades the facts and the requirements on separate scales
+  (`weakest_fact_grade`, `weakest_requirement_grade`, in place of `weakest_match_grade`), tells a requirement
+  observed on the target from one observed off it and from one that names no place, and lists in
+  `estimate_only_matches` each matched check whose requirement is known only by an estimate. While any is listed the
+  decision is `unresolved`, not `static-match`, and the exit status is 3 even with `--allow-unresolved`: the same documents can read `static-match`
+  in version 3 and `unresolved` in version 4. A named place is the declaration's word, not physical qualification.
+  The input formats and the schemas of versions 1 to 3 are unchanged, and no earlier result is re-read. Synthetic
+  inputs only; no board. See `docs/pipeline.md`.
 
 ## 0.8.1 (2026-12-24)
 
