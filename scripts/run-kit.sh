@@ -90,9 +90,15 @@ note_created() {
 
 clean() {
   [ -f "$CREATED" ] || { echo "Nothing to clean: $CREATED is absent."; return 0; }
+  local path own_out=0
   # Newest first, so files go before the folders that hold them.
-  tac "$CREATED" | while IFS= read -r path; do
+  while IFS= read -r path; do
     [ -n "$path" ] || continue
+    # The root directory is ours only if recorded, but it may now contain files left by its operator.
+    if [ "$path" = "$OUT" ] || [ "$path" -ef "$OUT" ]; then
+      own_out=1
+      continue
+    fi
     if [ -d "$path" ] && [ ! -L "$path" ]; then
       # An unpacked root filesystem has folders without write permission; they are ours, so make them removable.
       chmod -R u+rwX -- "$path" 2>/dev/null || true
@@ -101,10 +107,12 @@ clean() {
       rm -f -- "$path"
     fi
     echo "removed $path"
-  done
+  done < <(tac "$CREATED")
   if [ -d "$OUT" ]; then
     rm -f -- "$RESULTS" "$DONE" "$CREATED"
-    rmdir -- "$OUT" 2>/dev/null || true
+    if [ "$own_out" -eq 1 ] && rmdir -- "$OUT" 2>/dev/null; then
+      echo "removed $OUT"
+    fi
   fi
 }
 
@@ -192,6 +200,18 @@ block() {
   if [ -n "$why" ]; then
     echo "SKIPPED: $why" >> "$RESULTS"
   else
+    # Record these paths only when the selected block will run. A skipped block owns none of its outputs.
+    case "$name" in
+      fetch-rootfs) note_created "$OUT/rootfs.tar.gz"; note_created "$OUT/rootfs.tar.gz.part" ;;
+      unpack-rootfs) note_created "$OUT/bundle"; note_created "$OUT/bundle/rootfs" ;;
+      runc) note_created "$OUT/runc-state" ;;
+      fetch-model) note_created "$OUT/model.onnx"; note_created "$OUT/model.onnx.part" ;;
+      fetch-model-resnet50) note_created "$OUT/resnet50.onnx"; note_created "$OUT/resnet50.onnx.part" ;;
+      build-engine) note_created "$OUT/model.engine" ;;
+      engine-record) note_created "$OUT/build-record.json" ;;
+      measure-build-resnet50) note_created "$OUT/resnet50.engine" ;;
+      capture) note_created "$OUT/capture" ;;
+    esac
     # In the background with its pid noted, so that a stop of the kit itself reaches this block (on_stop). A block
     # that starts a container is given KILL_AFTER seconds between its stop signal and SIGKILL, to delete it.
     if [[ "$name" == runc || "$name" == runc-gpu ]]; then

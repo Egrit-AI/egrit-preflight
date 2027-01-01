@@ -181,6 +181,27 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(self.kit("--clean").returncode, 0)
         self.assertTrue((self.home / ".docker/config.json").exists())
 
+    def test_selected_cleanup_preserves_later_unrelated_files(self):
+        self.env["KIT_ONLY"] = "gpu-container"
+        out = self.work / "kit-results"
+        self.assertEqual(self.kit().returncode, 0)
+        self.assertTrue((out / "capture/manifest.json").is_file())
+        retained = {"operator-note.txt": b"my private note\n", "model.onnx": b"not fetched by this run\n"}
+        for name, data in retained.items():
+            (out / name).write_bytes(data)
+        self.assertEqual(self.kit("--clean").returncode, 0)
+        self.assertTrue(out.is_dir())
+        self.assertEqual({path.name: path.read_bytes() for path in out.iterdir()}, retained)
+
+    def test_cleanup_preserves_a_preexisting_results_directory_when_empty(self):
+        self.env["KIT_ONLY"] = "gpu-container"
+        out = self.work / "kit-results"
+        out.mkdir()
+        self.assertEqual(self.kit().returncode, 0)
+        self.assertEqual(self.kit("--clean").returncode, 0)
+        self.assertTrue(out.is_dir())
+        self.assertEqual(list(out.iterdir()), [])
+
     def fetching_kit(self, model_sha256):
         """Run only the fetch blocks, against a local file in place of the public addresses."""
         payload = Path(self.scratch.name) / "payload.bin"
