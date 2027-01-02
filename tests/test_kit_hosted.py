@@ -46,7 +46,8 @@ class UpdateSamples(unittest.TestCase):
 class EveryCommandHasABlock(unittest.TestCase):
     def test_each_cli_command_is_called_by_a_block(self):
         parser = cli.build_parser() if hasattr(cli, "build_parser") else None
-        text = SCRIPT.read_text()
+        text = "\n".join(line for line in SCRIPT.read_text().splitlines()
+                         if not line.lstrip().startswith("#"))
         called = set(re.findall(r'"\$\{P\[@\]\}" ([a-z][a-z-]+)', text))
         called.update(re.findall(r'"\\\$@\\" ([a-z][a-z-]+)', text))
         if parser is not None:
