@@ -52,6 +52,10 @@ if mode == "missing-member":
 subprocess.run([sys.executable, "egrit-preflight-kit/kit_transfer.py", "bundle", str(root)], check=True)
 if mode == "missing-member":
     (root / "saved").rename(root / "device.json")
+if mode == "changed-device":
+    (root / "device.json").write_text('{"synthetic":"different"}')
+if mode == "changed-capture":
+    (capture / "device-inventory.json").write_text('{"synthetic":"different"}')
 SYNTHETIC
 """
 
@@ -93,6 +97,16 @@ class RehearseActualArchive(unittest.TestCase):
         done = self.run_rehearsal("missing-member")
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("Returned member roster differs from source", done.stderr)
+
+
+    def test_returned_member_bytes_match_the_producer_records(self):
+        for mode, filename in (("changed-device", "device.json"),
+                               ("changed-capture", "capture/device-inventory.json")):
+            with self.subTest(mode=mode):
+                done = self.run_rehearsal(mode)
+                self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("Original kit result archive SHA-256:", done.stdout)
+                self.assertIn(f"AssertionError: {filename}", done.stderr)
 
 
 if __name__ == "__main__":
