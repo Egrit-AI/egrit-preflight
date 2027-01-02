@@ -18,9 +18,19 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def checksum_rows(path):
+    listed = {}
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        digest, name = line.split("  ", 1)
+        if name in listed:
+            raise ValueError(f"{path.name}:{number}: duplicate file {name}")
+        listed[name] = digest
+    return listed
+
+
 class PublicAccuracyExample(unittest.TestCase):
     def test_sums_list_exactly_the_five_files_and_match(self):
-        listed = dict(reversed(line.split("  ", 1)) for line in (FOLDER / "SHA256SUMS").read_text().splitlines())
+        listed = checksum_rows(FOLDER / "SHA256SUMS")
         self.assertEqual(sorted(listed), sorted(FILES))
         for name in FILES:
             self.assertEqual(listed[name], sha256((FOLDER / name).read_bytes()), name)
@@ -34,8 +44,7 @@ class PublicAccuracyExample(unittest.TestCase):
         self.assertEqual(pinned, sha256(acc))
 
     def test_prepared_session_matches_its_sums_and_the_hashes_evidence_py_requires(self):
-        listed = dict(reversed(line.split("  ", 1))
-                      for line in (FOLDER / "session.SHA256SUMS").read_text().splitlines())
+        listed = checksum_rows(FOLDER / "session.SHA256SUMS")
         session = FOLDER / "session"
         present = sorted(str(p.relative_to(session)).replace("\\", "/") for p in session.rglob("*") if p.is_file())
         self.assertEqual(sorted(listed), present)
