@@ -31,6 +31,12 @@ class ListTests(unittest.TestCase):
         self.assertEqual(code, 0)
         records = json.loads(out)["records"]
         self.assertEqual({r["jetpack"] for r in records}, set(cli.JETPACK_TEMPLATES))
+        self.assertEqual(len(records), len(cli.JETPACK_TEMPLATES))
+        release_headings = [line.strip().partition(",")[0] for line in text.splitlines()
+                            if line.startswith("  JetPack ")]
+        self.assertEqual(release_headings, [
+            f"JetPack {r['jetpack']}: Jetson Linux {r['jetson_linux']}" for r in records
+        ])
         for r in records:
             self.assertEqual(r["status"], "declared")
             self.assertTrue(r["sources"] and all(s["url"] and s["retrieved"] for s in r["sources"]))
