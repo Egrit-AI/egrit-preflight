@@ -5,6 +5,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests.test_docs_commands import fenced_lines
+
 ROOT = Path(__file__).resolve().parent.parent
 GUIDE = ROOT / "docs" / "azure-local-thor.md"
 LINK = "https://github.com/Egrit-AI/egrit-preflight/blob/main/docs/azure-local-thor.md"
@@ -32,7 +34,16 @@ class AzureLocalGuideTests(unittest.TestCase):
     def test_every_command_it_names_exists(self):
         from egrit_preflight import cli
         commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
-        for name in re.findall(r"egrit-preflight ([a-z-]+)", GUIDE.read_text(encoding="utf-8")):
+        text = GUIDE.read_text(encoding="utf-8")
+        named = set(re.findall(r"egrit-preflight ([a-z-]+)", text))
+        examples = set()
+        for line in fenced_lines(text):
+            match = re.match(r"egrit-preflight ([a-z-]+)(?:\s|$)", line.strip())
+            if match:
+                examples.add(match.group(1))
+        missing = {"doctor", "report", "device", "gpu-probe"} - examples
+        self.assertFalse(missing, f"Azure Local guide needs fenced examples for: {', '.join(sorted(missing))}")
+        for name in sorted(named):
             self.assertIn(name, commands)
 
 
