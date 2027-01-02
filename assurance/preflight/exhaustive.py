@@ -17,6 +17,8 @@ from egrit_preflight import contract, outcomes  # noqa: E402
 
 MAX_LENGTH = 8
 RANK = {"PASS": 0, "UNKNOWN": 1, "FAIL": 2}
+CLAIMS = tuple(RANK)
+WORDS = (*CLAIMS, "REQUIRES_HARDWARE")
 
 
 def reference_overall(words):
@@ -31,10 +33,14 @@ def checks_for(words):
 
 
 def main():
+    if (sorted(outcomes.OUTCOMES) != sorted(WORDS)
+            or sorted(contract.OVERALL) != sorted(CLAIMS)):
+        print("FAILURES: the declared outcome domain differs from PF-3")
+        return 1
     failures = []
     count = 0
     for length in range(MAX_LENGTH + 1):
-        for words in itertools.product(outcomes.OUTCOMES, repeat=length):
+        for words in itertools.product(WORDS, repeat=length):
             count += 1
             checks = checks_for(words)
             expected = reference_overall(words)
@@ -42,26 +48,26 @@ def main():
             if got != expected:
                 failures.append(("overall", words, expected, got))
             # Monotone under append: adding any one outcome never lowers the result.
-            for extra in outcomes.OUTCOMES:
+            for extra in WORDS:
                 if RANK.get(outcomes.overall(checks + checks_for((extra,))), 0) < RANK[got]:
                     failures.append(("monotone", words, extra, got))
             # REQUIRES_HARDWARE is inert.
             if outcomes.overall(checks + checks_for(("REQUIRES_HARDWARE",))) != got:
                 failures.append(("inert", words, got))
             hardware = sorted(c["id"] for c in checks if c["outcome"] == "REQUIRES_HARDWARE")
-            for claimed in contract.OVERALL:
+            for claimed in CLAIMS:
                 doc = {"overall": claimed, "requires_hardware": hardware}
                 problems = [p for p in contract._invariants(doc, checks) if p.startswith("overall is")]
                 if bool(problems) != (claimed != expected):
                     failures.append(("_invariants", words, claimed, problems))
     print(f"exhaustive PF-3: {count} outcome lists of length 0 to {MAX_LENGTH} checked, "
-          f"{count * len(contract.OVERALL)} (list, claimed overall) pairs against _invariants")
+          f"{count * len(CLAIMS)} (list, claimed overall) pairs against _invariants")
     if failures:
         print(f"FAILURES: {len(failures)}")
         for f in failures[:20]:
             print("  ", f)
         return 1
-    print("PF-3 holds for every list up to length 8 (a finite proof of that finite statement)")
+    print(f"PF-3 holds for every list up to length {MAX_LENGTH} (a finite proof of that finite statement)")
     return 0
 
 
