@@ -1,9 +1,10 @@
 # Network-denied execution receipt: proposed contract
 
-Last updated: 2026-12-24 (first draft, #293)
+Last updated: 2026-12-25 (four decisions recorded; first reader built for `update`, #293) · 2026-12-24 (first draft, #293)
 
-Proposal for #293, 24 December 2026. Proposal only: no code, schema, command or release changes. Nothing here is
-implemented, and nothing should be built from it until the open questions at the end are answered.
+Design record for #293. The four open questions at the end were decided by the operator on 2026-12-25; the answers are
+recorded there. The reader that follows them is described in [update.md](update.md#execution-receipt), which is the
+reference for what the command does. Where the two differ, update.md is right and this document is history.
 
 Not seen while writing this: the lab's own receipt or handoff from the x86 run that #222 mentions. It lives in a
 repository this work could not read. Where this draft guesses what a lab can record, it says so, and the first open
@@ -157,7 +158,40 @@ reader can tell.
 - That the target is the one named, when the run was on-target.
 - That anything about GPU, CUDA or TensorRT works. A network-denied CPU run is not a GPU pass.
 
-## Open questions for the operator
+## Decisions
+
+Decided by the operator on 2026-12-25, recorded on #293.
+
+1. **`execution_verified` stays false.** Option A: a valid receipt is reported in its own `execution_receipt`
+   section, graded `declared`. Reason: the field means Preflight verified execution, which it never does.
+2. **Preflight defines the format.** The lab writes or converts its record to it. Reason: a public tool should not
+   follow a private layout.
+3. **`update` reads it first**, through `--execution-receipt` and `--execution-receipt-pin`. Reading a receipt by
+   itself through `validate` is not built.
+4. **The negative control is optional.** A receipt whose outbound attempt was not made is read, and
+   `receipt.isolation` is `UNKNOWN`.
+
+What the first reader settled that this draft left open:
+
+- A result with a receipt is `egrit-preflight.update-assessment/2`. Without a receipt the result stays version 1,
+  byte for byte, so the `absent` state proposed above is not used: the absence of the section is the absent state.
+- `overall` counts the receipt's checks. An off-target `receipt.place` is `REQUIRES_HARDWARE`, which is listed apart
+  and does not lower `overall`, as for every other check; an on-target one is `UNKNOWN`, which does.
+- The subject digest is the SHA-256 of the `--to` file. `artifact` is refused by `update`, which is given none.
+- `subject.platform` is checked for shape only. The files `update` reads declare no platform to compare it with.
+- No name, version, platform, date or log digest from a receipt is copied into the result.
+- Without a pin, `receipt.binding` is `UNKNOWN` and so is `overall` at best, but `receipt.completed` and
+  `receipt.isolation` still report what the receipt says. The draft's "nothing downstream can pass" holds for the
+  result as a whole, not for each check.
+- A check left `UNKNOWN` carries evidence `none`, as everywhere else in Preflight; the draft's "with evidence
+  `declared`" holds for a check that reaches an answer.
+- An on-target claim gives `UNKNOWN` and an off-target one `REQUIRES_HARDWARE`, so with every other field equal an
+  on-target receipt gives the weaker `overall`. Neither is ever better than supplying no receipt.
+
+## Open questions as first put to the operator
+
+Kept as written on 2026-12-24. All four are answered above.
+
 
 Each is a decision only Denis can make. They are a queue: the first blocks the rest.
 
@@ -180,4 +214,4 @@ Each is a decision only Denis can make. They are a queue: the first blocks the r
 - The lab's actual receipt, its fields and what its tooling can record.
 - Whether any isolation method other than the three listed is in use.
 - Whether a consumer of Preflight results already reads `execution_verified`, and how.
-- Nothing here was run. There is no code to test.
+- When this draft was written nothing had been run. The reader built since is tested with invented receipts only.

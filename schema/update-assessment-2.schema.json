@@ -1,0 +1,732 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "egrit-preflight.update-assessment/2",
+  "type": "object",
+  "required": [
+    "format",
+    "kind",
+    "inputs",
+    "delta",
+    "platform_layers",
+    "checks",
+    "overall",
+    "requires_hardware",
+    "hardware_verified",
+    "limitations",
+    "execution_receipt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "egrit-preflight.update-assessment/2"
+    },
+    "kind": {
+      "enum": [
+        "nix-path-info",
+        "yocto-image-manifest"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "inventory",
+        "after",
+        "execution_receipt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "object",
+          "required": [
+            "sha256",
+            "entries"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entries": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "to": {
+          "type": "object",
+          "required": [
+            "sha256",
+            "entries"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entries": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "inventory": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "after": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "execution_receipt": {
+          "type": "object",
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "delta": {
+      "type": "object",
+      "required": [
+        "added",
+        "removed",
+        "changed",
+        "unchanged",
+        "added_declared_bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "changed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "type": "integer"
+        },
+        "added_declared_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "platform_layers": {
+      "type": "object",
+      "required": [
+        "kernel",
+        "bootloader",
+        "firmware",
+        "nvidia"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kernel": {
+          "type": "integer"
+        },
+        "bootloader": {
+          "type": "integer"
+        },
+        "firmware": {
+          "type": "integer"
+        },
+        "nvidia": {
+          "type": "integer"
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "overall": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "UNKNOWN"
+      ],
+      "description": "Counts the receipt's checks as well as the update's, so a receipt can lower a result and never raise it"
+    },
+    "requires_hardware": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "update.platform_layers",
+          "receipt.place"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "hardware_verified": {
+      "const": false
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "execution_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "sha256",
+        "pinned",
+        "claims",
+        "evidence",
+        "execution_verified",
+        "checks"
+      ],
+      "properties": {
+        "state": {
+          "const": "valid",
+          "description": "A receipt that cannot be read or bound is refused, so a result never carries another state"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "claims": {
+          "enum": [
+            "observed-off-target",
+            "observed-on-target"
+          ],
+          "description": "What the receipt says of itself. A stated place is the producer's word"
+        },
+        "evidence": {
+          "const": "declared"
+        },
+        "execution_verified": {
+          "const": false
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/receipt_check"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.binding"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/receipt_check"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.completed"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/receipt_check"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.isolation"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/receipt_check"
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.place"
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "items": false
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "pinned": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.binding"
+                    },
+                    "outcome": {
+                      "const": "PASS"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.binding"
+                    },
+                    "outcome": {
+                      "const": "UNKNOWN"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "claims": {
+                "const": "observed-off-target"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.place"
+                    },
+                    "outcome": {
+                      "const": "REQUIRES_HARDWARE"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "properties": {
+                    "id": {
+                      "const": "receipt.place"
+                    },
+                    "outcome": {
+                      "const": "UNKNOWN"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "outcome",
+        "summary",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "enum": [
+            "update.candidate_closure",
+            "update.staging_space",
+            "update.rollback",
+            "update.cache_keys",
+            "update.base",
+            "update.applied",
+            "update.platform_layers"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "REQUIRES_HARDWARE"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "enum": [
+            "declared",
+            "none"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "remediation": {
+          "type": "string"
+        }
+      }
+    },
+    "receipt_check": {
+      "type": "object",
+      "required": [
+        "id",
+        "outcome",
+        "summary",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "enum": [
+            "receipt.binding",
+            "receipt.completed",
+            "receipt.isolation",
+            "receipt.place"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "REQUIRES_HARDWARE"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "enum": [
+            "declared",
+            "none"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "remediation": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "receipt.binding"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "PASS",
+                  "UNKNOWN"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "receipt.completed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "PASS",
+                  "FAIL"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "receipt.isolation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "UNKNOWN"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "receipt.place"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "UNKNOWN",
+                  "REQUIRES_HARDWARE"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "REQUIRES_HARDWARE"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "const": "declared"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "evidence": {
+                "const": "none"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "description": "An update assessment with a network-denied execution receipt beside it (#293). Version 1, unchanged, is written when no receipt is supplied. The receipt is a declaration: execution_verified is always false, receipt.place never passes, and overall counts the receipt's checks.",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "execution_receipt": {
+            "properties": {
+              "claims": {
+                "const": "observed-off-target"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requires_hardware": {
+            "contains": {
+              "const": "receipt.place"
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "requires_hardware": {
+            "not": {
+              "contains": {
+                "const": "receipt.place"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "properties": {
+                    "outcome": {
+                      "const": "FAIL"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "execution_receipt": {
+                "properties": {
+                  "checks": {
+                    "contains": {
+                      "properties": {
+                        "outcome": {
+                          "const": "FAIL"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "overall": {
+            "const": "FAIL"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "anyOf": [
+            {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "properties": {
+                      "outcome": {
+                        "const": "UNKNOWN"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "execution_receipt": {
+                  "properties": {
+                    "checks": {
+                      "contains": {
+                        "properties": {
+                          "outcome": {
+                            "const": "UNKNOWN"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "then": {
+          "properties": {
+            "overall": {
+              "const": "UNKNOWN"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "overall": {
+              "const": "PASS"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

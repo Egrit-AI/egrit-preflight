@@ -24,6 +24,11 @@ repository; entries after it refer to this repository.
   in version 3 and `unresolved` in version 4. A named place is the declaration's word, not physical qualification.
   The input formats and the schemas of versions 1 to 3 are unchanged, and no earlier result is re-read. Synthetic
   inputs only; no board. See `docs/pipeline.md`.
+- `update`: `--execution-receipt FILE` reads a network-denied execution receipt for the candidate file, in a new
+  format `egrit-preflight.execution-receipt/1`, with `--execution-receipt-pin` for its expected SHA-256 (#293). The
+  receipt is a declaration: `execution_verified` stays `false`, an off-target run is `REQUIRES_HARDWARE`, and a
+  stated place never passes. With a receipt the result is `egrit-preflight.update-assessment/2`; without one it is
+  version 1, unchanged. Invented receipts only; no lab receipt has been read.
 
 ## 0.8.1 (2026-12-24)
 
