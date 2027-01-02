@@ -44,3 +44,31 @@ echo subsequent >> "$RESULTS"
                                                  capture_output=True, text=True, timeout=8)
                         self.assertEqual(refused.returncode, 4)
                         self.assertTrue((out / "cleanup-unconfirmed").exists())
+
+    def test_held_run_and_clean_keep_prior_evidence_byte_identical(self):
+        # Execute the real startup gate, stopping before any board block.
+        source = RUNNER.read_text()
+        startup = source[:source.index("# Every run block uses this form.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "results"
+            out.mkdir()
+            prior = {
+                "cleanup-unconfirmed": b"synthetic recovery marker\n",
+                "results.txt": b"prior synthetic evidence\n",
+                "created.txt": f"{out / 'artifact.bin'}\n".encode(),
+                "done.txt": b"device\n",
+                "artifact.bin": b"synthetic fixture payload",
+            }
+            for name, data in prior.items():
+                (out / name).write_bytes(data)
+            runner = root / "held-startup.sh"
+            runner.write_text(startup + "\nexit 98\n")
+            env = dict(os.environ, KIT_RESULTS=str(out), KIT_ONLY="", KIT_OFFLINE="1")
+            for flags in ((), ("--clean",)):
+                with self.subTest(flags=flags):
+                    done = subprocess.run(["bash", str(runner), *flags], env=env,
+                                          capture_output=True, text=True, timeout=8)
+                    self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+                    self.assertIn("unresolved OCI cleanup", done.stderr)
+                    self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, prior)
