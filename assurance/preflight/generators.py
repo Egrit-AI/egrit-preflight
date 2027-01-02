@@ -131,8 +131,11 @@ def apply_edit(doc, edit):
     """Apply one edit to a document in place and return the concrete (kind, path, value) that was applied."""
     if edit.kind == "gpu_evidence":
         # The jetson.gpu checks' evidence set to a drawn word (#44), so PF-1 meets observed and declared GPU checks.
+        checks = doc.get("checks")
+        if not isinstance(checks, list):
+            return Edit(edit.kind, ("checks",), None)
         word = EVIDENCE[edit.path % len(EVIDENCE)]
-        for c in doc.get("checks") or []:
+        for c in checks:
             if isinstance(c, dict) and c.get("id") == "jetson.gpu":
                 c["evidence"] = word
         return Edit(edit.kind, ("checks",), word)

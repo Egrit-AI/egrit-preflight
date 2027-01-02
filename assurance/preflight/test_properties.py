@@ -91,6 +91,28 @@ def shape_differs(value, allow):
            (isinstance(allow, list) and not isinstance(value, list))
 
 
+class GeneratorComposition(unittest.TestCase):
+    def test_gpu_evidence_edit_preserves_malformed_checks_for_the_reader(self):
+        for checks in (True, 1, "not a list", {"jetson.gpu": "PASS"}):
+            with self.subTest(checks=checks):
+                doc = fixture()
+                doc["checks"] = checks
+                applied = gen.apply_edit(doc, gen.Edit("gpu_evidence", 0, None))
+                self.assertEqual(applied, gen.Edit("gpu_evidence", ("checks",), None))
+                self.assertEqual(doc["checks"], checks)
+                accepted, problems = contract.load_report(gen.serialised(doc))
+                self.assertIsNone(accepted)
+                self.assertTrue(problems)
+
+    def test_gpu_evidence_edit_still_mutates_a_valid_check(self):
+        doc = fixture()
+        applied = gen.apply_edit(doc, gen.Edit("gpu_evidence", 0, None))
+        self.assertEqual(applied, gen.Edit("gpu_evidence", ("checks",), "observed"))
+        gpu = [c for c in doc["checks"] if c["id"] == "jetson.gpu"]
+        self.assertTrue(gpu)
+        self.assertTrue(all(c["evidence"] == "observed" for c in gpu))
+
+
 class PF1Headline(unittest.TestCase):
     """If load_report accepts, the document claims nothing this tool cannot have verified."""
 
