@@ -318,25 +318,33 @@ class RunKitTests(unittest.TestCase):
         self.assertEqual(set(calls), {"host=unix:///var/run/docker.sock context="})
 
     def test_stopping_the_kit_stops_the_running_block_and_leaves_an_unsealed_partial_log(self):
-        # A planted preflight whose `doctor` hangs far past this test, under a name nothing else uses.
+        # A planted preflight whose `doctor` hangs far past this test, and reports its own PID.
         tools = self.work / "tools"
         tools.mkdir()
         fake = tools / "fake-preflight"
-        fake.write_text('#!/bin/sh\n[ "$1" = doctor ] && exec sleep 603\nexit 0\n')
+        doctor_pid = self.work / "doctor.pid"
+        self.env["DOCTOR_PID_FILE"] = str(doctor_pid)
+        fake.write_text(
+            '#!/bin/sh\nif [ "$1" = doctor ]; then\n'
+            '  printf "%s\n" "$$" > "$DOCTOR_PID_FILE"\n'
+            '  exec sleep 603\nfi\nexit 0\n'
+        )
         fake.chmod(0o755)
         self.env["EGRIT_PREFLIGHT"] = str(fake)
         kit = subprocess.Popen(["bash", str(SCRIPT)], cwd=self.work, env=self.env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
         results = self.work / "kit-results" / "results.txt"
         for _ in range(100):
-            if results.exists() and "=== doctor" in results.read_text():
+            if doctor_pid.exists() and results.exists() and "=== doctor" in results.read_text():
                 break
             time.sleep(0.1)
         time.sleep(0.5)
+        pid = int(doctor_pid.read_text().strip())
         kit.send_signal(signal.SIGTERM)
         self.assertEqual(kit.wait(timeout=30), 143)
-        left = subprocess.run(["pgrep", "-f", "sleep 603"], capture_output=True, text=True)
-        self.assertEqual(left.stdout, "", "the block outlived the stop of the kit")
+        left = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
+        state = left.stdout.strip()
+        self.assertTrue(not state or state.startswith("Z"), "the block outlived the stop of the kit")
         text = results.read_text()
         self.assertIn("INTERRUPTED: the kit was stopped during this block", text)
         self.assertTrue(text.rstrip().splitlines()[-1].startswith("INTERRUPTED:"))
