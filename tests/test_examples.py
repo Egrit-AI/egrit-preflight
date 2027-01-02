@@ -3,6 +3,7 @@
 import json
 import re
 import unittest
+from datetime import date
 from pathlib import Path
 
 from egrit_preflight.image import inspect_image, load_target
@@ -11,7 +12,7 @@ from tests.fakes import DIGEST, FakeRunner, image_inspect, ok
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 TARGETS = EXAMPLES / "targets"
 RECORDS = sorted(TARGETS.glob("*.json"))
-DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def by_id(r, cid):
@@ -50,7 +51,14 @@ class TargetLibrary(unittest.TestCase):
                       else "https://developer.nvidia.com/")
             for s in sources:
                 self.assertTrue(s["url"].startswith(vendor), f"{path.name}: {s['url']}")
-                self.assertRegex(s["retrieved"], DATE, path.name)
+                retrieved = s["retrieved"]
+                with self.subTest(example=path.name, source=s["url"], retrieved=retrieved):
+                    self.assertIsInstance(retrieved, str)
+                    self.assertIsNotNone(DATE.fullmatch(retrieved))
+                    try:
+                        date.fromisoformat(retrieved)
+                    except ValueError as exc:
+                        self.fail(str(exc))
             self.assertNotIn("not re-checked", path.read_text(encoding="utf-8"), path.name)
 
     def test_each_record_compares_cleanly_against_an_arm64_image(self):
