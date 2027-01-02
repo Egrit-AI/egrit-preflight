@@ -24,10 +24,16 @@ class BoardGuideTests(unittest.TestCase):
     def test_every_command_it_names_exists(self):
         from egrit_preflight import cli
         commands = set(cli.build_parser()._subparsers._group_actions[0].choices)
-        for name in re.findall(r"`(?:egrit-preflight )?([a-z-]+)(?: [^`]*)?`", GUIDE.read_text(encoding="utf-8")):
-            if name in {"device", "target", "pack", "verify", "image", "engine", "assess", "capture", "doctor",
-                        "smoke", "gpu-probe", "report"}:
+        text = GUIDE.read_text(encoding="utf-8")
+        qualified = set(re.findall(r"\begrit-preflight[ \t]+([A-Za-z0-9_-]+)", text))
+        self.assertTrue(qualified, "board guide has no qualified Preflight commands")
+        shorthand = {"device", "target", "pack", "verify", "image", "engine", "assess", "capture", "doctor",
+                     "smoke", "gpu-probe", "report"}
+        names = set(re.findall(r"`([a-z-]+)(?: [^`]*)?`", text))
+        for name in sorted(qualified | (names & shorthand)):
+            with self.subTest(command=name):
                 self.assertIn(name, commands)
+
 
 
 if __name__ == "__main__":
