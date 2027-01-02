@@ -97,6 +97,66 @@ class PipelineCliTests(unittest.TestCase):
         self.assertEqual(result["decision"], "static-match")
         self.assertEqual(result["target_id"], self.target)
 
+    def test_cli_result_format_4_is_asked_for_and_an_estimate_exits_3(self):
+        # Bug class: a script that reads only the exit status takes an estimate for a match, or the default
+        # output changes format under callers that asked for nothing (#282).
+        declaration = json.loads(self.declaration)
+        declaration["provenance"] = {"resources": {
+            "grade": "estimated", "supplier": "tool", "reference": "estimate from the pinned model file",
+            "as_of": "2026-12-23", "tool": {"name": "example-estimator", "version": "1.2.3"},
+            "measures": "worst-case"}}
+        declaration = json.dumps(declaration).encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "w.bin").write_bytes(self.workload)
+            (d / "c.json").write_bytes(self.config)
+            (d / "decl.json").write_bytes(declaration)
+            (d / "facts.json").write_bytes(self.facts)
+            argv = [
+                "pipeline",
+                "--workload", str(d / "w.bin"),
+                "--config", str(d / "c.json"),
+                "--declaration", str(d / "decl.json"),
+                "--facts", str(d / "facts.json"),
+                "--declaration-pin", pipeline.digest(declaration),
+                "--facts-pin", pipeline.digest(self.facts),
+                "--expected-manifest", self.manifest,
+                "--expected-platform", self.platform,
+                "--expected-target", self.target,
+            ]
+            default = self._run(argv)
+            explicit = self._run(argv + ["--result-format", "3"])
+            # --allow-unresolved excuses "nothing established", not a match that rests on a prediction.
+            for extra, expected in (([], 3), (["--strict"], 3), (["--allow-unresolved"], 3),
+                                    (["--allow-unresolved", "--strict"], 3)):
+                code, out, err = self._run(argv + ["--result-format", "4"] + extra)
+                self.assertEqual(code, expected, (extra, err))
+                result = json.loads(out)
+                self.assertEqual(result["format"], pipeline.RESULT_4)
+                self.assertEqual((result["decision"], result["estimate_only_matches"]), ("unresolved", ["resources"]))
+                self.assertEqual({c["outcome"] for c in result["checks"]}, {"match"})
+            # The ordinary override is kept in version 4: unresolved with no estimate behind a match exits 0.
+            for extra, expected in (([], 3), (["--allow-unresolved"], 0), (["--allow-unresolved", "--strict"], 3)):
+                code, out, err = self._run(argv[:5] + ["--result-format", "4"] + extra)
+                self.assertEqual(code, expected, (extra, err))
+                plain = json.loads(out)
+                self.assertEqual((plain["decision"], plain["estimate_only_matches"]), ("unresolved", []))
+            # An estimate behind a mismatch elsewhere still rejects with exit 1.
+            wrong = argv[:argv.index("--expected-target") + 1] + ["another-target", "--result-format", "4"]
+            code, out, err = self._run(wrong + ["--allow-unresolved"])
+            self.assertEqual((code, json.loads(out)["decision"]), (1, "reject"), err)
+            with self.assertRaises(SystemExit) as refused:
+                with patch("sys.stderr", io.StringIO()):
+                    self._run(argv + ["--result-format", "5"])
+            self.assertEqual(refused.exception.code, 2)
+        # The same files without the flag: version 3, unchanged, byte for byte with the explicit request.
+        self.assertEqual(default, explicit)
+        self.assertEqual(default[0], 0, default[2])
+        legacy = json.loads(default[1])
+        self.assertEqual((legacy["format"], legacy["decision"], legacy["weakest_match_grade"]),
+                         (pipeline.RESULT, "static-match", "ungraded"))
+        self.assertNotIn("estimate_only_matches", legacy)
+
     def test_cli_unresolved_exits_3_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
@@ -183,6 +243,10 @@ class PipelineCliTests(unittest.TestCase):
         self.assertEqual(report["expected_manifest_digest"], self.manifest)
         self.assertEqual(report["expected_platform"], "linux/arm64")
         self.assertEqual(report["expected_target_id"], "jetson-orin-nano")
+        schema = json.loads((ROOT / "schema" / "pipeline-assessment-4.schema.json").read_text(encoding="utf-8"))
+        report = pipeline.assess(self.workload, self.config, result_format=pipeline.RESULT_4)
+        self.assertEqual(set(report.keys()), set(schema["required"]))
+        self.assertEqual(set(report.keys()), set(schema["properties"]))
 
 
 class PipelineSchemaTests(unittest.TestCase):
@@ -191,6 +255,7 @@ class PipelineSchemaTests(unittest.TestCase):
             "pipeline.schema.json": pipeline.FORMAT,
             "pipeline-facts.schema.json": pipeline.FACTS,
             "pipeline-assessment-3.schema.json": pipeline.RESULT,
+            "pipeline-assessment-4.schema.json": pipeline.RESULT_4,
         }
         for filename, schema_id in expected.items():
             path = ROOT / "schema" / filename
