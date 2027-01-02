@@ -14,17 +14,25 @@ from egrit_preflight import cli
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), ROOT / "CONTRIBUTING.md", ROOT / "CHANGELOG.md"]
 STOP = {"|", "||", "&&", ";", ">", ">>", "2>&1", "<"}
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 
 
 def fenced_lines(text):
-    """Logical lines (continuations joined) inside ``` blocks."""
-    lines, inside, current = [], False, ""
+    """Logical lines from fenced code blocks, with shell continuations joined."""
+    lines, opening, current = [], "", ""
     for raw in text.splitlines():
-        if raw.strip().startswith("```"):
-            inside, current = not inside, ""
+        match = FENCE.fullmatch(raw)
+        if not opening:
+            if match:
+                marker, suffix = match.groups()
+                if marker[0] == "~" or "`" not in suffix:
+                    opening = marker
             continue
-        if not inside:
-            continue
+        if match:
+            marker, suffix = match.groups()
+            if marker.startswith(opening) and not suffix.strip(" \t"):
+                opening, current = "", ""
+                continue
         line = raw.rstrip()
         if line.endswith("\\"):
             current += line[:-1] + " "
@@ -47,6 +55,24 @@ def commands():
                     break
             found.append((path.name, line.strip(), tokens[1:]))
     return found
+
+
+class DocumentedCommandFences(unittest.TestCase):
+    def test_shorter_and_different_fences_remain_literal(self):
+        text = "\n".join((
+            "````text", "```", "~~~",
+            "egrit-preflight --help", "`````  ", "egrit-preflight --version",
+        ))
+        self.assertEqual(list(fenced_lines(text)), ["```", "~~~", "egrit-preflight --help"])
+
+    def test_indented_tilde_fence_is_recognized(self):
+        text = "   ~~~~console\negrit-preflight --help\n   ~~~~~  \n"
+        self.assertEqual(list(fenced_lines(text)), ["egrit-preflight --help"])
+
+    def test_unfinished_continuation_does_not_join_separate_fences(self):
+        text = "\n".join(("```shell", "echo unfinished " + chr(92), "```",
+                          "```shell", "egrit-preflight --help", "```"))
+        self.assertEqual(list(fenced_lines(text)), ["egrit-preflight --help"])
 
 
 class DocumentedCommands(unittest.TestCase):
